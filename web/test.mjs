@@ -494,10 +494,30 @@ async function ui() {
     await other.clock.runFor(9 * 60 * 1000);
     await other.waitForTimeout(500);
     assert.equal(await eda.count(), 0);
+    const reload = other.locator(".reload");
+    assert.equal(await reload.innerText(), "9m");
     await other.clock.runFor(61 * 1000);
     await eda.waitFor();
+    // Saving is not checking, so the page still says how old it is.
+    await other.clock.runFor(3.4 * 60 * 1000);
+    await eda.press("End");
+    await other.keyboard.type(" Slowly.");
+    await other.clock.runFor(2000);
+    await other.locator("footer .state").getByText("Saved").waitFor();
+    assert.equal(await reload.innerText(), "3m");
+    // The button brings in outside work without waiting for the poll.
+    await revise(
+      (await card("The keeper’s signal")).parts[1],
+      "Eda swings the ferry wide.",
+    );
+    await reload.click();
+    await other
+      .locator(".p textarea")
+      .filter({ hasText: "Eda swings the ferry wide." })
+      .waitFor();
+    await other.clock.runFor(15000);
+    assert.equal(await reload.innerText(), "now");
     await other.close();
-    await revise(signal.parts[1], "Eda swings the ferry wide.");
 
     // Comments sit beside the line and move through the outline filter.
     const line = $(".p")
@@ -682,6 +702,11 @@ async function ui() {
     await tab("Cast");
     await p.screenshot({ path: "target/mid.png" });
     assert.equal(await $(".version span").innerText(), "Draft");
+    for (const name of [".where .world span", ".where .title span"])
+      assert(
+        await $(name).evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        name + " is cut off",
+      );
 
     // Phone
     const desk = p;

@@ -175,6 +175,18 @@ header .g:hover:not(:disabled) {
 header .g.lit {
   color: #7fc4b8;
 }
+header .reload {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  width: auto;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+header .reload.bad {
+  color: #f0b45c;
+}
 .brand {
   display: flex;
   align-items: center;
@@ -2435,6 +2447,12 @@ legend {
     font-size: 0;
     margin: 0;
   }
+  header {
+    gap: var(--s1);
+  }
+  header nav button {
+    padding: 0 6px;
+  }
   .id {
     grid-template-columns: 72px minmax(0, 1fr);
   }
@@ -2794,6 +2812,14 @@ legend {
 @media (prefers-reduced-motion: no-preference) {
   .pop {
     animation: in 0.09s ease-out;
+  }
+  .reload.busy svg {
+    animation: turn 0.8s linear infinite;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
   }
   @keyframes in {
     from {

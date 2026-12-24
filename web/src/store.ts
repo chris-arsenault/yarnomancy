@@ -33,6 +33,8 @@ export type Change = {
 export type Snap = {
   state?: State;
   loading: boolean;
+  // When the server was last asked for other people’s work. Saving is not asking.
+  checked: number;
   dirty: boolean;
   error: string;
   said: string;
@@ -55,6 +57,7 @@ export function whereToOpen(cat: Catalog, key?: string | null): string {
 // What the writer sees, including edits the server does not have yet.
 export const useStudio = create<Snap>()(() => ({
   loading: true,
+  checked: 0,
   dirty: false,
   error: "",
   said: "",
@@ -129,7 +132,13 @@ async function open(id?: string) {
     server = state;
     past = [];
     future = [];
-    set({ state, loading: false, said: "", conflicts: {} });
+    set({
+      state,
+      loading: false,
+      checked: Date.now(),
+      said: "",
+      conflicts: {},
+    });
     recover();
   } catch (x) {
     set({ loading: false });
@@ -383,16 +392,16 @@ const saver = new MutationObserver(client, {
 });
 // The cache holds what the server has, so a poll only reports news. A poll that
 // began before this would bring back older writing, so drop it.
-async function remember(state: State) {
+async function remember(state: State, updatedAt: number) {
   const { queryKey } = editionQuery(state.edition.id);
   await client.cancelQueries({ queryKey });
-  return client.setQueryData(queryKey, state)!;
+  return client.setQueryData(queryKey, state, { updatedAt })!;
 }
 async function send() {
   set({ error: "" });
   try {
     await saver.mutate();
-    server = await remember(server!);
+    server = await remember(server!, snap().checked);
   } catch (x) {
     fail(x);
     // Connection failures heal by themselves. Refusals need an edit first.
@@ -502,7 +511,9 @@ function advance(head: number, order: Place[]) {
   };
 }
 async function pull() {
-  absorb(await remember(await load(server!.edition.id)));
+  const checked = Date.now();
+  absorb(await remember(await load(server!.edition.id), checked));
+  set({ checked });
 }
 function absorb(fresh: State) {
   const was = server!,
@@ -552,9 +563,10 @@ function absorb(fresh: State) {
   set({ state: { ...fresh, book }, conflicts });
 }
 // Take in what a poll found. A save in progress reads the server itself.
-function receive(fresh: State) {
-  if (active || !server || fresh === server) return;
-  if (fresh.edition.id === server.edition.id) absorb(fresh);
+function receive(fresh: State, checked: number) {
+  if (active || fresh.edition.id !== server?.edition.id) return;
+  if (fresh !== server) absorb(fresh);
+  set({ checked });
 }
 // Show something that was just changed outside the autosave.
 async function refresh() {

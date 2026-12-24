@@ -20,6 +20,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   ScrollText,
   Search,
   Undo2,
@@ -632,6 +633,56 @@ function Status() {
     </footer>
   );
 }
+function age(ms: number) {
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return ["now", "just now"];
+  const [n, unit] =
+    m < 60
+      ? [m, "minute"]
+      : m < 1440
+        ? [Math.floor(m / 60), "hour"]
+        : [Math.floor(m / 1440), "day"];
+  return [n + unit[0], n + " " + unit + (n === 1 ? "" : "s") + " ago"];
+}
+// Shows how old the page is, and brings in what others have saved since.
+function Reload() {
+  const { checked, state } = useStudio();
+  const edition = useQuery({
+    ...editionQuery(state!.edition.id),
+    enabled: false,
+  });
+  const catalog = useQuery({ ...catalogQuery, enabled: false });
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, []);
+  const [short, long] = age(now - checked);
+  const busy = edition.isFetching || catalog.isFetching;
+  const tip = edition.isError
+    ? "Could not reload. Last checked " + long
+    : "Reload. Last checked " + long;
+  return (
+    <button
+      className={
+        "g reload" + (busy ? " busy" : "") + (edition.isError ? " bad" : "")
+      }
+      aria-label={tip}
+      data-tip={tip}
+      onClick={async () => {
+        await store.flush();
+        const [found] = await Promise.all([
+          edition.refetch(),
+          catalog.refetch(),
+        ]);
+        if (found.error) store.fail(found.error);
+      }}
+    >
+      <RefreshCw aria-hidden />
+      {short}
+    </button>
+  );
+}
 function Studio() {
   const { state } = useStudio();
   const u = useUi();
@@ -639,14 +690,14 @@ function Studio() {
   const full = ["Read", "Compare", "Overview"].includes(u.view);
   // Pick up work saved by agents and other writers. Hidden tabs wait, and catch
   // up when they are next looked at.
-  const { data: fresh } = useQuery({
+  const { data: fresh, dataUpdatedAt } = useQuery({
     ...editionQuery(e.id),
     refetchInterval: POLL,
   });
   useQuery({ ...catalogQuery, refetchInterval: POLL });
   useEffect(() => {
-    if (fresh) store.receive(fresh);
-  }, [fresh]);
+    if (fresh) store.receive(fresh, dataUpdatedAt);
+  }, [fresh, dataUpdatedAt]);
   useEffect(() => {
     addEventListener("pagehide", store.keep);
     return () => removeEventListener("pagehide", store.keep);
@@ -719,6 +770,7 @@ function Studio() {
             </button>
           ))}
         </nav>
+        <Reload />
         <Glyph icon={Search} tip="Find anything  Ctrl K" run={find} />
         {e.product && (
           <Glyph
