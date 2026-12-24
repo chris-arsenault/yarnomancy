@@ -309,10 +309,46 @@ async function folders() {
   ];
   await refuse(
     "arrange_storyboard",
-    { order: typed, pages: as("After Runaway") },
+    { order: typed, pages: as("Something new") },
     /known as Runaway: Debrief/,
   );
-  await call("arrange_storyboard", { order: typed, pages: as("") });
+  // Only the folder and the order are sent. The card keeps its writing, and its title
+  // moves to its notes.
+  const stale = expected;
+  const [folderOnly] = as("");
+  const sorted = { order: typed, pages: [folderOnly] };
+  const plain = order;
+  const saved = await call("arrange_storyboard", sorted);
+  assert.deepEqual(saved.pages.map((p) => p.id).sort(), [
+    "after-runaway",
+    "runaway",
+  ]);
+  const stored = async (id) =>
+    (await seed("read_edition", { edition }, false)).book.pages.find(
+      (p) => p.id === id,
+    );
+  let kept = await stored("after-runaway");
+  assert.equal(kept.title, "");
+  assert.equal(kept.notes, "Earlier title: After Runaway");
+  assert.equal(kept.parts[0].body, "Go");
+  assert.match(
+    await agent(
+      "arrange_storyboard",
+      { manuscript, expected: stale, order: plain },
+      true,
+    ),
+    /changed/,
+  );
+  // Leaving for another place, it takes the name of its stage along.
+  const out = typed
+    .filter((o) => o.id !== c.id)
+    .concat({ id: c.id, page: c.id });
+  await call("arrange_storyboard", { order: out });
+  kept = await stored("after-runaway");
+  assert.equal(kept.title, "Runaway: Debrief");
+  assert.equal(kept.parts[0].body, "Go");
+  await call("arrange_storyboard", { order: typed });
+  assert.equal((await stored("after-runaway")).title, "");
   b = await board();
   assert.equal(title("after-runaway"), "Runaway: Debrief");
   assert.deepEqual(b.gaps.runaway, ["opening", "mission", "journal"]);

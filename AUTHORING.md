@@ -44,6 +44,8 @@ The card is known by its folder and stage, here `Receiving Light: Debrief`, and 
 
 In `arrange_storyboard`, give each entry of `order` its `parent` and `stage`. The folder itself is a page whose `kind` is the folder type, with a title and any `fields` the type has.
 
+To give an existing Sequence a type, send that folder in `pages` with its new `kind`, and the whole `order` with a `stage` for each card inside. Do not resend the cards. A title that gives way to its stage is kept in the card's notes, and a card that moves from such a stage to another folder takes the stage's name as its title.
+
 `define_folder_type` creates or replaces a type. Send all of its stages in order, each with `id`, `display`, `kinds` and optionally `many`. A stage can take another folder type, such as an Act whose one stage takes many Levels. Every folder of the type follows the change. A change that leaves a card without a stage is refused. Change a type only when asked to. Do not add a stage to make one card fit.
 
 ## Read only what you need

@@ -108,6 +108,45 @@ impl Book {
         }
         out
     }
+    /// Cards whose name changes because they moved. A title gives way to a stage that
+    /// holds one card and is kept in the private notes. A card that leaves such a stage
+    /// for another folder takes the stage's name along. The workbench does the same.
+    pub fn renamed(&self, was: &Book) -> Vec<Page> {
+        let place = |b: &Book, p: &Page| b.order.iter().find(|o| o.page == p.id).cloned();
+        let mut out = vec![];
+        for p in self.pages.iter().filter(|p| !p.plan() && !self.folder(p)) {
+            let (Ok(old), Some(now), Some(then)) = (was.page(&p.id), place(self, p), place(was, p))
+            else {
+                continue;
+            };
+            if old.title != p.title {
+                continue;
+            }
+            let stage = self.stage(&now);
+            let mut p = p.clone();
+            if stage.is_some_and(|s| !s.many) {
+                if p.title.is_empty() {
+                    continue;
+                }
+                let kept = format!("Earlier title: {}", p.title);
+                p.notes = match p.notes.as_str() {
+                    "" => kept,
+                    notes => format!("{kept}\n\n{notes}"),
+                };
+                p.title.clear();
+            } else if p.title.is_empty()
+                && now.parent != then.parent
+                && was.stage(&then).is_some_and(|s| !s.many)
+                && (stage.is_none() || p.subject.is_empty())
+            {
+                p.title = was.name(old);
+            } else {
+                continue;
+            }
+            out.push(p);
+        }
+        out
+    }
     /// Put what is in each typed folder in the order of its stages.
     pub fn settle(&mut self) {
         let typed: Vec<_> = self

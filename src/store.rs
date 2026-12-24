@@ -979,6 +979,7 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     };
     let mut b = book(db, e).await?;
     let before = b.order.clone();
+    let was = (a["agent"] == true).then(|| b.clone());
     let known: HashSet<String> = b.unmet().into_iter().map(|u| u.key).collect();
     let mut names = names_for(db, e, a).await?;
     let mut changed = edits(&mut b, e, a, op, seen, &mut names)?;
@@ -1048,6 +1049,16 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     }
     let (plans, lost) = link_plans(&mut b, a, &touched, rev)?;
     b.settle();
+    // The cards need not be sent again just because their stages now name them.
+    for mut p in was.map(|was| b.renamed(&was)).unwrap_or_default() {
+        if !touched.contains(&p.id) {
+            unchanged(&p, seen)?;
+            touched.push(p.id.clone());
+        }
+        p.version = rev;
+        b.pages.retain(|x| x.id != p.id);
+        b.pages.push(p);
+    }
     b.validate(&b.kinds(kinds(db).await?))?;
     let saved = &b.pages[b.pages.len() - touched.len()..];
     persist(db, Some(&e.id), saved).await?;
