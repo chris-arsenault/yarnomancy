@@ -55,8 +55,7 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
 // Accumulate authored reader entries through a specific point. Never serialize a
 // library page, portrait, author note, or invisible passage into the reader view.
 pub fn journal(book: &Book, a: &Value) -> Result<Value> {
-    let route = strings(a, "route")?;
-    book.check_route(&route)?;
+    let route = crate::composition::route(book, a)?;
     let end = required(a, "placement")?;
     let mut entries = vec![];
     for place in book.visible(&route) {
@@ -74,26 +73,42 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
     anyhow::bail!("That point is outside this route")
 }
 
-// Promotion changes scope on a new revision. Pinned editions keep the local version.
+// Promotion changes scope on a new revision, to one world or to every world. An
+// entry shared with a world keeps the other places it already applied to.
+// Pinned editions keep the local version.
 pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Result<Value> {
     let lib = library(db).await?;
-    let mut page = lib
+    let page = lib
         .iter()
         .find(|p| p.id == s(a, "id"))
         .context("Choose a library entry")?
         .clone();
     ensure!(!page.removed, "Restore this entry before sharing it");
-    ensure!(
-        !page.scopes.iter().any(|x| x == "*"),
-        "This entry is already shared"
-    );
+    let world = s(a, "world");
+    if !world.is_empty() {
+        crate::world::available(db, world).await?;
+    }
+    let target = [format!("world={world}")];
+    let shared = |p: &Page| {
+        p.scopes.iter().any(|x| x == "*") || (!world.is_empty() && p.applies("", &target))
+    };
+    let local = |p: &Page| p.scopes.iter().any(|x| x.contains("product="));
+    let widen = |p: &mut Page| {
+        if world.is_empty() {
+            p.scopes = vec!["*".into()];
+        } else {
+            p.scopes.retain(|x| !x.contains("product="));
+            p.scopes.push(target[0].clone());
+        }
+    };
+    ensure!(!shared(&page), "This entry already applies there");
     let mut impacted = vec![];
     let products: Vec<(String, String, Vec<String>)> =
         sqlx::query_as("SELECT id,title,context||('world='||world) FROM product WHERE NOT removed ORDER BY title,id")
             .fetch_all(&mut *db)
             .await?;
     for (id, title, ctx) in products {
-        if !page.applies(&id, &ctx) {
+        if !page.applies(&id, &ctx) && (world.is_empty() || ctx.contains(&target[0])) {
             impacted.push(json!({"id":id,"title":title}))
         }
     }
@@ -116,7 +131,8 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
             !p.removed
                 && p.id != page.id
                 && ids.contains(p.id.as_str())
-                && !p.scopes.iter().any(|x| x == "*")
+                && !shared(p)
+                && (world.is_empty() || local(p))
         })
         .collect();
     let conflicts = lib
@@ -141,11 +157,9 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
         json!(versions) == a.get("versions").cloned().unwrap_or(json!([])),
         "This also shares the entries it links to. Pass versions from review_canon."
     );
-    for dependency in dependencies {
-        let mut shared = dependency.clone();
-        shared.scopes = vec!["*".into()];
-        persist_reference(db, shared, author).await?;
-    }
-    page.scopes = vec!["*".into()];
-    persist_reference(db, page, author).await
+    let mut entries: Vec<_> = dependencies.into_iter().cloned().collect();
+    entries.push(page);
+    entries.iter_mut().for_each(widen);
+    let saved = persist_references(db, entries, author).await?;
+    Ok(json!(saved.last()))
 }

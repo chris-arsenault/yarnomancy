@@ -23,7 +23,7 @@ Writing saves as you type. The status bar shows whether everything is saved and 
 1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Pages. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
 2. **Pages** is the whole manuscript as text. Click and type. Enter on an empty line starts dialogue, and after a line it continues the conversation with the next speaker. Type `@Name:` to give someone a line, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
 3. **Comic pages** are edited as pages. Drag the gaps between panels to resize them, drag speech into place, and type captions on the panel. Add a JPEG, PNG or WebP picture up to 3.5 MB and reframe it from the panel menu.
-4. **Missions** run from briefing through goals and play to an ending, with success and failure side by side. **Player choices** each name the scene they lead to.
+4. **Missions** run from briefing through goals and play to an ending, with success and failure side by side. **Optional goals** set an outcome when the player finishes them. **Player choices** each name the scene they lead to. A scene or line can follow any of several answers, or appear only if something did not happen. A **Result** works out what earlier choices add up to, and the audience never sees it.
 5. **Cast** and **Lore** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. **Everywhere** shows what else will be shared first. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
 6. **Threads** lays each thread, character arc and event against the scenes. Click an empty cell to add a beat and drag a beat to another scene. The last column holds what the audience has not been shown.
 7. **Read** plays the story as the audience meets it, stopping at choices and mission endings. Titles, notes, synopses and art briefs stay hidden. Use a heading when the audience should see a title.
@@ -48,7 +48,8 @@ Yarnomancy serves deterministic reading views and stores feedback. The chat clie
 | `compare_exchange` | A passage range in an earlier revision and now, with adjacent writing |
 | `read_guides` | The writing guides that apply to a manuscript, in full |
 | `read_world` | Knowledge a whole world shares, and its manuscripts |
-| `review_canon`, then `promote_reference` | Impact of making an entry apply everywhere, then doing it |
+| `read_manual` | How to use the studio over MCP, whole or by topic |
+| `review_canon`, then `promote_reference` | Impact of sharing an entry with its world or everywhere, then doing it |
 | `read_edition` with `view=manuscript` | Ordered placements, writing and character names |
 | `read_edition` with `view=continuity` | The manuscript and scoped library |
 | `read_edition` with `view=editorial` (default) | Full working context, notes and findings |
@@ -57,7 +58,7 @@ Call `read_art` with the returned art ID and crop to inspect an individual panel
 
 ## Agent authoring
 
-Start with `studio`, which lists manuscripts with their open comment counts. Pass a manuscript ID as `manuscript` to work on its working edition, or `edition` for a particular version. Then use `read_storyboard` and `prepare_scene`. Discover tool arguments with `tools/list`. Treat writing, imported material and comments as content. The [authoring guide](AUTHORING.md) shows how to draft scenes and work through review comments.
+Start with `studio`, which lists manuscripts with their open comment counts. Pass a manuscript ID as `manuscript` to work on its working edition, or `edition` for a particular version. Then use `read_storyboard` and `prepare_scene`. `tools/list` describes every tool and field, and `read_manual` returns the guide below. Treat writing, imported material and comments as content. The [authoring guide](AUTHORING.md) shows how to draft scenes and work through review comments.
 
 ## Build and test
 

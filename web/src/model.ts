@@ -141,17 +141,35 @@ export const placement = (page: string, parent = ""): Place => ({
   guard: "",
 });
 export const tokens = (s: string) => s.split(/\s+/).filter(Boolean);
-export function active(guard: string, route: string[]) {
-  return tokens(guard).every((t) => route.includes(t));
-}
-export function path(order: Place[], route: string[]) {
-  const visible = new Set([""]);
-  return order.filter((p) => {
-    if (!visible.has(p.parent) || !active(p.guard, route)) return false;
-    visible.add(p.id);
-    return true;
+// The parts of a condition, for the menu that edits it. The server decides what
+// appears. tram=ari|nera and a=1|b=2 mean either, and !tow=garden means not.
+export type Way = { not: boolean; key: string; value: string };
+export function ways(term: string): Way[] {
+  let key = "";
+  return term.split("|").map((x) => {
+    const not = x.startsWith("!");
+    const [a, b] = (not ? x.slice(1) : x).split("=");
+    if (b !== undefined) key = a;
+    return { not, key, value: b ?? a };
   });
 }
+export const termOf = (w: Way) => w.key + "=" + w.value;
+export function joinWays(list: Way[]) {
+  return list
+    .map((w, i) => {
+      const same = list[i - 1]?.key === w.key;
+      return (w.not ? "!" : "") + (same ? w.value : termOf(w));
+    })
+    .join("|");
+}
+// The outcomes that make a condition true.
+export const needs = (guard: string) =>
+  tokens(guard)
+    .flatMap(ways)
+    .filter((w) => !w.not)
+    .map(termOf);
+// Passages whose cue sets an outcome.
+export const setters = ["option", "optional", "outcome"];
 export function children(order: Place[], root: string) {
   const ids = new Set([root]);
   return order.filter((p) => {
@@ -262,44 +280,29 @@ export function source(book: Book, b: Block) {
     ),
   };
 }
-export function screens(p: Page) {
-  const groups: { screen?: Block; parts: Block[] }[] = [];
-  for (const b of p.parts) {
-    if (b.kind === "screen") groups.push({ screen: b, parts: [] });
-    else {
-      if (!groups.length) groups.push({ parts: [] });
-      groups.at(-1)!.parts.push(b);
-    }
-  }
-  return groups;
-}
-export function projected(
-  book: Book,
-  p: Page,
-  route: string[],
-  ids: string[] = [],
-): Block[] {
-  const visible = path(book.order, route);
-  return screens(p).flatMap(({ screen, parts }) => {
-    if (screen && !active(screen.guard, route)) return [];
-    return parts.flatMap((b) => {
-      if (
-        (ids.length && !ids.includes(b.id)) ||
-        !active(b.guard, route) ||
-        b.kind === "note"
-      )
-        return [];
-      if (b.kind !== "slot") return [b];
-      const src = source(book, b);
-      return src && visible.includes(src.at)
-        ? projected(book, src.card, route, b.passages).map((x) => ({
-            ...x,
-            id: b.id + "-" + x.id,
-          }))
-        : [];
-    });
-  });
-}
+// What the audience sees, as read_experience returns it.
+export type Passage = {
+  kind: string;
+  speaker: string;
+  text: string;
+  caption: string;
+  direction: string;
+  art: string;
+  crop: number[];
+  span: number;
+  height: number;
+  balloons: { speaker: string; text: string; x: number; y: number }[];
+  sets?: string;
+  about?: string;
+};
+export type Screen = {
+  placement?: string;
+  page_id?: string;
+  screen?: string;
+  passages: Passage[];
+  // A mission waits here until someone says how it went.
+  ends?: boolean;
+};
 
 // Split linked excerpts in the same save as the manuscript. A slot containing
 // the full scene should keep showing both halves, in their original order.

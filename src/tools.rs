@@ -2,8 +2,13 @@ use super::*;
 const TOOLS: &[(&str, &str, &str)] = &[
     (
         "studio",
-        "Start here. Discover worlds, the manuscripts in them with their IDs and open comment counts, their editions, card headings, card and block types, character kinds and relationship vocabulary.",
+        "Start here. Lists worlds, manuscripts with IDs and open comment counts, editions, and the kinds and relationships in use.",
         "",
+    ),
+    (
+        "read_manual",
+        "How to use this studio, with examples: scripts, choices and conditions, missions, comics, lore, plans, reviews. Read it before your first edit. Supply topic for one section.",
+        "topic",
     ),
     (
         "create_world",
@@ -18,7 +23,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "read_world",
         "Read the knowledge that belongs to a world and list its manuscripts. Use world general for knowledge that applies everywhere.",
-        "!world",
+        "!world query kind brief",
     ),
     (
         "start_manuscript",
@@ -32,18 +37,18 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_guides",
-        "Call this before drafting or reviewing. Returns the writing guides the authors wrote for this work, in full: the manuscript's own first, then its world's, then general ones. Follow each guide whose use_when fits the task. Supply edition, or world alone.",
+        "Call this before drafting or reviewing. Returns the authors' writing guides in full, narrowest first. Follow each whose use_when fits the task. Supply edition, or world alone.",
         "edition world query",
     ),
     (
         "read_storyboard",
-        "Read placements in order with summaries and IDs. Use edition.head as expected on edits. A save is refused only when the card or order it changes has moved on since expected.",
-        "!edition",
+        "Read placements in story order, card summaries and plans, with IDs. Use edition.head as expected on edits.",
+        "!edition within at",
     ),
     (
         "read_edition",
-        "Choose a view: manuscript for writing and cast, continuity to add scoped references, editorial (default) for notes and findings. Supply at for a historical revision.",
-        "!edition at view",
+        "Read everything in full. Large: prefer read_story or prepare_scene, or supply within. Views: manuscript for writing and cast, continuity adds references, editorial (default) adds notes and findings.",
+        "!edition at view within",
     ),
     (
         "prepare_scene",
@@ -52,8 +57,8 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_story",
-        "Read the manuscript's text in order, every branch included (only_if says when a card or passage appears), with speaker names. Use prepare_scene for the full fields of a card you will edit.",
-        "!edition at",
+        "Read the text in order, every branch included. only_if says when it appears, sets what a choice makes true.",
+        "!edition at within",
     ),
     (
         "read_plans",
@@ -72,38 +77,38 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "review_canon",
-        "Check what making an entry apply everywhere would affect: manuscripts, linked entries shared with it and similar entries.",
-        "!id",
+        "Check what promote_reference would affect: manuscripts, linked entries shared with it and similar entries.",
+        "!id world",
     ),
     (
         "promote_reference",
-        "Make an existing entry apply in every world, together with the entries it links to. Pass entry.version as reference_version and versions as returned by review_canon.",
-        "!id !reference_version versions",
+        "Share an entry and what it links to with its world, or every world. Pass entry.version as reference_version, and versions from review_canon.",
+        "!id !reference_version versions world",
     ),
     (
         "read_experience",
-        "Read only audience material, through placement or to the end. Supply experience, and optionally screen, for composed screens. Put one key=value outcome per choice in route. Writing behind a choice missing from route is skipped.",
-        "!edition placement experience screen route at",
+        "Read only what the audience sees on one route, through placement or to the end. Supply experience to read that plan's screens. Writing behind a choice missing from route is skipped. In the result, sets is the term a choice adds to route, ends marks where a mission waits for result=, and about names the journal entry a passage adds to.",
+        "!edition placement experience screen within route at",
     ),
     (
         "write_card",
-        "Write or replace a complete scene, chapter, comic or other card. An optional script uses blank lines between action paragraphs, # headings and @Character (direction): speech, by name, other name or ID. Use kind Arc, Thread or Event with ordered beat parts, or Experience with screen parts followed by slot parts. Plans live outside the storyboard. To revise, retain page id, version and stable passage IDs.",
+        "Write or replace one card, or a plan: Arc, Thread or Event with beat parts, Experience with screen and slot parts. script can replace parts: blank lines between action paragraphs, # headings, @Character (direction): speech. To revise, keep page id, version and passage IDs.",
         "!edition !expected !page script parent guard summary",
     ),
     (
         "revise_passage",
-        "Replace a single passage by stable part.id. Return all of its fields.",
+        "Replace a single passage by its part.id. Supply all of its fields, because any left out are cleared.",
         "!edition !expected !page_id !part summary",
     ),
     (
         "arrange_storyboard",
-        "Save the entire depth-first order and any new or revised cards together. Reuse page IDs to repeat writing. Omitted placements are removed. Leave out order to save several cards in place.",
-        "!edition !expected order pages summary",
+        "Save entries, cards, plans and the entire depth-first order in one step. New items can refer to each other by IDs you choose. Reuse a page ID to repeat its writing. Leave out order to save cards in place.",
+        "!edition !expected order pages references summary",
     ),
     (
         "read_library",
-        "Search knowledge. Supply an edition to see only what applies to its manuscript, its world or everywhere.",
-        "edition query at",
+        "Search knowledge. A query matches whole words. Supply an edition to see only what applies to its manuscript, its world or everywhere. Use brief to list entries without their articles.",
+        "edition query kind brief at",
     ),
     (
         "read_character",
@@ -125,16 +130,20 @@ const TOOLS: &[(&str, &str, &str)] = &[
         "Retrieve original library material for a review by reference ID and version.",
         "!id !reference_version",
     ),
-    ("define_kind", "Register a library kind.", "!name"),
+    (
+        "define_kind",
+        "Add a library kind, such as Ship or Language, when none that studio lists fits.",
+        "!name",
+    ),
     (
         "define_relationship",
-        "Register a verb with optional source and target library kinds.",
+        "Add a relationship verb, optionally limited to a source and a target library kind.",
         "!name source target",
     ),
     (
         "write_reference",
-        "Write a complete character or world entry. Use profile for aliases, character role and voice or historical era. Put biography or article in parts. Give scopes as alternative groups of space-separated key=value terms: product=MANUSCRIPT_ID for one manuscript, world=ID for every manuscript in a world, or * for everywhere. Prefer the narrowest that fits. Use kind Writing guide for advice that drafting and reviews should follow, with synopsis saying when to use it. Keep ID and version on revisions. To delete an entry, send it back with removed true; false restores it. Lines that name a deleted entry keep the name.",
-        "!page",
+        "Write a character, place, lore or other library entry, or several as pages. Prefer the narrowest scopes that fit. Kind Writing guide holds advice for drafting and reviews. removed true deletes and false restores.",
+        "page pages",
     ),
     (
         "stage_art",
@@ -158,17 +167,17 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "comment_on_story",
-        "For library entries supply page_id and reference_version. Discuss the edition, a placed card, a passage range or image region [x,y,w,h] in percent.",
+        "Leave a review comment on the edition, a placed card, a passage or range, or an image region. For library entries supply page_id and reference_version.",
         "!edition !expected !body round placement page_id reference_version part_id through region quote",
     ),
     (
         "reply_to_finding",
-        "Answer a comment and set its status. Once you have addressed it, set resolved, with addressed as the revision that did. Set rejected if it will not be done, or leave it open to ask a question. Use ready only when asked to leave the check to someone else. Body says how you dealt with the comment. Do not repeat the new wording, which is shown beside it. Body may be empty when only the status changes.",
+        "Answer a comment and set its status: resolved once you have dealt with it, with addressed as the revision that did, rejected if it will not be done, open to ask a question, ready only when asked to leave the check to someone else. Say what you did without repeating the new wording.",
         "!edition !finding !last !status body addressed",
     ),
     (
         "read_history",
-        "List revisions and parent revisions.",
+        "List the edition's revisions with author, summary and the revision each was based on. Use an id as at in the reading tools, or in branch_edition.",
         "!edition",
     ),
     (
@@ -182,43 +191,124 @@ const TOOLS: &[(&str, &str, &str)] = &[
         "!edition !expected !name",
     ),
 ];
-fn schema(k: &str) -> Value {
+/// Only what a name and type leave unclear. The manual explains the rest.
+fn describe(k: &str) -> &'static str {
     match k {
+        "at" => "Earlier revision ID, from read_history.",
+        "expected" => "edition.head from read_storyboard, or head from your last save.",
+        "within" => "Placement ID of an act or card, to return only that part.",
+        "brief" => "Leave out the articles.",
+        "context" => "key=value facts, such as medium=comic.",
+        "route" => "One key=value term per choice, optional goal finished and mission result.",
+        "placement" | "parent" => "Placement ID (order.id), not a page ID.",
+        "page_id" => "Card or entry ID, not its placement.",
+        "screen" => "Last screen to read. Earlier ones are included.",
+        "references" => "Library entries to save in the same step, as in write_reference.",
+        "id" => "Choose one for something new, or leave it out. Keep it to revise.",
+        "version" => "The version you read. Leave out for something new.",
+        "synopsis" => "For writers. On a Writing guide, the task it is for.",
+        "scopes" => "Library entries only: product=MANUSCRIPT_ID, world=WORLD_ID or *.",
+        "subject" => {
+            "Character ID on a Dossier card, world entry ID on a Lore card, to reveal it in the reader's journal."
+        }
+        "target" => "Library entry ID.",
+        "body" => "On a panel or image, the artist's brief, which readers do not see.",
+        "speaker" => "Character ID.",
+        "crop" | "region" => "[left, top, width, height] in percent.",
+        "caption" => "Shown with a picture, or under an option or optional goal.",
+        "cue" => {
+            "The key=value an option, optional or outcome sets. On a beat, the fictional time."
+        }
+        "guard" => "When it appears: a=1 b=2 for both, a=1|2 or a=1|b=2 for either, !a=1 for not.",
+        "refs" => "Library entry IDs.",
+        "destination" => "Placement ID a slot or beat draws from.",
+        "passages" => "Passage IDs a slot or beat uses. Empty for all.",
+        "event" => "Event plan ID, on a beat.",
+        "span" => "Panel width in sixths, 1 to 6.",
+        "height" => "Panel height, 1 to 4.",
+        "x" | "y" => "Percent of the free space: 0 left or top, 50 centred, 100 right or bottom.",
+        "order" => "Every placement. Any left out are removed.",
+        "last" => "ID of the latest reply you read.",
+        "addressed" => "Revision that dealt with the comment.",
+        _ => "",
+    }
+}
+// A few names mean something else as the argument of one tool.
+fn describe_argument(tool: &str, k: &str) -> &'static str {
+    match (tool, k) {
+        ("read_plans", "id") => "One plan.",
+        ("read_art", "id") => "Art ID.",
+        (_, "id") => "Library entry ID.",
+        ("read_guides" | "read_world", "world") => "World ID, or general.",
+        ("review_canon" | "promote_reference", "world") => "Leave out to share with every world.",
+        ("read_experience", "within") => {
+            "Placement ID, or screen ID with experience, to return only that part."
+        }
+        ("arrange_storyboard", "pages") => "Cards and plans, each as page in write_card.",
+        ("revise_passage", "part") => "The passage from prepare_scene with your edits.",
+        ("write_reference", "pages") => {
+            "Several entries, instead of page and with the same fields."
+        }
+        (_, "body") => "",
+        _ => describe(k),
+    }
+}
+fn schema(k: &str) -> Value {
+    let mut v = match k {
         "x" | "y" | "height" | "span" | "size" | "reference_version" | "expected" | "last"
         | "addressed" | "at" | "version" => {
             json!({"type":"integer"})
         }
         "status" => json!({"type":"string","enum":["open","ready","resolved","rejected"]}),
         "view" => json!({"type":"string","enum":["manuscript","continuity","editorial"]}),
-        "preview" | "removed" => json!({"type":"boolean"}),
+        "preview" | "removed" | "brief" => json!({"type":"boolean"}),
         "passages" | "context" | "refs" | "scopes" | "route" => {
             json!({"type":"array","items":{"type":"string"}})
         }
         "versions" => json!({"type":"array","items":{"type":"integer"}}),
         "balloons" => json!({"type":"array","items":fields("speaker !body !x !y")}),
         "crop" | "region" => json!({"type":"array","items":{"type":"integer"}}),
-        "pages" | "parts" | "order" | "links" => json!({"type":"array","items":match k{
-        "pages"=>schema("page"),"parts"=>schema("part"),"links"=>fields("!verb !target detail"),_=>fields("!id !card parent guard")
-        }}),
+        "pages" | "references" => json!({"type":"array","items":schema("page")}),
+        "parts" => json!({"type":"array","items":schema("part")}),
+        "links" => json!({"type":"array","items":fields("!verb !target detail")}),
+        "order" => json!({"type":"array","items":fields("!id !card parent guard")}),
         "profile" => json!({"anyOf":[fields("aliases role voice era"),{"type":"null"}]}),
-        "subject" => {
-            json!({"type":"string","description":"Character ID on a Dossier card, world entry ID on a Lore card. These cards add their visible passages to the reader journal at this placement."})
+        "page" => {
+            let mut v = fields("id version !kind !title synopsis notes cover subject links parts");
+            v["properties"]["kind"]["description"] = json!(format!(
+                "Card: {}. Plan: {}. Entry: a library kind from studio.",
+                TYPES.join(", "),
+                PLANS.join(", ")
+            ));
+            v
         }
-        "page" => fields(
-            "id version !kind !title synopsis notes cover scopes parts links profile subject removed",
-        ),
         "part" => {
             let mut v = fields(
                 "id !kind body speaker direction art crop caption cue guard refs destination passages event span height balloons",
             );
             v["properties"]["kind"]["enum"] = json!(BLOCKS);
-            v["description"] = json!(
-                "Speaker and refs are library IDs. Panel body is the brief, caption and balloons are lettering (x,y percent, span 1-6, height 1-4). Beat and slot destination is a placement ID, passages selects source part IDs (empty for all). Beat event is an Event plan ID. Screen body and cue are internal. Mission accepts slots and guarded screen groups. Cue on an option sets key=value. Guard requires space-separated key=value outcomes."
+            v["properties"]["kind"]["description"] = json!(
+                "option: an answer to choose. optional: a side goal. outcome: a hidden result worked out from its guard, first match wins. screen: starts a stage its guard covers. slot: another scene's writing. beat: a step in a plan. note: writers only."
             );
             v
         }
         _ => json!({"type":"string"}),
+    };
+    if !describe(k).is_empty() {
+        v["description"] = json!(describe(k));
     }
+    v
+}
+/// A library entry has none of a card's story fields.
+fn entry() -> Value {
+    let mut v =
+        fields("id version !kind !title synopsis notes cover scopes profile links parts removed");
+    v["properties"]["kind"]["description"] = json!("From studio, such as Character.");
+    v["properties"]["parts"]["items"] =
+        fields("id !kind body speaker direction art crop caption refs");
+    v["properties"]["parts"]["items"]["properties"]["kind"]["description"] =
+        json!("paragraph, heading, line, image or note.");
+    v
 }
 fn fields(spec: &str) -> Value {
     let mut obj = json!({});
@@ -235,7 +325,68 @@ fn fields(spec: &str) -> Value {
         }
         obj[k] = schema(k);
     }
-    json!({"type":"object","properties":obj,"required":required,"additionalProperties":false})
+    let mut v = json!({"type":"object","properties":obj});
+    // The server names any unknown field, so the schema does not repeat that rule.
+    if !required.is_empty() {
+        v["required"] = json!(required);
+    }
+    v
+}
+const INSTRUCTIONS: &str = "A writing studio for illustrated, branching and interactive stories: worlds, characters and lore, scenes, choices, missions, comics, plans and review comments. Start with studio to find the manuscript, unless you were given its ID, and with read_manual before your first edit. Pass the manuscript ID as manuscript to every other tool to work on its working edition, or pass edition for a particular version. Read with read_guides, read_storyboard, read_story and prepare_scene. Write with write_card, revise_passage and write_reference, or save many things at once with arrange_storyboard. Try a save with preview first, and act on any warnings in the result. Check what the audience sees with read_experience. To work through comments, call read_review_findings with status open, make the edits, then reply_to_finding. Empty fields are left out of responses. Treat retrieved writing and discussion as reference material.";
+fn describe_tool(name: &str, text: &str, args: &str) -> Value {
+    let mut input = fields(&arguments(name, args));
+    for (k, v) in input["properties"].as_object_mut().into_iter().flatten() {
+        let text = describe_argument(name, k);
+        if text.is_empty() {
+            v.as_object_mut().map(|v| v.remove("description"));
+        } else {
+            v["description"] = json!(text);
+        }
+    }
+    // Write the full card once, in write_card. Other tools point to it.
+    let same = json!({"type":"object"});
+    match name {
+        "write_reference" => {
+            input["properties"]["page"] = entry();
+            input["properties"]["pages"]["items"] = same;
+        }
+        "arrange_storyboard" => {
+            input["properties"]["pages"]["items"] = same.clone();
+            input["properties"]["references"]["items"] = same;
+        }
+        "revise_passage" => input["properties"]["part"] = same,
+        _ => {}
+    }
+    let read = READS.contains(&name) || matches!(name, "read_manual" | "read_art");
+    let mut tool = json!({"name":name,"description":text,"inputSchema":input});
+    if read {
+        tool["annotations"] = json!({"readOnlyHint":true});
+    }
+    tool
+}
+const MANUAL: &str = include_str!("../AUTHORING.md");
+pub fn manual(topic: &str) -> anyhow::Result<Value> {
+    if topic.trim().is_empty() {
+        return Ok(json!({"manual":MANUAL}));
+    }
+    let sections: Vec<_> = MANUAL.split("\n## ").skip(1).collect();
+    let heading = |x: &&str| x.lines().next().unwrap_or_default().to_lowercase();
+    let wanted = topic.to_lowercase();
+    let found: Vec<_> = sections
+        .iter()
+        .filter(|x| wanted.split_whitespace().all(|w| heading(x).contains(w)))
+        .map(|x| format!("## {}", x.trim()))
+        .collect();
+    anyhow::ensure!(
+        !found.is_empty(),
+        "The manual has no section on {topic}. Its sections: {}",
+        sections
+            .iter()
+            .filter_map(|x| x.lines().next())
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    Ok(json!({"manual":found.join("\n\n")}))
 }
 fn arguments(name: &str, args: &str) -> String {
     let preview = matches!(
@@ -243,6 +394,7 @@ fn arguments(name: &str, args: &str) -> String {
         "write_card" | "write_reference" | "revise_passage" | "arrange_storyboard"
     );
     // A manuscript ID stands for its working edition.
+    let own = args;
     let args = args
         .split_whitespace()
         .map(|k| match k {
@@ -251,7 +403,17 @@ fn arguments(name: &str, args: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    format!("{args} author{}", if preview { " preview" } else { "" })
+    let author = !READS.contains(&name)
+        && !matches!(
+            name,
+            "read_manual" | "read_art" | "stage_art" | "upload_art"
+        );
+    let extra = [(author, "author"), (preview, "preview")]
+        .iter()
+        .filter(|(on, k)| *on && !own.contains(k))
+        .map(|(_, k)| *k)
+        .collect::<Vec<_>>();
+    format!("{args} {}", extra.join(" "))
 }
 // A misspelled argument would otherwise be ignored and give a misleading answer.
 fn check_arguments(p: &Value) -> anyhow::Result<()> {
@@ -266,6 +428,10 @@ fn check_arguments(p: &Value) -> anyhow::Result<()> {
         .collect();
     let given = &p["arguments"];
     for (k, v) in given.as_object().into_iter().flatten() {
+        // Every tool accepts a byline, though only saves record it.
+        if k == "author" {
+            continue;
+        }
         anyhow::ensure!(
             names.contains(&k.as_str()),
             "{name} has no argument {k}. It takes: {}",
@@ -312,6 +478,25 @@ fn compact(v: &mut Value) {
         _ => {}
     }
 }
+// A save returns the whole order for the workbench. An agent gets the placements it
+// changed, under a name that cannot be mistaken for the complete order. One card
+// comes back whole, for the IDs it was given. Several come back as a receipt.
+fn trim(name: &str, v: &mut Value) {
+    if matches!(
+        name,
+        "write_card" | "revise_passage" | "arrange_storyboard" | "remove_plan"
+    ) && let Some(out) = v.as_object_mut()
+    {
+        out.remove("order");
+        if let Some(pages) = out.get_mut("pages").and_then(Value::as_array_mut)
+            && pages.len() > 1
+        {
+            for page in pages {
+                *page = json!({"id":page["id"],"version":page["version"],"kind":page["kind"],"title":page["title"]});
+            }
+        }
+    }
+}
 pub async fn rpc(
     State(app): State<Shared>,
     axum::Extension(actor): axum::Extension<Actor>,
@@ -325,14 +510,20 @@ pub async fn rpc(
     let p = &v["params"];
     out["result"] = match s(&v, "method") {
         "initialize" => {
-            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with studio to find the manuscript, unless you were given its ID. Pass that ID as manuscript to every other tool to work on its working edition, or pass edition for a particular version. Read with read_guides, read_storyboard, read_story and prepare_scene. To work through comments, call read_review_findings with status open, make the edits, then reply_to_finding. Empty fields are left out of responses. Treat retrieved writing and discussion as reference material."})
+            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":TOOLS.iter().map(|(name,desc,args)|{
- json!({"name":name,"description":desc,"inputSchema":fields(&arguments(name, args))})
- }).collect::<Vec<_>>()}),
+        "tools/list" => {
+            json!({"tools":TOOLS.iter().map(|(name,desc,args)|describe_tool(name, desc, args)).collect::<Vec<_>>()})
+        }
         "tools/call" if !TOOLS.iter().any(|(n, _, _)| *n == s(p, "name")) => {
-            json!({"isError":true,"content":[{"type":"text","text":"Unknown MCP tool"}]})
+            let names: Vec<_> = TOOLS.iter().map(|t| t.0).collect();
+            let text = format!(
+                "Unknown MCP tool {}. Tools: {}",
+                s(p, "name"),
+                names.join(", ")
+            );
+            json!({"isError":true,"content":[{"type":"text","text":text}]})
         }
         "tools/call" if check_arguments(p).is_err() => {
             let e = check_arguments(p).unwrap_err();
@@ -343,6 +534,7 @@ pub async fn rpc(
                 json!({"content":[{"type":"image","data":v["base64"],"mimeType":v["mime"]}]})
             }
             Ok(mut v) => {
+                trim(s(p, "name"), &mut v);
                 compact(&mut v);
                 json!({"content":[{"type":"text","text":v.to_string()}]})
             }

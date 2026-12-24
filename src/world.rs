@@ -107,6 +107,22 @@ async fn knowledge(db: &mut Db, id: &str) -> Result<Book> {
     b.scope("", &context);
     Ok(b)
 }
+/// Library entries that match a request, whole or as summaries.
+pub fn entries(library: &[Page], a: &Value) -> Value {
+    let (query, kind) = (s(a, "query"), s(a, "kind"));
+    library
+        .iter()
+        .filter(|p| kind.is_empty() || p.kind.eq_ignore_ascii_case(kind))
+        .filter(|p| p.matches(query))
+        .map(|p| {
+            if a["brief"] == true {
+                json!({"id":p.id,"version":p.version,"kind":p.kind,"title":p.title,"synopsis":p.synopsis,"scopes":p.scopes})
+            } else {
+                json!(p)
+            }
+        })
+        .collect()
+}
 async fn read(db: &mut Db, a: &Value) -> Result<Value> {
     let id = required(a, "world")?;
     let book = knowledge(db, id).await?;
@@ -121,7 +137,7 @@ async fn read(db: &mut Db, a: &Value) -> Result<Value> {
     .bind(id)
     .fetch_all(db)
     .await?;
-    Ok(json!({"world":world,"manuscripts":manuscripts,"library":book.library}))
+    Ok(json!({"world":world,"manuscripts":manuscripts,"library":entries(&book.library, a)}))
 }
 // Writers author guides as library entries. The nearest advice comes first, so a
 // manuscript's own guide is read before the general one it refines.
@@ -144,11 +160,10 @@ async fn guides(db: &mut Db, a: &Value) -> Result<Value> {
             (2, "shared")
         }
     };
-    let q = s(a, "query").to_lowercase();
     let mut found: Vec<_> = b
         .library
         .iter()
-        .filter(|p| p.kind == GUIDE && !p.removed)
+        .filter(|p| p.kind == GUIDE && !p.removed && p.matches(s(a, "query")))
         .map(|p| {
             let text = p
                 .parts
@@ -161,12 +176,6 @@ async fn guides(db: &mut Db, a: &Value) -> Result<Value> {
                 .collect::<Vec<_>>()
                 .join("\n\n");
             (p, text)
-        })
-        .filter(|(p, text)| {
-            q.is_empty()
-                || format!("{} {} {text}", p.title, p.synopsis)
-                    .to_lowercase()
-                    .contains(&q)
         })
         .collect();
     found.sort_by_key(|(p, _)| (level(p).0, p.title.to_lowercase()));

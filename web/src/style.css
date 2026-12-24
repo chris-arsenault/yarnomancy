@@ -828,6 +828,8 @@ mark {
   .failure,
   .aftermath,
   .option,
+  .optional,
+  .outcome,
   .slot,
   .screen,
   .note,
@@ -1308,6 +1310,8 @@ div.hh[tabindex]:hover,
   .p:is(
     .line,
     .option,
+    .optional,
+    .outcome,
     .interface,
     .instruction,
     .aftermath,
@@ -2096,6 +2100,11 @@ div.hh[tabindex]:hover,
   padding: var(--s3) var(--s4);
   font: 16px/1.4 var(--serif);
 }
+.ch button small {
+  display: block;
+  font-size: 13px;
+  opacity: 0.75;
+}
 .ch button:hover,
 .ch [aria-pressed="true"] {
   border-color: #7fc4b8;
@@ -2704,6 +2713,8 @@ legend {
     .failure,
     .aftermath,
     .option,
+    .optional,
+    .outcome,
     .slot,
     .screen,
     .note,

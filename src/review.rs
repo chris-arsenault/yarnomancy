@@ -230,22 +230,3 @@ pub fn crop_image(bytes: &[u8], crop: &[i32]) -> Result<Vec<u8>> {
         .write_to(&mut out, image::ImageFormat::Jpeg)?;
     Ok(out.into_inner())
 }
-pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
-    // Without a placement, read to the end.
-    let end = s(a, "placement");
-    let route = strings(a, "route")?;
-    b.check_route(&route)?;
-    let mut out = vec![];
-    for pl in b.visible(&route) {
-        let p = b.page(&pl.page)?;
-        let passages = crate::composition::audience(b, p, &route)?;
-        if !passages.is_empty() {
-            out.push(json!({"placement":pl.id,"page_id":p.id,"kind":p.kind,"passages":passages}));
-        }
-        if pl.id == end {
-            return Ok(out);
-        }
-    }
-    ensure!(end.is_empty(), "That point is outside this route");
-    Ok(out)
-}

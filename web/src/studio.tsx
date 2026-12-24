@@ -1,22 +1,27 @@
 import { useMemo, type ReactNode } from "react";
 import { create } from "zustand";
-import { Eye, GitBranch, UserRoundPlus } from "lucide-react";
+import { Ban, Eye, GitBranch, UserRoundPlus } from "lucide-react";
 import {
   GUIDE,
   block,
   children,
   id,
   insert,
+  joinWays,
   move,
   page,
   placement,
+  setters,
   splitLinks,
+  termOf,
   tokens,
+  ways,
   type Block,
   type Book,
   type Finding,
   type Page,
   type Place,
+  type Way,
 } from "./model";
 import { store, useStudio, line } from "./store";
 import { cardName, Icon, Item, Pick, pop } from "./ui";
@@ -706,6 +711,10 @@ export function outcomes(b: Book) {
     string,
     { title: string; items: Map<string, string> }
   >();
+  const titles: Record<string, string> = {
+    optional: "Optional goals",
+    outcome: "Results",
+  };
   const add = (term: string, title: string, label: string) => {
     const key = term.split("=")[0];
     if (!groups.has(key)) groups.set(key, { title, items: new Map() });
@@ -714,7 +723,12 @@ export function outcomes(b: Book) {
   };
   for (const p of b.pages)
     for (const x of p.parts) {
-      if (x.kind === "option" && x.cue) add(x.cue, p.title, x.body);
+      if (setters.includes(x.kind) && x.cue)
+        add(
+          x.cue,
+          titles[x.kind] ? titles[x.kind] + ": " + p.title : p.title,
+          x.body,
+        );
       if (x.kind === "success" || x.kind === "failure") {
         add("result=success", "A mission ends", "Succeeded");
         add("result=failure", "A mission ends", "Failed");
@@ -724,25 +738,61 @@ export function outcomes(b: Book) {
     ...b.order.map((o) => o.guard),
     ...b.pages.flatMap((p) => p.parts.map((x) => x.guard)),
   ];
-  for (const t of guards.flatMap(tokens)) {
-    const [k, v] = t.split("=");
-    add(t, "Set by the game: " + k, v);
-  }
+  for (const w of guards.flatMap(tokens).flatMap(ways))
+    add(termOf(w), "Set by the game: " + w.key, w.value);
   return groups;
 }
 export function when(b: Book, guard: string) {
   const known = outcomes(b);
+  const say = (w: Way) => {
+    const t = termOf(w);
+    const g = known.get(w.key);
+    if (t === "result=success")
+      return w.not ? "the mission does not succeed" : "the mission succeeds";
+    if (t === "result=failure")
+      return w.not ? "the mission does not fail" : "the mission fails";
+    const is = w.not ? " is not " : " is ";
+    if (g?.title.startsWith("Set by the game")) return w.key + is + w.value;
+    const verb = g?.title.startsWith("Optional goals")
+      ? "finished"
+      : g?.title.startsWith("Results")
+        ? "the result"
+        : "chosen";
+    return "“" + (g?.items.get(t) || w.value) + "”" + is + verb;
+  };
   return tokens(guard)
-    .map((t) => {
-      const g = known.get(t.split("=")[0]);
-      const label = g?.items.get(t) || t.split("=")[1];
-      if (t === "result=success") return "the mission succeeds";
-      if (t === "result=failure") return "the mission fails";
-      return g?.title.startsWith("Set by the game")
-        ? t.replace("=", " is ")
-        : "“" + label + "” is chosen";
-    })
-    .join(" and ");
+    .map((t) => ways(t).map(say).join(" or "))
+    .join(", and ");
+}
+// What a condition asks of one choice: any of some answers, or none of them.
+// Terms that mix choices are kept as they are.
+function asked(guard: string, key: string) {
+  const list = tokens(guard).map(ways);
+  const about = list.filter((t) => t.every((w) => w.key === key));
+  const not =
+    about.length > 0 && about.every((t) => t.length === 1 && t[0].not);
+  if (!not && (about.length > 1 || about.some((t) => t.some((w) => w.not))))
+    return;
+  return { not, values: about.flat().map(termOf) };
+}
+function ask(guard: string, key: string, values: string[], not: boolean) {
+  const rest = tokens(guard).filter((t) => ways(t).some((w) => w.key !== key));
+  const made = values.map((v) => ({ ...ways(v)[0], not }));
+  return [
+    ...rest,
+    ...(not
+      ? made.map((w) => joinWays([w]))
+      : made.length
+        ? [joinWays(made)]
+        : []),
+  ].join(" ");
+}
+// Follow one more answer to the same choice, keeping the ones already followed.
+export function alsoAfter(guard: string, cue: string) {
+  const key = cue.split("=")[0];
+  const now = asked(guard, key);
+  const kept = now && !now.not ? now.values.filter((v) => v !== cue) : [];
+  return ask(guard, key, [...kept, cue], false);
 }
 export function Conditions({
   guard,
@@ -755,41 +805,87 @@ export function Conditions({
 }) {
   const { state } = useStudio();
   const groups = [...outcomes(state!.book)];
-  const now = tokens(guard());
+  const now = guard();
+  const mixed = tokens(now).filter(
+    (t) => new Set(ways(t).map((w) => w.key)).size > 1,
+  );
   return (
     <>
-      <h4>Show this {subject} only if</h4>
+      <h4>
+        {subject === "result"
+          ? "This is the result if"
+          : `Show this ${subject} only if`}
+      </h4>
       <div className="list">
         {!groups.length && (
           <p className="none">
             Add a player choice to the story first. Its options appear here.
           </p>
         )}
-        {groups.map(([key, g]) => (
-          <section key={key}>
-            <h5>{g.title}</h5>
-            {[...g.items].map(([term, label]) => (
-              <Item
-                key={term}
-                stay
-                icon={GitBranch}
-                on={now.includes(term)}
-                run={() =>
-                  set(
-                    [
-                      ...now.filter((t) => t.split("=")[0] !== key),
-                      ...(now.includes(term) ? [] : [term]),
-                    ].join(" "),
-                  )
-                }
-              >
-                {label}
-              </Item>
-            ))}
+        {groups.map(([key, g]) => {
+          const { not, values } = asked(now, key) || { not: false, values: [] };
+          return (
+            <section key={key}>
+              <h5>
+                {g.title}
+                {values.length > 1 && (not ? ", none of" : ", any of")}
+              </h5>
+              {[...g.items].map(([term, label]) => (
+                <Item
+                  key={term}
+                  stay
+                  icon={GitBranch}
+                  on={values.includes(term)}
+                  run={() =>
+                    set(
+                      ask(
+                        now,
+                        key,
+                        values.includes(term)
+                          ? values.filter((t) => t !== term)
+                          : [...values, term],
+                        not,
+                      ),
+                    )
+                  }
+                >
+                  {label}
+                </Item>
+              ))}
+              {values.length > 0 && (
+                <Item
+                  stay
+                  icon={Ban}
+                  on={not}
+                  run={() => set(ask(now, key, values, !not))}
+                >
+                  Only if this did not happen
+                </Item>
+              )}
+            </section>
+          );
+        })}
+        {mixed.map((t) => (
+          <section key={t}>
+            <h5>Either of these</h5>
+            <Item
+              stay
+              icon={GitBranch}
+              on
+              run={() =>
+                set(
+                  tokens(now)
+                    .filter((x) => x !== t)
+                    .join(" "),
+                )
+              }
+            >
+              {when(state!.book, t)}
+            </Item>
           </section>
         ))}
       </div>
-      {!!now.length && (
+      {!!now && (
         <>
           <hr />
           <Item icon={Eye} run={() => set("")}>

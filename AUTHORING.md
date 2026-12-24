@@ -1,6 +1,6 @@
 # Writing over MCP
 
-Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manuscripts, editions, library vocabulary, card kinds and passage types. Use the IDs returned by your studio in place of the placeholders below.
+This guide is also the `read_manual` tool, whole or one section at a time with `topic`. Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manuscripts, editions, library vocabulary, card kinds and passage types. Use the IDs returned by your studio in place of the placeholders below.
 
 ## Choose the world and manuscript
 
@@ -14,9 +14,21 @@ Every library entry says where it applies in `scopes`:
 | `world=WORLD_ID` | Every manuscript in a world |
 | `*` | Every world |
 
-Reading with an `edition` returns only what applies to it, plus anything it refers to. Use `read_world` for what a whole world shares.
+Reading with an `edition` returns only what applies to it, plus anything it refers to. Use `read_world` for what a whole world shares. A save warns when an entry links to one in another world, unless the link is `inspired by`.
 
 Empty fields are left out of every response. Send back only the fields you use.
+
+## Choose IDs and save things together
+
+IDs may use letters, digits, dots, dashes and underscores, up to 100 characters. Choose your own for anything new, or leave them out to have them assigned. Your own let new things refer to each other in one save, and make an import repeatable. A new item has no `version`. A revision sends back the version you read.
+
+`arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and the complete `order`, all or nothing. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
+
+A save returns the new `head`, the card it saved, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy. A save of several cards lists only their IDs and versions. Read one with `prepare_scene` for its passage IDs.
+
+## Read only what you need
+
+`read_storyboard`, `read_story`, `read_edition` and `read_experience` take `within`, the placement ID of an act or card, to return only that part. A partial storyboard lists `placements` rather than `order`, because `arrange_storyboard` removes placements left out of the order it receives. Search with `read_library` using `query` and `kind`. Queries match whole words. Add `brief` for a list without the articles.
 
 ## Follow the writing guides
 
@@ -51,15 +63,44 @@ Use `write_card` with the current edition head as `expected`. For a new page the
 
 Separate paragraphs with a blank line. A heading begins with `# `. Lines begin with `@` and a character name, one of their other names or an ID. Create the character first with `write_reference` if needed.
 
-For structured writing, supply the page's `parts` instead of a script. Each part has a `kind` and `body`. A line uses a character ID in `speaker` and optionally a delivery `direction`. Use `refs` for related library IDs. A panel stores its visual brief in `body`, its lettering in `caption`, and the ID from `upload_art` in `art`. An option uses a `cue` such as `channel=cut`. A later passage or placement can require it in `guard`.
+For structured writing, supply the page's `parts` instead of a script. Each part has a `kind` and `body`. A line uses a character ID in `speaker` and optionally a delivery `direction`. Use `refs` for related library IDs. A panel stores its visual brief in `body`, its lettering in `caption`, and the ID from `upload_art` in `art`. [Choices and conditions](#choices-conditions-and-endings) covers options and branches.
 
 To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand assigns fresh passage IDs. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
 
-Preview writing operations with `preview: true`. Nothing is saved, so the result has no `head` and new IDs are provisional. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
+Preview writing operations with `preview: true`. Nothing is saved, so the result has no `head`. IDs you supplied stay the same when you save, and assigned ones change. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
+
+## Choices, conditions and endings
+
+An `option` is one answer the audience can choose. Its `body` is the answer, `cue` is the outcome it sets as `key=value`, and `caption` can say what is at stake. The options of one choice share a key. A card of kind `Choice` holds the options, and options can also sit inside a scene.
+
+`guard` says when a passage, a `screen` or a placement appears:
+
+| Condition | Appears when |
+| --- | --- |
+| `tram=ari` | That outcome happened |
+| `tram=ari\|nera` | Either value of `tram` |
+| `tram=ari\|medic=saved` | Either outcome, from different choices |
+| `!tow=garden` | That outcome did not happen, which includes a choice not made |
+| `tram=ari !tow=garden` | Both terms hold |
+
+A placement also needs the conditions of its parents.
+
+An `outcome` passage works out a result from earlier ones. The audience never sees it. Put the result in `cue`, what it means in `body` for other writers, and the rule in `guard`. The first outcome for a key that applies in story order wins, so finish with one that has no guard for the remaining case. Later guards use the result like any other outcome.
+
+```json
+[
+  {"kind":"outcome","body":"Renn stays","cue":"renn=stays","guard":"tram=ari|medic=saved"},
+  {"kind":"outcome","body":"Renn leaves","cue":"renn=leaves"}
+]
+```
+
+Missions end with `result=success` or `result=failure`. Guard the `success` and `failure` passages, and anything that follows from them, with those terms.
+
+Reading tools take a `route`, a list with one term for each choice made, each optional goal finished and the mission result. `sets` in `read_story` and `read_experience` gives the terms, and `ends` marks where a mission waits for its result. Results from `outcome` passages follow from the route. To check a branch on its own, put a result in the route and it replaces the rule.
 
 ## Review the result
 
-Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. For a blind reading, give a fresh chat client the edition, stopping placement ID and route. Have it use only `read_experience` and `read_art` with each panel's crop. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
+Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. It includes everything before that point. Use `within` for one act alone. For a blind reading, give a fresh chat client the edition, stopping placement ID and route. Have it use only `read_experience` and `read_art` with each panel's crop. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
 
 The chat client can submit a review with `comment_on_story`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
 
@@ -101,7 +142,7 @@ Use `read_plans` with an optional plan ID to follow the writing, intersections a
 
 ## Build the audience view
 
-A Mission can combine original writing with linked passages. Start a stage with a `screen` and follow it with writing such as a briefing, an objective, instructions or dialogue. Use a `slot` to draw from an existing scene or another non-mission card. A guard on a screen applies to the whole stage. For example, use `result=success` on the victory stage and `result=failure` on the retry stage.
+A Mission can combine original writing with linked passages. Start a stage with a `screen` and follow it with writing such as a briefing, an objective, instructions or dialogue. Use a `slot` to draw from an existing scene or another non-mission card. An `objective` is a goal the player must meet. An `optional` passage is one they may, with its label in `body`, what is at stake in `caption` and the outcome of finishing it in `cue`, such as `medic=saved`. Guard what follows with that term, and what follows from leaving it undone with `!medic=saved`. A guard on a screen applies to the whole stage. For example, use `result=success` on the victory stage and `result=failure` on the retry stage.
 
 Write separate Experience plans for each audience path. The following page groups a line and the interface text visible beside it, then shows a mission. Use placement IDs from `read_storyboard` and passage IDs from `prepare_scene`. Omitting `passages` includes the full visible source. Slots follow their authored order, and selected passages within a slot follow source order.
 
@@ -119,12 +160,12 @@ Write separate Experience plans for each audience path. The following page group
 }
 ```
 
-Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen through that point. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
+Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen, from the first through that one. Pass a screen ID as `within` for one screen alone. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
 
-For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions as percentages. The reader receives the speech and resolved names. Keep the art direction in the panel body.
+For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body.
 
 ## Review a revision
 
 Use `compare_exchange` with `edition`, `page_id`, `part_id`, optional `through` and the earlier edition revision in `at`. The response includes the selected range in both versions, the cast and neighboring passages. Replace the complete page in one `write_card` call when revising several lines together.
 
-Set `scopes` to `["product=MANUSCRIPT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. Then call `promote_reference` with the entry's version and the returned `versions` to share it and what it links to.
+Set `scopes` to `["product=MANUSCRIPT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. To share an entry with every manuscript in its world, inspect `review_canon` with the entry ID and the `world`, then call `promote_reference` with the same world, the entry's version as `reference_version` and the returned `versions`. That also shares what it links to. Leave out `world` to share it with every world.

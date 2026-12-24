@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,15 +9,8 @@ import {
   NotebookText,
   X,
 } from "lucide-react";
-import {
-  active,
-  path,
-  projected,
-  screens,
-  type Block,
-  type Book,
-  type Page,
-} from "./model";
+import { type Page, type Passage } from "./model";
+import { readingQuery } from "./query";
 import { store, useStudio } from "./store";
 import { Art, Glyph, Item, pop, popped, shut } from "./ui";
 import { Formatted } from "./Text";
@@ -25,79 +19,28 @@ import { rows, tall, wide } from "./Comic";
 import { round } from "./Comments";
 import { runs } from "./Manuscript";
 
-type Screen = {
-  id: string;
-  parts: Block[];
-  page: string;
-  place?: string;
-  part?: string;
-  // A mission stops here until someone says how it went.
-  ends: boolean;
-};
-const written = (b: Block) =>
-  b.body.trim() || b.caption.trim() || b.art || b.balloons.length;
-const seen = (b: Block) =>
-  b.kind === "panel" || b.kind === "image"
-    ? b.art || b.caption.trim() || b.balloons.length
-    : b.body.trim();
-function follow(book: Book, plan: Page | undefined, route: string[]): Screen[] {
-  const ends = (p: Page) =>
-    p.parts.some((b) => /(^|\s)result=/.test(b.guard) && written(b));
-  if (plan)
-    return screens(plan)
-      .filter((g) => !g.screen || active(g.screen.guard, route))
-      .map((g) => ({
-        id: g.screen?.id || plan.id,
-        page: plan.id,
-        part: g.screen?.id,
-        parts: projected(book, { ...plan, parts: g.parts }, route).filter(seen),
-        ends: g.parts.some((b) => {
-          const o = book.order.find((x) => x.id === b.destination);
-          const p = book.pages.find((x) => x.id === o?.page);
-          return !!p && ends(p);
-        }),
-      }))
-      .filter((s) => s.parts.length || s.ends);
-  return path(book.order, route).flatMap((o) => {
-    const p = book.pages.find((x) => x.id === o.page);
-    if (!p || p.kind === "Sequence") return [];
-    return screens(p)
-      .filter((g) => !g.screen || active(g.screen.guard, route))
-      .map((g, i) => ({
-        id: o.id + i,
-        page: p.id,
-        place: o.id,
-        parts: projected(book, { ...p, parts: g.parts }, route).filter(seen),
-        ends: ends({ ...p, parts: g.parts }),
-      }))
-      .filter((s) => s.parts.length || s.ends);
-  });
-}
 export function Material({
   parts,
   library,
 }: {
-  parts: Block[];
+  parts: Passage[];
   library: Page[];
 }) {
   const tones = toneMap(library);
-  const who = (id: string) => library.find((p) => p.id === id)?.title;
+  const tone = (name: string) =>
+    tones[library.find((p) => p.title === name)?.id || ""];
   return (
     <>
-      {runs(parts, (b) => b.kind === "panel").map((g) =>
+      {runs(parts, (b) => b.kind === "panel").map((g, n) =>
         g[0].kind === "panel" ? (
-          <div className="cx" key={g[0].id}>
-            {rows(g).map((row) => (
-              <div
-                className="row"
-                style={{ height: tall(row) }}
-                key={row[0].id}
-              >
-                {row.map((b) => (
-                  <div className="cell" style={{ flex: wide(b) }} key={b.id}>
+          <div className="cx" key={n}>
+            {rows(g).map((row, r) => (
+              <div className="row" style={{ height: tall(row) }} key={r}>
+                {row.map((b, c) => (
+                  <div className="cell" style={{ flex: wide(b) }} key={c}>
                     <div className="pn">
                       {b.art && <Art asset={b.art} crop={b.crop} />}
-                      {b.caption && <div className="cap">{b.caption}</div>}
+                      {b.text && <div className="cap">{b.text}</div>}
                       {b.balloons.map((l, i) => (
                         <div
                           key={i}
@@ -106,10 +49,10 @@ export function Material({
                             left: l.x + "%",
                             top: l.y + "%",
                             transform: `translate(-${l.x}%,-${l.y}%)`,
-                            borderColor: tones[l.speaker],
+                            borderColor: tone(l.speaker),
                           }}
                         >
-                          {l.body}
+                          {l.text}
                         </div>
                       ))}
                     </div>
@@ -119,21 +62,22 @@ export function Material({
             ))}
           </div>
         ) : (
-          g.map((b) =>
-            b.kind === "option" ? null : b.kind === "image" ? (
-              <figure key={b.id}>
+          g.map((b, k) =>
+            b.kind === "option" || b.kind === "optional" ? null : b.kind ===
+              "image" ? (
+              <figure key={k}>
                 {b.art && (
                   <div className="shot">
                     <Art asset={b.art} crop={b.crop} fit="contain" />
                   </div>
                 )}
-                {b.caption && <figcaption>{b.caption}</figcaption>}
+                {b.text && <figcaption>{b.text}</figcaption>}
               </figure>
             ) : (
-              <div className={"say-" + b.kind} key={b.id}>
-                {b.speaker && <b>{who(b.speaker)}</b>}
-                {b.direction && b.kind === "line" && <i>({b.direction})</i>}
-                <Formatted text={b.body} />
+              <div className={"say-" + b.kind} key={k}>
+                {b.speaker && <b>{b.speaker}</b>}
+                {b.direction && <i>({b.direction})</i>}
+                <Formatted text={b.text} />
               </div>
             ),
           )
@@ -151,13 +95,19 @@ export function Read() {
   const [route, setRoute] = useState<string[]>([]);
   const [at, setAt] = useState(0);
   const top = useRef<HTMLDivElement>(null);
-  const list = follow(book, plan, route);
+  const { id: edition, head } = state!.edition;
+  const reading = useQuery(
+    readingQuery(edition, head, plan?.id || "", route, store.flush),
+  );
+  const list = reading.data || [];
   const i = Math.min(at, Math.max(0, list.length - 1));
   const now = list[i];
-  const options = now?.parts.filter((b) => b.kind === "option") || [];
+  const goals = now?.passages.filter((b) => b.kind === "optional") || [];
+  const options = now?.passages.filter((b) => b.kind === "option") || [];
   const keyOf = (t: string) => t.split("=")[0];
   const open =
-    (options.length > 0 && !options.some((b) => route.includes(b.cue))) ||
+    reading.isPlaceholderData ||
+    (options.length > 0 && !options.some((b) => route.includes(b.sets!))) ||
     (now?.ends && !route.some((t) => keyOf(t) === "result"));
   const pick = (cue: string) =>
     setRoute([...route.filter((t) => keyOf(t) !== keyOf(cue)), cue]);
@@ -180,39 +130,23 @@ export function Read() {
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   });
-  const cards = list
-    .slice(0, i + 1)
-    .flatMap((s) =>
-      s.place
-        ? [book.order.find((o) => o.id === s.place)?.page]
-        : book.pages
-            .find((p) => p.id === s.page)!
-            .parts.slice(
-              book.pages
-                .find((p) => p.id === s.page)!
-                .parts.findIndex((b) => b.id === s.part) + 1,
-            )
-            .slice(0, s.parts.length)
-            .map((b) => book.order.find((o) => o.id === b.destination)?.page),
-    )
-    .map((id) => book.pages.find((p) => p.id === id))
-    .filter((p): p is Page => !!p?.subject);
+  // Each entry learned so far, once even if its card is shown again.
+  const learned = new Map<string, Map<string, Passage>>();
+  for (const b of list.slice(0, i + 1).flatMap((s) => s.passages)) {
+    if (!b.about) continue;
+    if (!learned.has(b.about)) learned.set(b.about, new Map());
+    learned.get(b.about)!.set(JSON.stringify(b), b);
+  }
   const journal = (el: Element) =>
     pop(
       el,
       "Journal",
       <div className="card journal">
-        {!cards.length && <p>Nothing learned yet.</p>}
-        {[...new Set(cards.map((c) => c.subject!))].map((id) => (
+        {!learned.size && <p>Nothing learned yet.</p>}
+        {[...learned].map(([id, passages]) => (
           <section key={id}>
             <h4>{book.library.find((p) => p.id === id)?.title}</h4>
-            {[...new Set(cards.filter((c) => c.subject === id))].map((c) => (
-              <Material
-                key={c.id}
-                parts={projected(book, c, route)}
-                library={book.library}
-              />
-            ))}
+            <Material parts={[...passages.values()]} library={book.library} />
           </section>
         ))}
       </div>,
@@ -222,19 +156,43 @@ export function Read() {
     <div className="rd">
       <div className="rs" ref={top} tabIndex={-1} aria-live="polite">
         {now ? (
-          <Material parts={now.parts} library={book.library} />
+          <Material parts={now.passages} library={book.library} />
         ) : (
-          <p>There is nothing to read yet. Write a scene first.</p>
+          !reading.isPending && (
+            <p>
+              {reading.error?.message ||
+                "There is nothing to read yet. Write a scene first."}
+            </p>
+          )
+        )}
+        {goals.length > 0 && (
+          <div className="ch" role="group" aria-label="Optional goals">
+            {goals.map((b) => (
+              <button
+                key={b.sets}
+                aria-pressed={route.includes(b.sets!)}
+                onClick={() =>
+                  route.includes(b.sets!)
+                    ? setRoute(route.filter((t) => t !== b.sets))
+                    : pick(b.sets!)
+                }
+              >
+                Also: {b.text}
+                {b.caption && <small>{b.caption}</small>}
+              </button>
+            ))}
+          </div>
         )}
         {options.length > 0 && (
           <div className="ch">
-            {options.map((b) => (
+            {options.map((b, n) => (
               <button
-                key={b.id}
-                aria-pressed={route.includes(b.cue)}
-                onClick={() => pick(b.cue)}
+                key={n}
+                aria-pressed={route.includes(b.sets!)}
+                onClick={() => pick(b.sets!)}
               >
-                {b.body}
+                {b.text}
+                {b.caption && <small>{b.caption}</small>}
               </button>
             ))}
           </div>
@@ -297,7 +255,7 @@ export function Read() {
         <div className="tr">
           {list.map((s, n) => (
             <button
-              key={s.id}
+              key={n}
               className={n < i ? "seen" : ""}
               aria-current={n === i}
               aria-label={"Screen " + (n + 1)}
@@ -308,7 +266,7 @@ export function Read() {
         </div>
         <Glyph
           icon={ArrowRight}
-          tip={open ? "Choose first" : "Next"}
+          tip={open && !reading.isPlaceholderData ? "Choose first" : "Next"}
           disabled={open || i >= list.length - 1}
           run={() => step(1)}
         />
@@ -335,7 +293,11 @@ export function Read() {
             pop(
               el,
               "Comment",
-              <Remark page={now.page} place={now.place} part={now.part} />,
+              <Remark
+                page={now.page_id || plan!.id}
+                place={now.placement}
+                part={now.placement ? undefined : now.screen}
+              />,
             )
           }
         />

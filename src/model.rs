@@ -125,9 +125,14 @@ pub const BLOCKS: &[&str] = &[
     "interface",
     "aftermath",
     "option",
+    "optional",
+    "outcome",
     "transition",
     "note",
 ];
+/// Passages whose cue sets a key=value outcome: a choice the reader makes, a side
+/// goal the player may finish, and a result worked out from earlier outcomes.
+pub const SETTERS: &[&str] = &["option", "optional", "outcome"];
 pub fn rect(r: &[i32]) -> bool {
     r.is_empty()
         || (r.len() == 4
@@ -143,10 +148,101 @@ pub fn condition(s: &str) -> bool {
             .is_some_and(|(k, v)| valid_id(k) && valid_id(v))
     })
 }
+/// One way for a term to hold: an outcome was reached, or with `!`, it was not.
+pub struct Way<'a> {
+    not: bool,
+    pub key: &'a str,
+    value: &'a str,
+}
+impl Way<'_> {
+    fn term(&self) -> String {
+        format!("{}={}", self.key, self.value)
+    }
+}
+/// The ways in `tram=ari|nera`, `train=officers|medic=saved` or `!tow=garden`.
+/// A value on its own belongs to the key before it.
+pub fn ways(term: &str) -> Option<Vec<Way<'_>>> {
+    let mut key = "";
+    term.split('|')
+        .map(|x| {
+            let (not, x) = x.strip_prefix('!').map_or((false, x), |x| (true, x));
+            let value = x.split_once('=').map_or(x, |(k, v)| {
+                key = k;
+                v
+            });
+            (valid_id(key) && valid_id(value)).then_some(Way { not, key, value })
+        })
+        .collect()
+}
+fn check_guard(guard: &str, at: &str) -> Result<()> {
+    ensure!(
+        guard.split_whitespace().all(|t| ways(t).is_some()),
+        "{at} has the condition \"{guard}\". Write key=value, key=a|b for either one, or !key=value for not. Put a space between terms that must all hold."
+    );
+    Ok(())
+}
+/// Every term has to hold, each in any one of its ways.
 pub fn active(guard: &str, route: &[String]) -> bool {
+    guard.split_whitespace().all(|t| {
+        ways(t).is_some_and(|w| {
+            w.iter()
+                .any(|w| route.iter().any(|r| *r == w.term()) != w.not)
+        })
+    })
+}
+/// Whether some route can satisfy both sets of terms. A term that mixes keys can
+/// always hold another way, so only terms about a single key rule a route out.
+fn compatible(a: &[&str], b: &[&str]) -> bool {
+    let terms: Vec<_> = a
+        .iter()
+        .chain(b)
+        .filter_map(|t| ways(t))
+        .filter(|w| w.iter().all(|x| x.key == w[0].key))
+        .collect();
+    terms.iter().all(|t| {
+        let same: Vec<_> = terms.iter().filter(|o| o[0].key == t[0].key).collect();
+        same.iter()
+            .flat_map(|o| o.iter().map(|w| w.value))
+            .chain([""])
+            .any(|v| {
+                same.iter()
+                    .all(|o| o.iter().any(|w| (w.value == v) != w.not))
+            })
+    })
+}
+/// Terms in a condition that nothing in the story can make true or false.
+fn unmet(set: &BTreeSet<String>, guard: &str, at: &str) -> Vec<String> {
     guard
         .split_whitespace()
-        .all(|g| route.iter().any(|a| a == g))
+        .filter_map(ways)
+        .flatten()
+        .filter(|w| w.key != "result" && !set.contains(&w.term()))
+        .map(|w| {
+            let key = format!("{}=", w.key);
+            let values: Vec<_> = set.iter().filter_map(|t| t.strip_prefix(&key)).collect();
+            if values.is_empty() {
+                format!(
+                    "{at} depends on {}, but no option, optional goal or outcome sets {}.",
+                    w.term(),
+                    w.key
+                )
+            } else {
+                format!(
+                    "{at} depends on {}, but {} is only ever {}.",
+                    w.term(),
+                    w.key,
+                    values.join(", ")
+                )
+            }
+        })
+        .collect()
+}
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
 }
 impl Page {
     pub fn plan(&self) -> bool {
@@ -156,53 +252,63 @@ impl Page {
         if self.id.is_empty() {
             self.id = uid()
         }
+        ensure!(!self.title.trim().is_empty(), "Give {} a title", self.id);
         ensure!(
-            valid_id(&self.id) && !self.title.trim().is_empty(),
-            "Give the card a title and a valid ID"
+            valid_id(&self.id),
+            "\"{}\" is not a usable ID for {}. Use up to 100 letters, digits, dots, dashes or underscores.",
+            self.id,
+            self.title
         );
+        let title = self.title.clone();
         let mut ids = HashSet::new();
-        for p in &mut self.parts {
+        for (i, p) in self.parts.iter_mut().enumerate() {
+            let at = format!("Passage {} ({}) in {title}", i + 1, p.kind);
             if p.id.is_empty() {
                 p.id = uid()
             }
             ensure!(
                 valid_id(&p.id) && ids.insert(p.id.clone()),
-                "Each passage needs a distinct ID"
+                "{at} needs its own valid ID, not \"{}\"",
+                p.id
             );
             ensure!(
                 BLOCKS.contains(&p.kind.as_str()),
-                "Unknown passage kind {}",
-                p.kind
+                "{at} has an unknown kind. Use one of: {}",
+                BLOCKS.join(", ")
             );
             ensure!(
-                rect(&p.crop) && condition(&p.guard),
-                "Invalid crop or condition"
+                rect(&p.crop),
+                "{at} has the crop {:?}. Use [left, top, width, height] in percent within the picture.",
+                p.crop
+            );
+            check_guard(&p.guard, &at)?;
+            ensure!(
+                (0..=6).contains(&p.span) && (0..=4).contains(&p.height),
+                "{at} needs a span from 1 to 6 and a height from 1 to 4"
             );
             ensure!(
-                (0..=6).contains(&p.span)
-                    && (0..=4).contains(&p.height)
-                    && (p.kind == "panel" || p.balloons.is_empty()),
-                "Check panel size and lettering"
+                p.kind == "panel" || p.balloons.is_empty(),
+                "{at} cannot hold balloons. Only a panel can."
             );
             ensure!(
                 p.balloons.iter().all(|l| !l.body.trim().is_empty()
                     && (0..=100).contains(&l.x)
                     && (0..=100).contains(&l.y)),
-                "Give each balloon text and a position inside its panel"
+                "{at} needs text in each balloon, and x and y from 0 to 100"
             );
-            if p.kind == "option" {
+            if SETTERS.contains(&p.kind.as_str()) {
                 ensure!(
                     !p.body.trim().is_empty()
                         && condition(&p.cue)
                         && p.cue.split_whitespace().count() == 1
                         && p.cue.trim() == p.cue,
-                    "Give each choice a label and a key=value outcome"
+                    "{at} needs a label in body and one key=value outcome in cue"
                 );
             }
             if p.kind == "line" {
                 ensure!(
                     !p.speaker.is_empty(),
-                    "Select a speaker for each dialogue line"
+                    "{at} needs a speaker, the ID of a character"
                 );
             }
         }
@@ -217,6 +323,46 @@ impl Page {
                             .map_or_else(|| context.iter().any(|x| x == v), |id| id == product)
                     }))
         })
+    }
+    /// Whether an entry holds every word of a search.
+    pub fn matches(&self, query: &str) -> bool {
+        let profile = self.profile.clone().unwrap_or_default();
+        let mut text = vec![
+            self.title.as_str(),
+            self.kind.as_str(),
+            &self.synopsis,
+            &self.notes,
+            &profile.aliases,
+            &profile.role,
+            &profile.voice,
+            &profile.era,
+        ];
+        text.extend(self.links.iter().map(|l| l.detail.as_str()));
+        for p in &self.parts {
+            text.extend([p.body.as_str(), &p.caption]);
+        }
+        let held = words(&text.join(" "));
+        self.id == query.trim() || words(query).iter().all(|w| held.contains(w))
+    }
+    /// Where this card or entry names a library entry, for error messages.
+    pub fn mention(&self, id: &str) -> String {
+        if let Some(l) = self.links.iter().find(|l| l.target == id) {
+            return format!("the link \"{}\" in {}", l.verb, self.title);
+        }
+        let part = self.parts.iter().position(|p| {
+            p.speaker == id
+                || p.refs.iter().any(|r| r == id)
+                || p.balloons.iter().any(|l| l.speaker == id)
+        });
+        match part {
+            Some(i) => format!(
+                "passage {} ({}) in {}",
+                i + 1,
+                self.parts[i].kind,
+                self.title
+            ),
+            None => format!("the subject of {}", self.title),
+        }
     }
     pub fn references(&self) -> impl Iterator<Item = &str> {
         self.links
@@ -243,7 +389,9 @@ impl Book {
             .order
             .iter()
             .position(|p| p.id == parent)
-            .ok_or_else(|| anyhow::anyhow!("Unknown parent"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("There is no placement {parent} on this storyboard. Use order.id from read_storyboard, not a page ID.")
+            })?;
         let mut descendants = HashSet::from([parent]);
         let mut index = start + 1;
         while let Some(next) = self.order.get(index) {
@@ -254,6 +402,67 @@ impl Book {
             index += 1;
         }
         Ok(index)
+    }
+
+    /// The placement given and everything under it, or every placement for "".
+    pub fn within(&self, id: &str) -> Result<HashSet<&str>> {
+        if id.is_empty() {
+            return Ok(self.order.iter().map(|p| p.id.as_str()).collect());
+        }
+        let end = self.after_subtree(id)?;
+        let start = self.order.iter().position(|p| p.id == id).unwrap_or(end);
+        Ok(self.order[start..end]
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect())
+    }
+    /// A route with the outcomes that follow from it. The first that applies wins,
+    /// in story order, and a term given in the route is kept.
+    pub fn resolve(&self, route: &[String]) -> Vec<String> {
+        let mut known = route.to_vec();
+        let mut shown = HashSet::from([""]);
+        for place in &self.order {
+            if !shown.contains(place.parent.as_str()) || !active(&place.guard, &known) {
+                continue;
+            }
+            shown.insert(&place.id);
+            let mut stage = true;
+            for p in self.page(&place.page).map_or(&[][..], |p| &p.parts) {
+                if p.kind == "screen" {
+                    stage = active(&p.guard, &known);
+                }
+                let key = p.cue.split_inclusive('=').next().unwrap_or_default();
+                if p.kind == "outcome"
+                    && stage
+                    && active(&p.guard, &known)
+                    && !known.iter().any(|t| t.starts_with(key))
+                {
+                    known.push(p.cue.clone());
+                }
+            }
+        }
+        known
+    }
+    /// Things a save accepts that will not do what their author expects.
+    pub fn warnings(&self, touched: &[String], placed: &[&Place]) -> Vec<String> {
+        let set = self.set();
+        let title = |id: &str| self.page(id).map_or("", |p| p.title.as_str());
+        let mut found: Vec<_> = placed
+            .iter()
+            .flat_map(|o| unmet(&set, &o.guard, title(&o.page)))
+            .collect();
+        for p in self.pages.iter().filter(|p| touched.contains(&p.id)) {
+            for (i, b) in p.parts.iter().enumerate() {
+                let at = format!("Passage {} ({}) in {}", i + 1, b.kind, p.title);
+                found.extend(unmet(&set, &b.guard, &at));
+                if !b.caption.trim().is_empty()
+                    && !matches!(b.kind.as_str(), "panel" | "image" | "option" | "optional")
+                {
+                    found.push(format!("{at} has a caption, which readers only see on pictures, options and optional goals."));
+                }
+            }
+        }
+        found
     }
 
     pub fn page(&self, id: &str) -> Result<&Page> {
@@ -301,9 +510,11 @@ impl Book {
         let mut ancestors = vec![""];
         for p in &self.order {
             ensure!(
-                valid_id(&p.id) && seen.insert(&p.id) && condition(&p.guard),
-                "Invalid placement ID or condition"
+                valid_id(&p.id) && seen.insert(&p.id),
+                "Each placement needs its own valid ID, not \"{}\"",
+                p.id
             );
+            check_guard(&p.guard, &format!("Placement {}", p.id))?;
             ensure!(
                 self.pages.iter().any(|x| x.id == p.page && !x.plan()),
                 "Missing card {}",
@@ -321,11 +532,25 @@ impl Book {
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
             ensure!(
-                (p.plan() || TYPES.contains(&p.kind.as_str())) && !lib.contains_key(p.id.as_str()),
-                "Invalid card kind or ID"
+                p.plan() || TYPES.contains(&p.kind.as_str()),
+                "{} has the unknown card kind \"{}\". Use one of: {}, {}",
+                p.title,
+                p.kind,
+                TYPES.join(", "),
+                PLANS.join(", ")
+            );
+            ensure!(
+                !lib.contains_key(p.id.as_str()),
+                "{} uses the ID of a library entry, {}",
+                p.title,
+                p.id
             );
             for id in p.references() {
-                ensure!(lib.contains_key(id), "Missing reference {id}")
+                ensure!(
+                    lib.contains_key(id),
+                    "There is no library entry {id}. It is named by {}.",
+                    p.mention(id)
+                )
             }
             ensure!(!p.removed, "Take a card off the storyboard to remove it");
             ensure!(p.profile.is_none(), "Profiles belong to library entries");
@@ -343,12 +568,15 @@ impl Book {
                     b.balloons.iter().all(
                         |l| l.speaker.is_empty() || lib[l.speaker.as_str()].kind == "Character"
                     ),
-                    "Select a character for speech"
+                    "A balloon in {} is spoken by an entry that is not a character",
+                    p.title
                 );
                 if !b.speaker.is_empty() {
                     ensure!(
                         lib[b.speaker.as_str()].kind == "Character",
-                        "Speaker must reference a character"
+                        "{} in {} is not a character, so cannot speak",
+                        lib[b.speaker.as_str()].title,
+                        p.title
                     );
                 }
             }
@@ -416,13 +644,20 @@ impl Book {
     }
     /// Everything a reader or a mission can set, from choices and conditions.
     pub fn outcomes(&self) -> BTreeSet<String> {
-        let mut known = BTreeSet::new();
-        for p in &self.order {
-            known.extend(p.guard.split_whitespace().map(String::from));
+        let parts = self.pages.iter().flat_map(|p| &p.parts);
+        let guards = self.order.iter().map(|p| &p.guard);
+        let mut known = self.set();
+        for guard in guards.chain(parts.map(|b| &b.guard)) {
+            let needed = guard.split_whitespace().filter_map(ways).flatten();
+            known.extend(needed.map(|w| w.term()));
         }
+        known
+    }
+    /// What the story itself can set.
+    fn set(&self) -> BTreeSet<String> {
+        let mut known = BTreeSet::new();
         for b in self.pages.iter().flat_map(|p| &p.parts) {
-            known.extend(b.guard.split_whitespace().map(String::from));
-            if b.kind == "option" {
+            if SETTERS.contains(&b.kind.as_str()) {
                 known.insert(b.cue.clone());
             }
             if matches!(b.kind.as_str(), "success" | "failure") {
@@ -470,11 +705,7 @@ impl Book {
                 continue;
             }
             let theirs = self.conditions(place);
-            let key = |t: &str| t.split('=').next().unwrap_or_default().to_string();
-            if theirs
-                .iter()
-                .any(|t| mine.iter().any(|m| key(t) == key(m) && t != m))
-            {
+            if !compatible(&mine, &theirs) {
                 continue;
             }
             found.push(place);
@@ -538,16 +769,21 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
                 .split_once('(')
                 .map_or((cue, ""), |(n, d)| (n, d.trim_end_matches(')')));
             let found = speakers(name.trim(), people);
+            let cast: Vec<_> = people
+                .iter()
+                .filter(|p| p.kind == "Character" && !p.removed)
+                .map(|p| p.title.as_str())
+                .collect();
+            ensure!(
+                !found.is_empty() || !cast.is_empty(),
+                "No character here is called {}, and this manuscript has no characters yet. Create them first with write_reference.",
+                name.trim()
+            );
             ensure!(
                 !found.is_empty(),
-                "No character here is called {}. Create them first, or use one of: {}",
+                "No character here is called {}. Create them first with write_reference, or use one of: {}",
                 name.trim(),
-                people
-                    .iter()
-                    .filter(|p| p.kind == "Character" && !p.removed)
-                    .map(|p| p.title.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                cast.join(", ")
             );
             ensure!(
                 found.len() == 1,
@@ -619,6 +855,74 @@ mod tests {
         };
         b.scope("novel", &[]);
         assert_eq!(b.library.len(), 2);
+    }
+    #[test]
+    fn a_script_without_a_cast_says_so() {
+        let error = script("@Pip: Hm.", &[]).unwrap_err().to_string();
+        assert!(error.contains("no characters yet"), "{error}");
+    }
+    fn route(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+    #[test]
+    fn conditions_take_either_and_not() {
+        for (guard, yes, no) in [
+            ("tram=ari|nera", "tram=nera", "tram=mora"),
+            ("a=1|b=2", "b=2", "a=2 b=1"),
+            ("!tow=garden", "tow=shop", "tow=garden"),
+            ("a=1|!b=2 c=3", "b=1 c=3", "b=2 c=3"),
+        ] {
+            assert!(active(guard, &route(yes)), "{guard} {yes}");
+            assert!(!active(guard, &route(no)), "{guard} {no}");
+        }
+        for wrong in ["a", "|a=1", "a=1|", "a!=1", "a=1,b=2", "a=|b"] {
+            assert!(check_guard(wrong, "x").is_err(), "{wrong}");
+        }
+        assert!(!compatible(&["a=1"], &["a=2|3"]));
+        assert!(!compatible(&["a=1"], &["!a=1"]));
+        assert!(compatible(&["a=1|2"], &["a=2|3"]));
+        assert!(compatible(&["a=1"], &["a=2|b=1"]));
+    }
+    #[test]
+    fn outcomes_follow_from_the_route_in_story_order() {
+        let outcome = |cue: &str, guard: &str| Part {
+            kind: "outcome".into(),
+            cue: cue.into(),
+            guard: guard.into(),
+            ..Part::default()
+        };
+        let b = Book {
+            pages: vec![Page {
+                id: "one".into(),
+                parts: vec![
+                    outcome("end=calm", "a=1|b=1 c=1"),
+                    outcome("end=mutiny", "b=1"),
+                    outcome("end=cut", ""),
+                    outcome("next=yes", "end=cut"),
+                ],
+                ..Page::default()
+            }],
+            order: vec![place("p", "", "")],
+            ..Book::default()
+        };
+        let end = |r: &str| b.resolve(&route(r)).join(" ");
+        assert_eq!(end("b=1 c=1"), "b=1 c=1 end=calm");
+        assert_eq!(end("b=1"), "b=1 end=mutiny");
+        assert_eq!(end("a=1"), "a=1 end=cut next=yes");
+        assert_eq!(end("a=1 end=calm"), "a=1 end=calm");
+    }
+    #[test]
+    fn search_finds_whole_words() {
+        let entry = |body: &str| Page {
+            title: "Sela".into(),
+            parts: vec![Part {
+                body: body.into(),
+                ..Part::default()
+            }],
+            ..Page::default()
+        };
+        assert!(entry("Calls her Pip.").matches("sela pip"));
+        assert!(!entry("I want the pips.").matches("Pip"));
     }
     #[test]
     fn ambiguous_speakers_are_reported() {

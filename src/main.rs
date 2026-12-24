@@ -53,7 +53,31 @@ fn ahara_account(req: &Request) -> Option<String> {
             .to_owned(),
     )
 }
+/// Operations that never change anything.
+const READS: &[&str] = &[
+    "studio",
+    "read_story",
+    "read_plans",
+    "compare_exchange",
+    "review_canon",
+    "read_edition",
+    "read_library",
+    "read_world",
+    "read_guides",
+    "read_character",
+    "read_world_entry",
+    "read_journal",
+    "reference_revision",
+    "read_review_findings",
+    "prepare_scene",
+    "read_experience",
+    "read_history",
+    "read_storyboard",
+];
 async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Result<Value> {
+    if name == "read_manual" {
+        return tools::manual(s(a, "topic"));
+    }
     let author = if s(a, "author").trim().is_empty() {
         client
     } else {
@@ -82,27 +106,7 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
         return Ok(json!({"mime":mime,"base64":BASE64_STANDARD.encode(data)}));
     }
     let mut db = app.pool.begin().await?;
-    if matches!(
-        name,
-        "studio"
-            | "read_story"
-            | "read_plans"
-            | "compare_exchange"
-            | "review_canon"
-            | "read_edition"
-            | "read_library"
-            | "read_world"
-            | "read_guides"
-            | "read_character"
-            | "read_world_entry"
-            | "read_journal"
-            | "reference_revision"
-            | "read_review_findings"
-            | "prepare_scene"
-            | "read_experience"
-            | "read_history"
-            | "read_storyboard"
-    ) {
+    if READS.contains(&name) {
         query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *db)
             .await?;
@@ -129,18 +133,20 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
         if let Some(out) = result.as_object_mut() {
             out.remove("head");
             out.remove("version");
-            for page in out
-                .get_mut("pages")
-                .and_then(Value::as_array_mut)
-                .into_iter()
-                .flatten()
-            {
-                page.as_object_mut().map(|p| p.remove("version"));
+            for list in ["pages", "references", "entries"] {
+                for page in out
+                    .get_mut(list)
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    page.as_object_mut().map(|p| p.remove("version"));
+                }
             }
             out.insert("preview".into(), json!(true));
             out.insert(
                 "note".into(),
-                json!("Nothing was saved. IDs of new items will differ."),
+                json!("Nothing was saved. IDs you supplied will stay the same. IDs you left out are assigned again when you save."),
             );
         }
     } else {
@@ -313,16 +319,15 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn find_entries(db: &mut Db, a: &Value) -> Result<Vec<Page>> {
+async fn find_entries(db: &mut Db, a: &Value) -> Result<Value> {
     let mut items = if s(a, "edition").is_empty() {
         library(db).await?
     } else {
         let e = edition(db, s(a, "edition")).await?;
         book(db, &e, num(a, "at")).await?.library
     };
-    let q = s(a, "query").to_lowercase();
-    items.retain(|x| !x.removed && json!(x).to_string().to_lowercase().contains(&q));
-    Ok(items)
+    items.retain(|x| !x.removed);
+    Ok(world::entries(&items, a))
 }
 async fn define(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
     if op == "define_kind" {
@@ -371,13 +376,13 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         "review_canon" | "promote_reference" => {
             reference::canon(db, a, author, name == "promote_reference").await?
         }
-        "write_reference" => save_reference(db, a, author).await?,
+        "write_reference" => write_reference(db, a, author).await?,
         "reference_revision" => {
             let rev = num(a, "reference_version");
             ensure!(rev > 0, "Supply reference_version");
             json!(pages(db,"SELECT id AS page,version FROM page WHERE version=$1 AND id IN (SELECT page FROM library)",rev).await?.into_iter().find(|p|p.id==s(a,"id")).context("Unknown reference revision")?)
         }
-        "read_library" => json!(find_entries(db, a).await?),
+        "read_library" => find_entries(db, a).await?,
         "read_review_findings" => json!(review::search(db, a).await?),
         "define_kind" | "define_relationship" => define(db, a, name).await?,
         _ => {
@@ -398,7 +403,9 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                     }
                 }
                 "compare_exchange" => composition::compare(db, &e, a).await?,
-                "read_story" => composition::text(&book(db, &e, num(a, "at")).await?, &e)?,
+                "read_story" => {
+                    composition::text(&book(db, &e, num(a, "at")).await?, &e, s(a, "within"))?
+                }
                 "read_plans" => composition::story(&book(db, &e, num(a, "at")).await?, a)?,
                 "read_history" => json!(
                     list(
@@ -419,6 +426,34 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         }
     })
 }
+/// Keep one part of the story, the plans that use it and the entries it names.
+fn narrow(b: &mut Book, within: &str) -> Result<()> {
+    if within.is_empty() {
+        return Ok(());
+    }
+    let keep: Vec<String> = b.within(within)?.into_iter().map(String::from).collect();
+    b.order.retain(|o| keep.contains(&o.id));
+    let order = &b.order;
+    b.pages.retain(|p| {
+        if p.plan() {
+            p.parts.iter().any(|x| keep.contains(&x.destination))
+        } else {
+            order.iter().any(|o| o.page == p.id)
+        }
+    });
+    let pages = &b.pages;
+    b.library
+        .retain(|x| pages.iter().any(|p| p.references().any(|r| r == x.id)));
+    Ok(())
+}
+// Saving a partial order would remove everything else, so it has another name.
+fn order_key(within: &str) -> &'static str {
+    if within.is_empty() {
+        "order"
+    } else {
+        "placements"
+    }
+}
 async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Value> {
     let at = num(a, "at");
     let mut b = book(db, e, at).await?;
@@ -426,9 +461,14 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
         "read_experience" if !s(a, "experience").is_empty() => {
             json!(composition::experience(&b, a)?)
         }
-        "read_experience" => json!(review::reading(&b, a)?),
+        "read_experience" => json!(composition::reading(&b, a)?),
         "read_storyboard" => {
-            json!({"edition":e,"order":b.order,"pages":b.pages.iter().filter(|p|!p.plan()).map(|p|json!({"title":p.title,"id":p.id,"version":p.version,"kind":p.kind,"synopsis":p.synopsis})).collect::<Vec<_>>()})
+            let within = s(a, "within");
+            narrow(&mut b, within)?;
+            let plans: Vec<_> = b.pages.iter().filter(|p| p.plan()).cloned().collect();
+            let mut v = json!({"edition":e,"pages":b.pages.iter().filter(|p|!p.plan()).map(|p|json!({"title":p.title,"id":p.id,"version":p.version,"kind":p.kind,"synopsis":p.synopsis})).collect::<Vec<_>>(),"plans":receipt(&plans)});
+            v[order_key(within)] = json!(b.order);
+            v
         }
         "prepare_scene" => {
             let n = b
@@ -473,6 +513,8 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 "Choose manuscript, continuity or editorial"
             );
             let editorial = matches!(view, "" | "editorial");
+            let within = s(a, "within");
+            narrow(&mut b, within)?;
             if view == "manuscript" {
                 b.pages.retain(|p| !p.plan());
             }
@@ -485,6 +527,10 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 }
             }
             let mut v = json!({"edition":e,"book":b,"at":if at==0{e.head}else{at}});
+            if !within.is_empty() {
+                v["book"]["order"].take();
+                v["book"][order_key(within)] = json!(b.order);
+            }
             if view == "manuscript" {
                 v["book"]["library"] = json!(
                     b.library
@@ -495,7 +541,9 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 );
             }
             if editorial && at == 0 {
-                v["findings"] = json!(review::findings(db, e).await?);
+                let mut comments = review::findings(db, e).await?;
+                comments.retain(|f| within.is_empty() || b.pages.iter().any(|p| f["page"] == p.id));
+                v["findings"] = json!(comments);
             }
             v
         }

@@ -24,7 +24,9 @@ import {
   depth,
   id,
   insert,
+  needs,
   placement,
+  setters,
   type Block,
   type Book,
   type Finding,
@@ -71,7 +73,7 @@ const stageOf = (b: Block) =>
     ? "Screen"
     : b.kind === "briefing"
       ? "Briefing"
-      : b.kind === "objective"
+      : b.kind === "objective" || b.kind === "optional"
         ? "Goals"
         : ["success", "failure", "aftermath"].includes(b.kind) ||
             /(^|\s)result=(success|failure)(\s|$)/.test(b.guard)
@@ -116,7 +118,9 @@ function SceneBody({
       marks={marks.get(b.id)}
       on={lit === b.id}
       book={
-        b.kind === "slot" || b.kind === "option" || b.guard ? book : undefined
+        b.kind === "slot" || setters.includes(b.kind) || b.guard
+          ? book
+          : undefined
       }
       conflict={conflicts[b.id]}
     />
@@ -224,7 +228,9 @@ function sameScene(
   const linked =
     !!b.place.guard ||
     b.p.kind === "Choice" ||
-    b.p.parts.some((x) => x.kind === "slot" || x.kind === "option" || x.guard);
+    b.p.parts.some(
+      (x) => x.kind === "slot" || setters.includes(x.kind) || x.guard,
+    );
   return (Object.keys(b) as (keyof typeof b)[]).every((k) => {
     if (k === "book" && !linked) return true;
     if (k === "findings")
@@ -282,7 +288,7 @@ function Mission({
           stage === "Ending" &&
           g.some((b) => /result=/.test(b.guard) || b.kind !== "aftermath");
         const good = (b: Block) =>
-          b.kind === "success" || /result=success/.test(b.guard);
+          b.kind === "success" || needs(b.guard).includes("result=success");
         const empty = (kind: string) =>
           !readOnly && (
             <button
@@ -296,7 +302,7 @@ function Mission({
             </button>
           );
         const bad = (b: Block) =>
-          b.kind === "failure" || /result=failure/.test(b.guard);
+          b.kind === "failure" || needs(b.guard).includes("result=failure");
         return (
           <div className="stg" key={g[0].id}>
             <b>{stage}</b>
@@ -320,7 +326,13 @@ function Mission({
                   {g.filter((b) => !good(b) && !bad(b)).map((b) => row(b))}
                 </>
               ) : (
-                g.map((b) => row(b, !["Briefing", "Goals"].includes(stage)))
+                g.map((b) =>
+                  row(
+                    b,
+                    b.kind === "optional" ||
+                      !["Briefing", "Goals"].includes(stage),
+                  ),
+                )
               )}
               {plus}
             </div>

@@ -1,4 +1,11 @@
-import { insert, type Block, type Book, type Page, type Place } from "./model";
+import {
+  insert,
+  setters,
+  type Block,
+  type Book,
+  type Page,
+  type Place,
+} from "./model";
 
 export const plans = ["Arc", "Thread", "Event", "Experience"];
 export const same = (a: unknown, b: unknown) =>
@@ -115,7 +122,9 @@ export function clean(p: Page): Page {
     links: p.links.filter((l) => l.target),
     parts: p.parts.map((b) => ({
       ...b,
-      body: b.kind === "option" ? b.body.trim() || "Untitled choice" : b.body,
+      body: setters.includes(b.kind)
+        ? b.body.trim() || "Untitled choice"
+        : b.body,
       balloons: b.balloons.filter((l) => l.body.trim()),
     })),
   };

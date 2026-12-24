@@ -33,10 +33,11 @@ import {
 } from "./studio";
 
 const heights = [0, 110, 190, 270, 350];
-export const wide = (b: Block) => b.span || 3;
+type Sized = { span: number; height: number };
+export const wide = (b: Sized) => b.span || 3;
 // Panels fill rows six columns wide, in reading order.
-export function rows(parts: Block[]) {
-  const out: Block[][] = [];
+export function rows<T extends Sized>(parts: T[]) {
+  const out: T[][] = [];
   let room = 0;
   for (const b of parts) {
     if (wide(b) > room) {
@@ -48,7 +49,7 @@ export function rows(parts: Block[]) {
   }
   return out;
 }
-export const tall = (row: Block[]) =>
+export const tall = (row: Sized[]) =>
   heights[Math.max(...row.map((b) => b.height || 2))];
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 

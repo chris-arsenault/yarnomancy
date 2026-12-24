@@ -93,7 +93,10 @@ async function editorial() {
   expected = first.head;
   const page = first.pages[0],
     part = page.parts[1],
-    placement = first.order[0].id;
+    placement = first.placements[0].id;
+  assert.equal(first.order, undefined, "a save lists only what it placed");
+  const orderNow = async () =>
+    (await tool("read_storyboard", { edition })).order;
   assert.equal(part.speaker, character.id);
   const change = await tool("write_card", {
     ...context(),
@@ -139,7 +142,8 @@ async function editorial() {
   assert.equal(scene.findings[0].replies[1].addressed, expected);
   // Work on different cards never conflicts. The same card or order still does.
   const opened = expected;
-  const elsewhere = await tool("write_card", {
+  const early = await orderNow();
+  await tool("write_card", {
     ...context(),
     page: { title: "Elsewhere", kind: "Prose", parts: [] },
   });
@@ -152,7 +156,7 @@ async function editorial() {
     await tool("revise_passage", { ...newLine, expected: opened }, true),
     /changed/,
   );
-  const reversed = [...result.order].reverse();
+  const reversed = [...early].reverse();
   assert.match(
     await tool(
       "arrange_storyboard",
@@ -164,14 +168,18 @@ async function editorial() {
   const kept = await tool("arrange_storyboard", {
     edition,
     expected: opened,
-    order: result.order,
+    order: early,
   });
-  assert.equal(kept.order.length, 3, "a stale unchanged order keeps new cards");
+  assert.equal(
+    (await orderNow()).length,
+    3,
+    "a stale unchanged order keeps new cards",
+  );
   const restored = await tool("arrange_storyboard", {
     edition,
     expected: kept.head,
     pages: [{ ...beside.pages[0], parts: result.pages[0].parts }],
-    order: elsewhere.order.slice(0, 2),
+    order: (await orderNow()).slice(0, 2),
   });
   expected = restored.head;
   const milestone = await tool("freeze_milestone", {
@@ -237,7 +245,7 @@ async function editorial() {
   assert.equal("discussion" in full, false);
   assert(!tools.some((t) => t.name === "ask_editor"));
   assert.match(await tool("ask_editor", { edition }, true), /Unknown MCP tool/);
-  const malformed = [{ ...first.order[0], parent: placement }];
+  const malformed = [{ ...first.placements[0], parent: placement }];
   assert.match(
     await tool("arrange_storyboard", { ...context(), order: malformed }, true),
     /parent/,
@@ -316,7 +324,7 @@ async function editorial() {
     page: { ...entry, subject: updated.id },
   });
   assert.deepEqual(await tool("read_journal", { edition, placement }), []);
-  const last = { edition, placement: journal.order.at(-1).id };
+  const last = { edition, placement: journal.placements[0].id };
   assert.doesNotMatch(
     JSON.stringify(await tool("read_journal", last)),
     /secret|Smuggler/,
@@ -338,7 +346,7 @@ async function editorial() {
   });
   assert.equal(
     (
-      await tool("read_journal", { edition, placement: lore.order.at(-1).id })
+      await tool("read_journal", { edition, placement: lore.placements[0].id })
     )[1].name,
     "Harbor",
   );
@@ -639,6 +647,7 @@ async function ui() {
 
     // The audience never sees titles or the road not taken.
     await click("Read as the audience");
+    await $(".rs p").first().waitFor();
     assert.doesNotMatch(await $(".rs").innerText(), /keeper’s signal/);
     await click("Next");
     await $(".rs .pn img").first().waitFor();
@@ -662,14 +671,85 @@ async function ui() {
     await click("Next");
     assert.doesNotMatch(await $(".rs").innerText(), /tie up|takes the pier/);
     await click("Play as if it succeeds");
-    assert.match(await $(".rs").innerText(), /tie up/);
+    await $(".rs").getByText("tie up").waitFor();
     await p.screenshot({ path: "target/mission-read.png" });
     await click("Next");
-    assert(await p.getByRole("button", { name: "Choose first" }).isDisabled());
+    const blocked = p.getByRole("button", { name: "Choose first" });
+    await blocked.waitFor();
+    assert(await blocked.isDisabled());
     await click("Follow the buoys");
     await click("Next");
-    assert.match(await $(".rs").innerText(), /last buoy/);
+    await $(".rs").getByText("last buoy").waitFor();
     assert.doesNotMatch(await $(".rs").innerText(), /weathervane/);
+    await p.keyboard.press("Escape");
+    await $(".k").first().waitFor();
+
+    // A line can follow either answer, or appear unless something happened.
+    await tab("Pages");
+    await outline("The bell below");
+    const bell = async () => (await card("The bell below")).parts;
+    const { id: hull } = (await bell()).find((x) => /weathervane/.test(x.body));
+    const rule = async () => (await bell()).find((x) => x.id === hull).guard;
+    const gutter = $(`[data-part="${hull}"] .gut`);
+    await gutter.click();
+    await choose("Show only if…");
+    await choose("Follow the buoys");
+    await saved();
+    assert.equal(await rule(), "channel=cut|buoys");
+    await choose("Only if this did not happen");
+    await saved();
+    assert.equal(await rule(), "!channel=cut !channel=buoys");
+    await p.screenshot({ path: "target/conditions.png" });
+    await choose("Only if this did not happen");
+    await choose("Follow the buoys");
+    await saved();
+    assert.equal(await rule(), "channel=cut");
+    await p.keyboard.press("Escape");
+
+    // A goal the player may finish, what is at stake, and what it adds up to.
+    await outline("Back to the light");
+    const goals = $(".mi").first();
+    await goals
+      .getByRole("button", { name: "Add", exact: true })
+      .first()
+      .click();
+    await choose("Optional goal");
+    await p.keyboard.press("ControlOrMeta+A");
+    await p.keyboard.type("Bring the bell home.");
+    await goals
+      .getByRole("textbox", { name: "What is at stake" })
+      .fill("It rides low.");
+    await goals
+      .getByRole("button", { name: "Add", exact: true })
+      .last()
+      .click();
+    await choose("Result");
+    await p.keyboard.press("ControlOrMeta+A");
+    await p.keyboard.type("The bell is safe");
+    await saved();
+    const light = await card("Back to the light");
+    assert.equal(
+      light.parts.find((x) => x.kind === "optional").caption,
+      "It rides low.",
+    );
+    assert.equal(
+      light.parts.find((x) => x.kind === "outcome").body,
+      "The bell is safe",
+    );
+    await p.screenshot({ path: "target/goals.png" });
+    await tab("Storyboard");
+    await click("Read as the audience");
+    await $(".rs p").first().waitFor();
+    for (let n = 0; n < 5; n++) {
+      if (await $(".rs").getByText("Bring the bell home").count()) break;
+      await click("Next");
+    }
+    const also = $(".rs .ch button").filter({ hasText: "Bring the bell home" });
+    assert.match(await also.innerText(), /It rides low/);
+    await also.click();
+    assert.equal(await also.getAttribute("aria-pressed"), "true");
+    assert.doesNotMatch(await $(".rs").innerText(), /bell is safe/);
+    await p.screenshot({ path: "target/goal-read.png" });
     await p.keyboard.press("Escape");
     await $(".k").first().waitFor();
 
@@ -1484,7 +1564,299 @@ async function agents() {
   await tool("read_storyboard", { manuscript });
   await tool("branch_edition", { ...at, name: "Alt" });
   await bad("read_storyboard", { manuscript }, /2 working editions.*Alt/);
+  await capabilities();
   console.log("Agent mistakes, branches, previews and promotion passed");
+}
+// What an agent can say, and how it finds out.
+async function capabilities() {
+  const bad = (name, args, want) =>
+    tool(name, args, true).then((x) => assert.match(x, want, name));
+  const { tools, ...rest } = await rpc("tools/list", {});
+  assert.deepEqual(rest, {});
+  const size = JSON.stringify(tools).length;
+  assert(size < 27000, "every agent loads the tool list: " + size);
+  for (const t of tools) {
+    assert.equal(
+      !!t.annotations?.readOnlyHint,
+      /^(read_|studio|prepare_|compare_|review_|reference_)/.test(t.name),
+      t.name,
+    );
+  }
+  const { instructions } = await rpc("initialize", {});
+  for (const name of instructions.match(
+    /\b(?:read|write|revise|arrange|prepare|reply)_\w+/g,
+  ))
+    assert(
+      tools.some((t) => t.name === name),
+      name,
+    );
+  const { manual } = await tool("read_manual");
+  for (const name of manual.match(/`[a-z]+_[a-z_]+`/g))
+    if (!/reference_version|use_when|only_if|part_id|page_id/.test(name))
+      assert(
+        tools.some((t) => "`" + t.name + "`" === name),
+        "the manual names " + name,
+      );
+  assert.match(
+    (await tool("read_manual", { topic: "conditions" })).manual,
+    /tram=ari/,
+  );
+  await bad("read_manual", { topic: "zebra" }, /Its sections: .*endings/);
+
+  const vale = (await tool("create_world", { title: "Glass" })).world;
+  const far = (await tool("create_world", { title: "Other" })).world;
+  const m = await tool("start_manuscript", { title: "Train", world: vale });
+  const { edition, manuscript, head } = m;
+  await bad(
+    "write_card",
+    { edition, expected: 0, page: { kind: "Scene", title: "x" } },
+    /expected is 0/,
+  );
+
+  // Entries saved together link in any order, even to each other.
+  const scopes = ["product=" + manuscript];
+  const pages = [
+    {
+      id: "g-pip",
+      kind: "Character",
+      title: "Pip",
+      scopes,
+      links: [{ verb: "lives in", target: "g-town" }],
+    },
+    {
+      id: "g-town",
+      kind: "Place",
+      title: "Town",
+      scopes,
+      parts: [{ kind: "paragraph", body: "Radio pips.", refs: ["g-pip"] }],
+    },
+    {
+      id: "g-sela",
+      kind: "Character",
+      title: "Sela",
+      scopes,
+      synopsis: "Wants the pips.",
+    },
+  ];
+  const trial = await tool("write_reference", { pages, preview: true });
+  assert.equal(trial.entries[0].version, undefined);
+  const { entries } = await tool("write_reference", { pages });
+  assert.deepEqual(
+    entries.map((x) => x.id),
+    ["g-pip", "g-town", "g-sela"],
+  );
+  await bad("write_reference", { pages, page: pages[0] }, /page for one/);
+  const find = async (args) =>
+    (await tool("read_library", { edition, ...args })).map((x) => x.title);
+  assert.deepEqual(await find({ query: "Pip" }), ["Pip"]);
+  assert(!(await find({ kind: "character" })).includes("Town"));
+  const [listed] = await tool("read_library", {
+    edition,
+    query: "Town",
+    brief: true,
+  });
+  assert.equal(listed.parts, undefined);
+  const abroad = (verb) =>
+    tool("write_reference", {
+      page: {
+        kind: "Lore",
+        title: "Echo of " + verb,
+        scopes: ["world=" + far],
+        links: [{ verb, target: "g-town" }],
+      },
+    });
+  assert.match((await abroad("about")).warnings[0], /Town.*another world/);
+  assert.equal((await abroad("inspired by")).warnings, undefined);
+
+  // Mistakes say which passage, in which card.
+  const broken = (part, want, kind = "Scene") =>
+    bad(
+      "write_card",
+      { edition, expected: head, page: { kind, title: "Yard", parts: [part] } },
+      want,
+    );
+  await broken(
+    { kind: "action", body: "x", guard: "a==1" },
+    /Passage 1 \(action\) in Yard has the condition "a==1"/,
+  );
+  await broken({ kind: "image", crop: [90, 0, 20, 5] }, /Yard has the crop/);
+  await broken(
+    { kind: "line", body: "x", speaker: "ghost" },
+    /no library entry ghost.*passage 1 \(line\) in Yard/,
+  );
+  await broken({ kind: "action", body: "x" }, /Use one of: .*Scene/, "Sceen");
+
+  // Characters, scenes and plans are checked and saved in one step.
+  const text = (body, guard = "", more = {}) => ({
+    kind: "action",
+    body,
+    guard,
+    ...more,
+  });
+  const card = (id, parts, kind = "Scene") => ({ id, kind, title: id, parts });
+  const story = {
+    edition,
+    expected: head,
+    references: [{ id: "g-ari", kind: "Character", title: "Ari", scopes }],
+    pages: [
+      card("act", [], "Sequence"),
+      card(
+        "tram",
+        ["ari", "nera", "mora"].map((x) => ({
+          kind: "option",
+          body: "Take " + x,
+          caption: x + " will remember",
+          cue: "tram=" + x,
+        })),
+        "Choice",
+      ),
+      card(
+        "aid",
+        [
+          { kind: "objective", body: "Hold the door" },
+          {
+            kind: "optional",
+            body: "Save the medic",
+            caption: "Costs a turn",
+            cue: "medic=saved",
+          },
+        ],
+        "Mission",
+      ),
+      card("sum", [
+        {
+          kind: "outcome",
+          body: "secret stays",
+          cue: "renn=stays",
+          guard: "tram=ari|medic=saved",
+        },
+        { kind: "outcome", body: "secret goes", cue: "renn=goes" },
+      ]),
+      card("end", [
+        text("Renn waves.", "renn=stays"),
+        text("An empty chair.", "renn=goes"),
+        text("Shared seat.", "tram=ari|nera"),
+        text("No medic.", "!medic=saved"),
+        { kind: "line", body: "Well.", speaker: "g-ari" },
+        text("Never.", "tram=arri zz=1"),
+      ]),
+      card(
+        "arc",
+        [{ kind: "beat", body: "Turn", destination: "o-end" }],
+        "Arc",
+      ),
+      card(
+        "play",
+        [
+          { id: "s1", kind: "screen" },
+          { kind: "slot", destination: "o-aid" },
+          { id: "s2", kind: "screen" },
+          { kind: "slot", destination: "o-end" },
+        ],
+        "Experience",
+      ),
+    ],
+    order: [
+      { id: "o-act", page: "act" },
+      { id: "o-tram", page: "tram", parent: "o-act" },
+      { id: "o-aid", page: "aid", parent: "o-act" },
+      { id: "o-sum", page: "sum" },
+      { id: "o-end", page: "end" },
+    ],
+  };
+  const dry = await tool("arrange_storyboard", { ...story, preview: true });
+  assert.equal(dry.references[0].version, undefined);
+  assert(!(await find({})).includes("Ari"), "a preview saves no entries");
+  const saved = await tool("arrange_storyboard", story);
+  assert.equal(saved.warnings.length, 2);
+  assert.match(saved.warnings[0], /tram is only ever ari, mora, nera/);
+  assert.match(saved.warnings[1], /Passage 6.*sets zz/);
+  assert.equal(saved.placements.length, 5);
+  const told = async (route, more = {}) =>
+    (await tool("read_experience", { edition, route, ...more })).flatMap((x) =>
+      x.passages.map((p) => p.text),
+    );
+  const ending = (route) => told(route, { within: "o-end" });
+  assert.deepEqual(await ending(["tram=ari"]), [
+    "Renn waves.",
+    "Shared seat.",
+    "No medic.",
+    "Well.",
+  ]);
+  assert.deepEqual(await ending(["tram=mora", "medic=saved"]), [
+    "Renn waves.",
+    "Well.",
+  ]);
+  assert.deepEqual(await ending(["tram=nera"]), [
+    "An empty chair.",
+    "Shared seat.",
+    "No medic.",
+    "Well.",
+  ]);
+  assert.deepEqual(await ending(["tram=nera", "renn=stays"]), [
+    "Renn waves.",
+    "Shared seat.",
+    "No medic.",
+    "Well.",
+  ]);
+  const seen = await tool("read_experience", {
+    edition,
+    route: ["medic=saved"],
+  });
+  assert.doesNotMatch(JSON.stringify(seen), /secret/);
+  assert.equal(seen[0].passages[0].caption, "ari will remember");
+  assert.equal(seen[1].passages[1].chosen, true);
+  assert.equal(seen[1].passages[1].sets, "medic=saved");
+  const plan = { edition, experience: "play" };
+  const screens = async (more) =>
+    (await tool("read_experience", { ...plan, ...more })).map((x) => x.screen);
+  assert.deepEqual(await screens({ screen: "s2" }), ["s1", "s2"]);
+  assert.deepEqual(await screens({ within: "s2" }), ["s2"]);
+
+  // One act at a time, never mistaken for the whole order.
+  const act = await tool("read_storyboard", { edition, within: "o-act" });
+  assert.equal(act.order, undefined);
+  assert.deepEqual(
+    act.placements.map((x) => x.id),
+    ["o-act", "o-tram", "o-aid"],
+  );
+  assert.deepEqual(
+    act.plans.map((x) => x.id),
+    ["play"],
+  );
+  const part = await tool("read_edition", { edition, within: "o-end" });
+  assert.equal(part.book.order, undefined);
+  assert.deepEqual(
+    part.book.library.map((x) => x.id),
+    ["g-ari"],
+  );
+  const written = await tool("read_story", { edition, within: "o-act" });
+  assert.equal(written.cards.length, 3);
+  assert.equal(written.cards[2].passages[1].sets, "medic=saved");
+
+  // Sharing with a world takes along what the entry links to, and no further.
+  const share = { id: "g-pip", world: vale };
+  const report = await tool("review_canon", share);
+  assert.deepEqual(
+    report.dependencies.map((x) => x.id),
+    ["g-town"],
+  );
+  await tool("promote_reference", {
+    ...share,
+    reference_version: report.entry.version,
+    versions: report.versions,
+  });
+  const shared = (await tool("read_world", { world: vale })).library;
+  const local = shared.filter((x) => x.scopes[0] !== "*");
+  assert.deepEqual(local.map((x) => x.title).sort(), ["Pip", "Town"]);
+  assert.deepEqual(local[0].scopes, ["world=" + vale]);
+  const third = (await tool("create_world", { title: "Apart" })).world;
+  assert(
+    !(await tool("read_world", { world: third })).library.some(
+      (x) => x.title === "Pip",
+    ),
+  );
+  await bad("review_canon", share, /already applies/);
 }
 async function composition() {
   const draft = await tool("start_manuscript", {

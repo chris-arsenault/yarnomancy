@@ -1,9 +1,14 @@
-import { QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import {
   api,
   type Catalog,
   type Page,
   type Revision,
+  type Screen,
   type State,
   type World,
 } from "./model";
@@ -68,6 +73,22 @@ export const revisionQuery = (edition: string, at: number) =>
   queryOptions({
     queryKey: ["revision", edition, at],
     queryFn: () => api<State>("read_edition", { edition, at }),
+  });
+export const readingQuery = (
+  edition: string,
+  head: number,
+  experience: string,
+  route: string[],
+  save: () => Promise<void>,
+) =>
+  queryOptions({
+    queryKey: ["reading", edition, head, experience, route],
+    queryFn: async () => {
+      await save();
+      return api<Screen[]>("read_experience", { edition, experience, route });
+    },
+    staleTime: 0,
+    placeholderData: keepPreviousData,
   });
 export const libraryQuery = queryOptions({
   queryKey: ["library"],

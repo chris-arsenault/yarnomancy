@@ -8,12 +8,14 @@ import {
   Crop,
   Ellipsis,
   GitBranch,
+  Equal,
   GripVertical,
   Heading,
   ImagePlus,
   Info,
   Link2,
   ListChecks,
+  ListTodo,
   MessageCircle,
   MessageSquare,
   MessageSquareQuote,
@@ -34,8 +36,13 @@ import {
 import {
   block,
   GUIDE,
+  joinWays,
+  needs,
+  setters,
   source,
+  termOf,
   tokens,
+  ways,
   type Block,
   type Book,
   type Page,
@@ -46,6 +53,7 @@ import { Art, Ask, choosePicture, Glyph, Icon, Item, pop, Region } from "./ui";
 import { focusAfter, focusOn, Formatted, Plain, Rich, selection } from "./Text";
 import {
   addPart,
+  alsoAfter,
   Conditions,
   dropPart,
   findPerson,
@@ -81,6 +89,8 @@ export const kinds: Record<string, [string, LucideIcon, string?]> = {
   failure: ["If it fails", X],
   aftermath: ["Aftermath", ArrowRight],
   option: ["Player choice", Signpost, "o"],
+  optional: ["Optional goal", ListTodo],
+  outcome: ["Result", Equal],
   slot: ["Another scene", Link2],
   screen: ["New screen", SquareSplitVertical],
   note: ["Writer’s note", StickyNote, "n"],
@@ -93,23 +103,27 @@ const plain = [
   "objective",
   "interface",
   "option",
+  "optional",
+  "outcome",
   "screen",
 ];
 const menus: Record<string, string[]> = {
   Mission: [
     "briefing",
     "objective",
+    "optional",
     "line",
     "action",
     "instruction",
     "interface",
     "success",
     "failure",
+    "outcome",
     "slot",
     "screen",
     "note",
   ],
-  Choice: ["option", "paragraph", "line", "action", "note"],
+  Choice: ["option", "paragraph", "line", "action", "outcome", "note"],
   Prose: ["paragraph", "line", "image", "note"],
   Entry: ["paragraph", "line", "image", "note"],
 };
@@ -121,6 +135,7 @@ const screenplay = [
   "paragraph",
   "image",
   "option",
+  "outcome",
   "note",
 ];
 const hints: Record<string, string> = {
@@ -134,6 +149,8 @@ const hints: Record<string, string> = {
   success: "What happens if it works",
   failure: "What happens if it doesn’t",
   option: "What the player can choose",
+  optional: "What the player can also do",
+  outcome: "What this works out as, for writers only",
   interface: "Label or message on screen",
   screen: "Name this screen, for writers only",
   note: "Only writers see this",
@@ -156,6 +173,11 @@ export function fresh(kind: string, p: Page, after: string): Block {
     const cue = optionCue();
     b.cue = key ? key + "=" + cue.split("=")[1] : cue;
     b.body = "Another choice";
+  }
+  if (kind === "optional" || kind === "outcome") {
+    b.cue = (kind === "optional" ? "goal-" : "result-") + b.id.slice(0, 8);
+    b.cue += "=yes";
+    b.body = kind === "optional" ? "Another goal" : "What it comes to";
   }
   if (kind === "success" || kind === "failure") b.guard = "result=" + kind;
   if (kind === "panel") Object.assign(b, { span: 3, height: 2 });
@@ -237,7 +259,7 @@ function turnInto(p: string, b: Block, kind: string, el: Element) {
         kind,
         speaker: "",
         direction: "",
-        cue: next.cue || (kind === "option" ? b.cue : ""),
+        cue: next.cue,
         guard: next.guard || (b.guard.startsWith("result=") ? "" : b.guard),
         ...extra,
       },
@@ -804,7 +826,8 @@ export const Passage = memo(function Passage({
         onPaste={paste}
       />
     );
-  const cue = b.cue && b.kind !== "option";
+  const sets = setters.includes(b.kind);
+  const cue = b.cue && !sets;
   return (
     <div
       className={"p " + b.kind + (on ? " on" : "") + (rich ? " r" : "")}
@@ -867,7 +890,25 @@ export const Passage = memo(function Passage({
           <span className="delivery">{b.direction}</span>
         )}
         {content}
-        {b.kind === "option" && book && (
+        {(b.kind === "option" || b.kind === "optional") && (
+          <Plain
+            className="caption"
+            value={b.caption}
+            label="What is at stake"
+            placeholder="What is at stake, if readers should know"
+            readOnly={readOnly}
+            change={(caption) =>
+              store.part(
+                p.id,
+                b.id,
+                { caption },
+                "Typing a caption",
+                b.id + "c",
+              )
+            }
+          />
+        )}
+        {sets && book && (
           <Leads book={book} cue={b.cue} p={p.id} b={b} readOnly={readOnly} />
         )}
         {conflict && (
@@ -1076,8 +1117,8 @@ function Leads({
 }) {
   const to = scenes(book).filter(
     ({ place, card }) =>
-      tokens(place.guard).includes(cue) ||
-      card.parts.some((x) => tokens(x.guard).includes(cue)),
+      needs(place.guard).includes(cue) ||
+      card.parts.some((x) => needs(x.guard).includes(cue)),
   );
   return (
     <div className="leads">
@@ -1088,9 +1129,9 @@ function Leads({
           onClick={() =>
             jump(
               place.id,
-              tokens(place.guard).includes(cue)
+              needs(place.guard).includes(cue)
                 ? ""
-                : card.parts.find((x) => tokens(x.guard).includes(cue))?.id,
+                : card.parts.find((x) => needs(x.guard).includes(cue))?.id,
             )
           }
         >
@@ -1114,16 +1155,7 @@ function Leads({
                       store.edit("Linked a choice", {
                         order: store.book.order.map((x) =>
                           x.id === o.id
-                            ? {
-                                ...x,
-                                guard: [
-                                  ...tokens(x.guard).filter(
-                                    (t) =>
-                                      t.split("=")[0] !== cue.split("=")[0],
-                                  ),
-                                  cue,
-                                ].join(" "),
-                              }
+                            ? { ...x, guard: alsoAfter(x.guard, cue) }
                             : x,
                         ),
                       }),
@@ -1158,11 +1190,28 @@ function Leads({
 }
 // Conditions that relied on the old value follow the choice.
 function renameCue(p: string, part: string, was: string, now: string) {
-  const swap = (g: string) =>
-    tokens(g)
-      .map((t) => (t === was ? now : t))
-      .join(" ");
   const b = store.book;
+  const others = b.pages.some((x) =>
+    x.parts.some(
+      (y) =>
+        setters.includes(y.kind) &&
+        y.cue === was &&
+        !(x.id === p && y.id === part),
+    ),
+  );
+  const [key, value] = now.split("=");
+  const swap = (g: string) =>
+    others || !tokens(g).some((t) => ways(t).some((w) => termOf(w) === was))
+      ? g
+      : tokens(g)
+          .map((t) =>
+            joinWays(
+              ways(t).map((w) =>
+                termOf(w) === was ? { ...w, key, value } : w,
+              ),
+            ),
+          )
+          .join(" ");
   store.edit("Changed a choice value", {
     order: b.order.map((o) => ({ ...o, guard: swap(o.guard) })),
     pages: b.pages.flatMap((x) => {
