@@ -37,8 +37,15 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
         } else {
             ensure!(part.is_empty() && through.is_empty(), "Select a card");
         }
+        let reference = b.library.iter().find(|p| p.id == page).map(|p| p.version);
+        if let Some(v) = reference {
+            ensure!(
+                num(a, "reference_version") == v,
+                "Reference changed. Read its current version before commenting."
+            );
+        }
         let id = uid();
-        query("INSERT INTO finding VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open')")
+        query("INSERT INTO finding VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11)")
             .bind(&id)
             .bind(&e.id)
             .bind(e.head)
@@ -49,6 +56,7 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
             .bind(s(a, "quote"))
             .bind(region)
             .bind(s(a, "round"))
+            .bind(reference)
             .execute(&mut *db)
             .await?;
         id
@@ -82,8 +90,45 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
     let reply:i64=query_scalar("INSERT INTO response(finding,author,body,addressed) VALUES($1,$2,$3,NULLIF($4,0)) RETURNING id").bind(&id).bind(author).bind(msg).bind(addressed).fetch_one(db).await?;
     Ok(json!({"finding":id,"last":reply}))
 }
+pub fn expiry() -> Result<aws_sdk_s3::presigning::PresigningConfig> {
+    Ok(aws_sdk_s3::presigning::PresigningConfig::expires_in(
+        std::time::Duration::from_secs(300),
+    )?)
+}
+pub async fn stage(app: &App, size: i64) -> Result<Value> {
+    let (s3, bucket) = app
+        .art
+        .as_ref()
+        .context("Use upload_art with base64 for local artwork")?;
+    ensure!(
+        (1..=3_500_000).contains(&size),
+        "Choose an image under 3.5 MB"
+    );
+    let stage = uid();
+    let req = s3
+        .put_object()
+        .bucket(bucket)
+        .key(format!("staging/{stage}"))
+        .content_length(size)
+        .presigned(expiry()?)
+        .await?;
+    Ok(json!({"stage":stage,"url":req.uri()}))
+}
 pub async fn upload(app: &App, a: &Value) -> Result<Value> {
-    let bytes = B64.decode(required(a, "base64")?)?;
+    let bytes = if let Some(stage) = a["stage"].as_str() {
+        ensure!(valid_id(stage), "Invalid upload ID");
+        let (s3, bucket) = app.art.as_ref().context("Use base64 for local artwork")?;
+        let obj = s3
+            .get_object()
+            .bucket(bucket)
+            .key(format!("staging/{stage}"))
+            .range("bytes=0-3500000")
+            .send()
+            .await?;
+        obj.body.collect().await?.into_bytes().to_vec()
+    } else {
+        B64.decode(required(a, "base64")?)?
+    };
     ensure!(bytes.len() <= 3_500_000, "Images must be under 3.5 MB");
     let fmt = image::guess_format(&bytes)?;
     let mime = match fmt {
@@ -151,7 +196,7 @@ pub fn crop_image(bytes: &[u8], crop: &[i32]) -> Result<Vec<u8>> {
         );
     }
     let mut out = Cursor::new(Vec::new());
-    img.thumbnail(1200, 1200)
+    img.thumbnail(800, 800)
         .to_rgb8()
         .write_to(&mut out, image::ImageFormat::Jpeg)?;
     Ok(out.into_inner())
@@ -162,28 +207,7 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
     let mut out = vec![];
     for pl in b.visible(&route) {
         let p = b.page(&pl.page)?;
-        let mut passages = vec![];
-        for part in p
-            .parts
-            .iter()
-            .filter(|x| x.kind != "note" && active(&x.guard, &route))
-        {
-            let name = if part.speaker.is_empty() {
-                ""
-            } else {
-                &b.page(&part.speaker)?.title
-            };
-            let image = matches!(part.kind.as_str(), "panel" | "image");
-            passages.push(json!({
-                "kind":part.kind,
-                "speaker":name,
-                "text":if image { &part.caption } else { &part.body },
-                "direction":if part.kind=="line" { &part.direction } else { "" },
-                "art":if image { &part.art } else { "" },
-                "crop":part.crop,
-                "chosen":part.kind=="option" && route.contains(&part.cue)
-            }));
-        }
+        let passages = audience(b, p, &route)?;
         if !passages.is_empty() {
             out.push(json!({"passages":passages}));
         }
@@ -192,4 +216,30 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
         }
     }
     anyhow::bail!("That point is outside this route")
+}
+
+pub fn audience(b: &Book, p: &Page, route: &[String]) -> Result<Vec<Value>> {
+    let mut passages = vec![];
+    for part in p
+        .parts
+        .iter()
+        .filter(|x| x.kind != "note" && active(&x.guard, route))
+    {
+        let name = if part.speaker.is_empty() {
+            ""
+        } else {
+            &b.page(&part.speaker)?.title
+        };
+        let image = matches!(part.kind.as_str(), "panel" | "image");
+        passages.push(json!({
+            "kind":part.kind,
+            "speaker":name,
+            "text":if image { &part.caption } else { &part.body },
+            "direction":if part.kind=="line" { &part.direction } else { "" },
+            "art":if image { &part.art } else { "" },
+            "crop":part.crop,
+            "chosen":part.kind=="option" && route.contains(&part.cue)
+        }));
+    }
+    Ok(passages)
 }

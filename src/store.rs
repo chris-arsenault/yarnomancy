@@ -58,11 +58,12 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
 }
 pub async fn pages(db: &mut Db, source: &str, revision: i64) -> Result<Vec<Page>> {
     let q=format!("SELECT to_json(t) FROM (
- SELECT p.id,p.version,p.kind,p.title,p.synopsis,p.notes,p.scopes,coalesce(p.cover,'') AS cover,
+ SELECT p.id,p.version,p.kind,p.title,p.synopsis,p.notes,p.scopes,p.subject,
+ (SELECT json_build_object('aliases',aliases,'role',role,'voice',voice,'era',era) FROM profile WHERE version=p.version AND page=p.id) profile,coalesce(p.cover,'') AS cover,
  coalesce((SELECT json_agg(to_json(b)) FROM (
  SELECT id,kind,body,speaker,direction,coalesce(art,'') art,crop,caption,cue,guard,refs FROM part WHERE version=p.version AND page=p.id ORDER BY ordinal
  ) b),'[]') AS parts,
- coalesce((SELECT json_agg(json_build_object('verb',verb,'target',target) ORDER BY verb,target) FROM link WHERE version=p.version AND page=p.id),'[]') AS links
+ coalesce((SELECT json_agg(json_build_object('verb',verb,'target',target,'detail',detail) ORDER BY verb,target) FROM link WHERE version=p.version AND page=p.id),'[]') AS links
  FROM page p JOIN ({source}) q ON p.id=q.page AND p.version=q.version ORDER BY p.title,p.id) t");
     Ok(query_scalar::<_, Json<Page>>(&q)
         .bind(revision)
@@ -132,7 +133,7 @@ async fn revision(
  .bind(edition).bind(basis).bind(author).bind(summary).fetch_one(db).await?)
 }
 async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
-    query("INSERT INTO page VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8)")
+    query("INSERT INTO page VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9)")
         .bind(p.version)
         .bind(&p.id)
         .bind(&p.kind)
@@ -141,8 +142,20 @@ async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
         .bind(&p.notes)
         .bind(&p.cover)
         .bind(&p.scopes)
+        .bind(&p.subject)
         .execute(&mut *db)
         .await?;
+    if let Some(profile) = &p.profile {
+        query("INSERT INTO profile VALUES($1,$2,$3,$4,$5,$6)")
+            .bind(p.version)
+            .bind(&p.id)
+            .bind(&profile.aliases)
+            .bind(&profile.role)
+            .bind(&profile.voice)
+            .bind(&profile.era)
+            .execute(&mut *db)
+            .await?;
+    }
     for (i, b) in p.parts.iter().enumerate() {
         query("INSERT INTO part VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14)")
             .bind(p.version)
@@ -165,11 +178,12 @@ async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
     for l in &p.links {
         let ok:bool=query_scalar("SELECT EXISTS(SELECT FROM relation r JOIN library a ON a.page=$3 JOIN page t ON (t.version,t.id)=(a.version,a.page) WHERE r.name=$1 AND (r.source IS NULL OR r.source=$2) AND (r.target IS NULL OR r.target=t.kind))").bind(&l.verb).bind(&p.kind).bind(&l.target).fetch_one(&mut *db).await?;
         ensure!(ok, "Check the source and target kinds for {}", l.verb);
-        query("INSERT INTO link VALUES($1,$2,$3,$4)")
+        query("INSERT INTO link VALUES($1,$2,$3,$4,$5)")
             .bind(p.version)
             .bind(&p.id)
             .bind(&l.verb)
             .bind(&l.target)
+            .bind(&l.detail)
             .execute(&mut *db)
             .await?;
     }
@@ -186,6 +200,16 @@ pub async fn save_reference(db: &mut Db, a: &Value, author: &str) -> Result<Valu
             .await?,
         "Register this library kind first"
     );
+    ensure!(
+        p.subject.is_empty(),
+        "Link reader entries from the storyboard"
+    );
+    if let Some(profile) = &p.profile {
+        ensure!(
+            p.kind == "Character" || (profile.role.is_empty() && profile.voice.is_empty()),
+            "Role and voice belong to characters"
+        );
+    }
     let old = lib.iter().find(|x| x.id == p.id);
     ensure!(
         p.version == old.map_or(0, |x| x.version),
@@ -199,7 +223,7 @@ pub async fn save_reference(db: &mut Db, a: &Value, author: &str) -> Result<Valu
         !p.scopes.is_empty()
             && p.scopes
                 .iter()
-                .all(|g| g == "*" || (!g.is_empty() && condition(g))),
+                .all(|g| g == "*" || (!g.trim().is_empty() && condition(g))),
         "Use * or key=value scope groups"
     );
     for id in p.references() {

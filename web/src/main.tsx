@@ -1,4 +1,5 @@
-import { Library } from "./Library";
+import { connect, signIn, signOut, config } from "./session";
+import { Library, Journal, references } from "./Library";
 import { Storyboard } from "./Storyboard";
 import { createPortal } from "react-dom";
 import { useState, useEffect, useRef, type FormEvent } from "react";
@@ -9,7 +10,8 @@ import {
   ChevronDown,
   LayoutGrid,
   BookOpen,
-  BookMarked,
+  Globe2,
+  Users,
   MessagesSquare,
   History as Clock,
   Play,
@@ -59,7 +61,8 @@ import "./style.css";
 const tabs = [
   ["Storyboard", LayoutGrid],
   ["Manuscript", BookOpen],
-  ["Library", BookMarked],
+  ["Characters", Users],
+  ["World & lore", Globe2],
   ["Reviews", MessagesSquare],
   ["Versions", Clock],
 ] as const;
@@ -161,7 +164,15 @@ function App() {
     }
   }
   useEffect(() => {
-    void attempt(() => load());
+    void attempt(async () => {
+      try {
+        if (await connect()) await load();
+        else setAuth(true);
+      } catch (err) {
+        if (config) setAuth(true);
+        throw err;
+      }
+    });
   }, [tick]);
   async function create(title?: string, terms?: string) {
     await attempt(async () => {
@@ -191,14 +202,8 @@ function App() {
   function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault();
     const value = String(new FormData(ev.currentTarget).get("name"));
-    if (auth) {
-      sessionStorage.setItem("studio", value);
-      setAuth(false);
-      setTick((n) => n + 1);
-    } else {
-      localStorage.setItem("author", value);
-      setModal("");
-    }
+    localStorage.setItem("author", value);
+    setModal("");
   }
   return (
     <>
@@ -237,7 +242,7 @@ function App() {
           </>
         )}
         <div className="spacer" />
-        {busy && <span>Working…</span>}
+        {busy && !data && <span>Working…</span>}
         {data && (
           <button aria-label="Reload" onClick={() => attempt(() => load())}>
             <RefreshCw />
@@ -248,7 +253,23 @@ function App() {
           {localStorage.getItem("author") || "Writer"}
         </button>
       </header>
-      {data && cat ? (
+      {auth ? (
+        <main className="welcome">
+          <div>
+            <h2>Open your studio</h2>
+            <p>Use your Ahara account with access to Yarnomancer.</p>
+            <button
+              className="primary"
+              onClick={() => void signIn().catch((x) => fail(String(x)))}
+            >
+              Sign in with Ahara
+            </button>
+            {config && (
+              <button onClick={() => void signOut()}>Switch accounts</button>
+            )}
+          </div>
+        </main>
+      ) : data && cat ? (
         <Studio key={data.edition.id} {...{ cat, data, save, fail, busy }} />
       ) : cat ? (
         <main className="welcome">
@@ -266,25 +287,23 @@ function App() {
           <Product create={create} busy={busy} />
         </Modal>
       )}
-      {(auth || modal === "user") && (
-        <Modal
-          title={auth ? "Sign in" : "Writer name"}
-          close={() => {
-            setAuth(false);
-            setModal("");
-          }}
-        >
+      {modal === "user" && (
+        <Modal title="Writer name" close={() => setModal("")}>
           <form className="pad" onSubmit={submit}>
             <input
-              aria-label={auth ? "Studio token" : "Name"}
+              aria-label="Name"
               autoFocus
               required
               name="name"
-              type={auth ? "password" : "text"}
-              placeholder={auth ? "Studio token" : "Your name"}
-              defaultValue={auth ? "" : localStorage.getItem("author") || ""}
+              placeholder="Your name"
+              defaultValue={localStorage.getItem("author") || ""}
             />
-            <button className="primary">{auth ? "Sign in" : "Save"}</button>
+            <button className="primary">Save</button>
+            {config && (
+              <button type="button" onClick={() => void signOut()}>
+                Sign out
+              </button>
+            )}
           </form>
         </Modal>
       )}
@@ -305,7 +324,9 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     findings,
   } = data;
   const pref = "place/" + e.id;
-  const [tab, setTab] = useState("Storyboard"),
+  const [tab, setTab] = useState(
+      () => localStorage.getItem("tab/" + e.id) || "Storyboard",
+    ),
     [pick, setPick] = useState(localStorage.getItem(pref) || ""),
     [part, setPart] = useState(""),
     [quote, setQuote] = useState(""),
@@ -320,14 +341,19 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     [parent, setParent] = useState(""),
     [region, setRegion] = useState<number[]>([]);
   const [filter, setFilter] = useState(""),
-    [libId, setLibId] = useState(""),
+    [selectedEntry, setSelectedEntry] = useState<Record<string, string>>(() =>
+      JSON.parse(localStorage.getItem("entries/" + e.id) || "{}"),
+    ),
+    [kind, setKind] = useState(""),
+    [editingReference, setEditingReference] = useState(false),
     [all, setAll] = useState<Page[]>(),
     [showAll, setShowAll] = useState(false),
     [round, setRound] = useState(""),
     [state, setState] = useState(""),
     [draftRoute, setDraftRoute] = useState("");
   const main = useRef<HTMLElement>(null);
-  const lib = tab === "Library",
+  const characters = tab === "Characters",
+    lib = characters || tab === "World & lore",
     board = tab === "Storyboard",
     read = tab === reading;
   const byId = new Map(pages.map((p) => [p.id, p]));
@@ -341,18 +367,33 @@ function Studio({ cat, data, save, fail, busy }: Props) {
       order[0],
     card = current && lookup(current);
   const visibleLib = showAll && all ? all : library;
-  const results = visibleLib.filter((x) =>
-    [x.kind, x.title, x.synopsis, ...x.parts.map((b) => b.body)]
-      .join(" ")
-      .toLowerCase()
-      .includes(filter.toLowerCase()),
+  const results = visibleLib.filter(
+    (x) =>
+      (x.kind === "Character") === characters &&
+      (characters || !kind || x.kind === kind) &&
+      [
+        x.kind,
+        x.title,
+        x.synopsis,
+        ...Object.values(x.profile || {}),
+        ...x.links.map((l) => l.detail),
+        ...x.parts.map((b) => b.body),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(filter.toLowerCase()),
   );
-  const entry = results.find((x) => x.id === libId) || results[0];
+  const entry = results.find((x) => x.id === selectedEntry[tab]) || results[0];
   const point = read
     ? routeOrder.find((o) => o === current) || routeOrder[0]
     : current;
   const p = point && lookup(point);
   const idx = routeOrder.indexOf(point);
+  const dialogueCount = pages.reduce(
+    (n, p) => n + p.parts.filter((x) => x.kind === "line").length,
+    0,
+  );
+  const commentCount = findings.filter((f) => f.status === "open").length;
   const editable = !e.frozen;
   const hide = order
     .filter((o) => fold.includes(o.id))
@@ -381,6 +422,30 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     if (tab !== "Manuscript" && tab !== "Storyboard")
       main.current?.scrollTo(0, 0);
   }, [tab, pick]);
+  useEffect(() => {
+    if (!read) localStorage.setItem("tab/" + e.id, tab);
+  }, [tab]);
+  function clear() {
+    setFilter("");
+    setKind("");
+  }
+  function selectEntry(id: string, t = tab) {
+    const next = { ...selectedEntry, [t]: id };
+    setSelectedEntry(next);
+    localStorage.setItem("entries/" + e.id, JSON.stringify(next));
+    setNav(false);
+    main.current?.scrollTo(0, 0);
+  }
+  function navigate(id: string) {
+    const t =
+      visibleLib.find((x) => x.id === id)?.kind === "Character"
+        ? "Characters"
+        : "World & lore";
+    clear();
+    selectEntry(id, t);
+    setTab(t);
+    setSide(false);
+  }
   function choose(o: Place, b?: Block) {
     setPick(o.id);
     localStorage.setItem(pref, o.id);
@@ -396,7 +461,12 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setRegion(region);
     setTab("Manuscript");
     requestAnimationFrame(() =>
-      document.getElementById(o.id)?.scrollIntoView({ block: "start" }),
+      (
+        document
+          .getElementById(o.id)
+          ?.querySelector('[data-part="' + b + '"]') ||
+        document.getElementById(o.id)
+      )?.scrollIntoView({ block: b ? "center" : "start" }),
     );
   }
   function openHistory(n: number) {
@@ -404,7 +474,8 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setTab("Versions");
     setSide(false);
   }
-  function edit(x: Page) {
+  function edit(x: Page, reference = lib) {
+    setEditingReference(reference);
     setEditor(x);
     setPopup("edit");
   }
@@ -413,6 +484,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setPopup("add");
   }
   function changeTab(t: string) {
+    if (t !== tab && (t === "Characters" || t === "World & lore")) clear();
     if (t === "Versions") setAt(0);
     setTab(t);
     setSide(false);
@@ -451,32 +523,50 @@ function Studio({ cat, data, save, fail, busy }: Props) {
       (!round || round === f.round) &&
       (status === "all" || f.status === status),
   );
+  function createEntry(k: string) {
+    const x = page(k);
+    x.scopes = ["product=" + e.product];
+    x.parts = [block("paragraph")];
+    edit(x, true);
+  }
   const addBtn = editable && (
     <button
       className="primary"
       onClick={() =>
-        add(
-          lib
-            ? ""
-            : current
-              ? card.kind === "Sequence"
-                ? current.id
-                : current.parent
-              : "",
-        )
+        characters
+          ? createEntry("Character")
+          : lib && kind
+            ? createEntry(kind)
+            : add(
+                lib
+                  ? ""
+                  : current
+                    ? card.kind === "Sequence"
+                      ? current.id
+                      : current.parent
+                    : "",
+              )
       }
     >
       <Plus />
-      {lib ? "New entry" : "Add card"}
+      {characters
+        ? "New character"
+        : lib
+          ? "New " + (kind.toLowerCase() || "entry")
+          : "Add card"}
     </button>
   );
   return (
     <div className={"studio " + (read ? "reader" : "")}>
       <div className="toolbar">
         <button
-          aria-label="Toggle outline"
+          aria-label={lib ? "Browse entries" : "Toggle outline"}
+          title={lib ? "Browse entries" : "Toggle outline"}
           className="compact"
-          onClick={() => setNav(!nav)}
+          onClick={() => {
+            setNav(!nav);
+            setSide(false);
+          }}
         >
           <Menu />
         </button>
@@ -484,6 +574,8 @@ function Studio({ cat, data, save, fail, busy }: Props) {
           {tabs.map(([t, I]) => (
             <button
               aria-label={t}
+              title={t}
+              aria-pressed={tab === t}
               className={t === tab ? "active" : ""}
               key={t}
               onClick={() => changeTab(t)}
@@ -513,7 +605,9 @@ function Studio({ cat, data, save, fail, busy }: Props) {
         {(board || tab === "Manuscript" || lib) && (
           <aside className={"rail " + (nav ? "open" : "")}>
             <div className="row">
-              <small>{lib ? "Reference library" : "Outline"}</small>
+              <small>
+                {characters ? "Cast" : lib ? "World & lore" : "Outline"}
+              </small>
               <div className="spacer" />
               <button className="compact" onClick={() => setNav(false)}>
                 <X />
@@ -527,10 +621,27 @@ function Studio({ cat, data, save, fail, busy }: Props) {
             {lib ? (
               <>
                 <input
-                  placeholder="Search library"
+                  placeholder={
+                    characters ? "Search characters" : "Search world & lore"
+                  }
+                  type="search"
                   value={filter}
                   onChange={(ev) => setFilter(ev.target.value)}
                 />
+                {!characters && (
+                  <select
+                    aria-label="Filter by kind"
+                    value={kind}
+                    onChange={(ev) => setKind(ev.target.value)}
+                  >
+                    <option value="">All kinds</option>
+                    {cat.kinds
+                      .filter((k) => k !== "Character")
+                      .map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                  </select>
+                )}
                 {editable && (
                   <label className="check">
                     <input
@@ -546,17 +657,22 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                   return (
                     !!group.length && (
                       <div key={k}>
-                        <small>{k}</small>
+                        {!characters && <small>{k}</small>}
                         {group.map((x) => (
                           <button
                             key={x.id}
                             className={x === entry ? "active" : ""}
                             onClick={() => {
-                              setLibId(x.id);
+                              selectEntry(x.id);
                               setNav(false);
                             }}
                           >
-                            {x.title}
+                            <span>
+                              {x.title}
+                              {characters && x.profile?.role && (
+                                <em>{x.profile.role}</em>
+                              )}
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -618,7 +734,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                 );
               })
             )}
-            {lib && editable && (
+            {lib && !characters && editable && (
               <button onClick={() => setPopup("vocab")}>
                 <Layers />
                 Kinds & relationships
@@ -708,15 +824,21 @@ function Studio({ cat, data, save, fail, busy }: Props) {
           )}
           {lib && (
             <Library
+              key={entry?.id}
+              write={(x) => {
+                setParent(current?.parent || "");
+                edit(x, false);
+              }}
               {...{
-                e,
-                order,
-                lookup,
+                data,
+                characters,
+                navigate,
+                kind,
+                clear,
+                save,
                 entry,
                 visibleLib,
                 filter,
-                setFilter,
-                setLibId,
                 jump,
                 edit,
                 addBtn,
@@ -735,7 +857,13 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                     Previous
                   </button>
                   <div className="spacer" />
-                  <small>Page {idx + 1}</small>
+                  <button
+                    title="Reader’s journal"
+                    onClick={() => setPopup("journal")}
+                  >
+                    <BookOpen />
+                    Journal
+                  </button>
                   <div className="spacer" />
                   <button
                     className="subtle"
@@ -827,6 +955,8 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                   save={save}
                   history={() => openHistory(f.revision)}
                   jump={() => {
+                    if (library.some((x) => x.id === f.page))
+                      return navigate(f.page);
                     const o =
                       order.find((o) => o.id === f.placement) ||
                       order.find((o) => o.page === f.page);
@@ -841,10 +971,57 @@ function Studio({ cat, data, save, fail, busy }: Props) {
               ))}
             </div>
           )}
+          {popup === "journal" && (
+            <Journal
+              cards={routeOrder
+                .slice(0, idx + 1)
+                .map(lookup)
+                .filter((c) => !!c.subject)}
+              library={library}
+              route={route}
+              close={() => setPopup("")}
+            />
+          )}
           {tab === "Versions" && (
             <History key={at} start={at} {...{ data, cat, save }} />
           )}
         </main>
+        {lib && entry && library.some((x) => x.id === entry.id) && (
+          <>
+            <button
+              className="compact reviewToggle"
+              onClick={() => {
+                setNav(false);
+                setSide(true);
+              }}
+            >
+              <MessagesSquare />
+              Review
+            </button>
+            <aside className={"inspector " + (side ? "open" : "")}>
+              <div className="row">
+                <small>Review · {entry.title}</small>
+                <div className="spacer" />
+                <button
+                  aria-label="Close review"
+                  className="compact"
+                  onClick={() => setSide(false)}
+                >
+                  <X />
+                </button>
+              </div>
+              <Review
+                key={entry.id}
+                data={data}
+                p={entry}
+                part=""
+                quote=""
+                save={save}
+                history={openHistory}
+              />
+            </aside>
+          </>
+        )}
         {p && (board || read || tab === "Manuscript") && (
           <>
             <button
@@ -888,6 +1065,16 @@ function Studio({ cat, data, save, fail, busy }: Props) {
               {!read && (
                 <>
                   <h2>{p.title}</h2>
+                  <div className="row wrap related">
+                    {library
+                      .filter((x) => references(p, x.id))
+                      .map((x) => (
+                        <button key={x.id} onClick={() => navigate(x.id)}>
+                          {x.kind === "Character" ? <UserRound /> : <Globe2 />}
+                          {x.title}
+                        </button>
+                      ))}
+                  </div>
                   {board && (
                     <>
                       <p>{p.synopsis}</p>
@@ -909,35 +1096,29 @@ function Studio({ cat, data, save, fail, busy }: Props) {
           {e.head}
         </span>
         <div className="spacer" />
-        {pages.reduce(
-          (n, p) => n + p.parts.filter((x) => x.kind === "line").length,
-          0,
-        )}{" "}
-        lines of dialogue · {findings.filter((f) => f.status === "open").length}{" "}
-        open comments
+        {dialogueCount} {dialogueCount === 1 ? "line" : "lines"} of dialogue ·{" "}
+        {commentCount} open {commentCount === 1 ? "comment" : "comments"}
       </footer>
       {popup === "add" && (
         <Modal
-          title={lib ? "New library entry" : "Add a card"}
+          title={lib ? "New world entry" : "Add a card"}
           close={() => setPopup("")}
         >
           <div className="kinds">
-            {(lib ? cat.kinds : cat.cards).map((k) => (
-              <button
-                key={k}
-                onClick={() => {
-                  const x = page(k);
-                  if (lib) {
-                    x.scopes = ["product=" + e.product];
-                    x.parts = [block("paragraph")];
-                  }
-                  edit(x);
-                }}
-              >
-                <Icon kind={k} />
-                {k}
-              </button>
-            ))}
+            {(lib ? cat.kinds.filter((k) => k !== "Character") : cat.cards).map(
+              (k) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    if (lib) createEntry(k);
+                    else edit(page(k));
+                  }}
+                >
+                  <Icon kind={k} />
+                  {k}
+                </button>
+              ),
+            )}
           </div>
         </Modal>
       )}
@@ -945,22 +1126,22 @@ function Studio({ cat, data, save, fail, busy }: Props) {
         <Editor
           {...{
             data:
-              lib && showAll
+              (lib || editingReference) && showAll
                 ? { ...data, book: { ...data.book, library: visibleLib } }
                 : data,
             cat,
             initial: editor,
             selected: current?.id,
-            lib,
+            lib: editingReference,
             parent,
             save,
             fail,
           }}
-          close={() => {
+          close={(saved) => {
             setPopup("");
-            if (lib) {
-              setLibId(editor.id);
-              setFilter("");
+            if (editingReference && saved) {
+              if (!editor.version) clear();
+              selectEntry(editor.id);
             }
           }}
         />

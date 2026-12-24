@@ -1,11 +1,11 @@
 .PHONY: dev db web server test check lambda stop
 .DEFAULT_GOAL := dev
 
-web/node_modules/.package-lock.json: web/package-lock.json web/package.json
-	cd web && npm ci --no-audit --no-fund
+web/node_modules/.modules.yaml: web/pnpm-lock.yaml web/package.json
+	cd web && pnpm install --frozen-lockfile
 
-web: web/node_modules/.package-lock.json
-	cd web && npm run build
+web: web/node_modules/.modules.yaml
+	cd web && pnpm run build
 
 server:
 	cargo build --locked
@@ -18,8 +18,8 @@ BIND_ADDR ?= $(shell ip -4 route get 192.0.2.1 2>/dev/null | awk '{for(i=1;i<=NF
 PORT ?= 26004
 
 dev: db web server
-	@echo "Yarnomancy on http://$(or $(BIND_ADDR),127.0.0.1):$(PORT)"
-	BIND_ADDR=$(or $(BIND_ADDR),127.0.0.1) PORT=$(PORT) DATABASE_URL=postgres://postgres@127.0.0.1:55427/yarnomancy target/debug/yarnomancy
+	@echo "Yarnomancer on http://$(or $(BIND_ADDR),127.0.0.1):$(PORT)"
+	BIND_ADDR=$(or $(BIND_ADDR),127.0.0.1) PORT=$(PORT) DATABASE_URL=postgres://postgres@127.0.0.1:55427/yarnomancy target/debug/yarnomancer
 
 stop:
 	docker compose down
@@ -30,13 +30,13 @@ test: web server
 
 check: test
 	cargo fmt --check
-	cargo clippy --locked --all-targets -- -D warnings
-	cd web && npx prettier --check src test.mjs
+	cargo clippy --locked --all-targets -- -D warnings -W clippy::cognitive_complexity
+	cd web && pnpm exec eslint . && pnpm exec prettier --check src test.mjs
+	terraform fmt -check -recursive infrastructure/terraform
 
-lambda: web
-	cargo lambda build --locked --release --output-format zip --include web/dist
-	unzip -tq target/lambda/yarnomancy/bootstrap.zip
+lambda:
+	cargo lambda build --locked --release --bin yarnomancer
 
 .PHONY: test-lambda
-test-lambda: lambda server
+test-lambda: lambda server web
 	bash tests/run.sh lambda

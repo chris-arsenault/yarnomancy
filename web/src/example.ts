@@ -91,7 +91,7 @@ export function printScene(n: number) {
     );
   }
   for (let i = 0; i < 8; i++) {
-    let a = (n % 2 ? 220 : 420) + rand() * 160,
+    const a = (n % 2 ? 220 : 420) + rand() * 160,
       b = rand() * 95 + 80;
     line(ink, 3, a - 14, b - 6, a, b, a + 10, b - 7);
   }
@@ -180,21 +180,84 @@ export async function example() {
     title: "The Last Light",
     context: ["setting=bellwater", "medium=game"],
   });
-  const person = async (title: string, bio: string) => {
-    const p = page("Character", title);
-    p.parts = [block("paragraph", bio)];
+  const reference = async (p: Page) => {
     p.scopes = ["product=" + product];
     await api("write_reference", { page: p });
     return p.id;
   };
-  const eda = await person(
-      "Eda",
-      "Bellwater’s ferry pilot. She still takes the long way around the drowned houses, even at high water.",
-    ),
-    finn = await person(
-      "Finn",
-      "Eda’s younger brother. He grew up in a lighthouse and has a particular ear for clocks.",
-    );
+  const sound = await reference({
+    ...page("Place", "Bellwater Sound"),
+    cover: art[1],
+    synopsis: "A drowned town on the last ferry route.",
+    parts: [
+      block(
+        "paragraph",
+        "At low water the street signs break the surface. The pilots still give directions by the old shops. At high water there’s only the bell tower, and sometimes even that disappears.",
+      ),
+    ],
+  });
+  const tower = await reference({
+    ...page("Place", "Keeper’s Light"),
+    cover: art[0],
+    links: [{ verb: "located in", target: sound }],
+    parts: [
+      block(
+        "paragraph",
+        "The keeper’s family lived below the lamp in three round rooms. The stairs still smell of boiled linen.",
+      ),
+    ],
+  });
+  const code = await reference({
+    ...page("Lore", "The linen signal"),
+    links: [{ verb: "about", target: tower }],
+    parts: [
+      block(
+        "paragraph",
+        "Three long flashes followed by two short ones once brought the laundry boat. Only the keeper’s children still know the code.",
+      ),
+    ],
+  });
+  const eda = await reference({
+    ...page("Character", "Eda"),
+    profile: {
+      aliases: "Captain Vale",
+      role: "Ferry pilot",
+      voice:
+        "Gives orders as questions. She’ll name an exact number when she can’t bring herself to say what it means.",
+    },
+    synopsis: "Pilot of the last ferry out of Bellwater.",
+    parts: [
+      block(
+        "paragraph",
+        "She still takes the long way around the drowned houses, even at high water. Her first crossing was in the laundry boat, standing on a crate to see past the bow.",
+      ),
+    ],
+    links: [{ verb: "lives in", target: sound }],
+  });
+  const finn = await reference({
+    ...page("Character", "Finn"),
+    profile: {
+      role: "Clock repairer",
+      voice:
+        "Listens for the mistake in a sentence and hands it back as a joke.",
+    },
+    synopsis: "Eda’s younger brother.",
+    parts: [
+      block(
+        "paragraph",
+        "He grew up in a lighthouse and has a particular ear for clocks. He can tell which street they’re on from the bells below the hull.",
+      ),
+    ],
+    links: [
+      {
+        verb: "related to",
+        target: eda,
+        detail:
+          "Younger brother. They last worked together on the laundry run.",
+      },
+      { verb: "lives in", target: sound },
+    ],
+  });
   const line = (speaker: string, text: string, direction = "") => ({
     ...block("line", text),
     speaker,
@@ -334,6 +397,9 @@ export async function example() {
     ],
     act,
   );
+  pages[1].links = [{ verb: "set in", target: sound }];
+  pages[1].parts[3].refs = [tower];
+  pages[2].parts[1].refs = [code];
   await api("arrange_storyboard", {
     edition,
     expected: head,

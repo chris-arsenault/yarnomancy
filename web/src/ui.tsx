@@ -17,23 +17,20 @@ import {
   GraduationCap,
   Network,
 } from "lucide-react";
-import { headers, upload } from "./model";
+import { artwork, upload } from "./model";
 export function Logo() {
   return (
     <div className="logo">
-      <svg
-        viewBox="0 0 42 42"
-        width="36"
-        height="36"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.3"
-        strokeLinecap="round"
+      <a
+        href="https://ahara.io/"
+        aria-label="Ahara"
+        title="Ahara"
+        target="_blank"
+        rel="noreferrer"
       >
-        <circle cx="20" cy="20" r="16" />
-        <path d="M5 24Q16 10 31 9M8 30Q17 17 35 14M13 34Q15 27 23 23M8 10Q14 11 17 15M13 6L22 12M35 20Q21 20 21 36M35 26Q28 25 27 34Q27 41 39 37" />
-      </svg>
-      Yarnomancy
+        <img src="/ahara-a.svg" width="33" height="30" alt="" />
+      </a>
+      <span>Yarnomancer</span>
     </div>
   );
 }
@@ -111,11 +108,7 @@ export function Art({
       url = "";
     setSrc("");
     if (asset)
-      fetch("/assets/" + asset, { headers: headers() })
-        .then((r) => {
-          if (!r.ok) throw Error();
-          return r.blob();
-        })
+      artwork(asset)
         .then((b) => {
           if (!stop) {
             url = URL.createObjectURL(b);

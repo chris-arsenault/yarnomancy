@@ -10,7 +10,6 @@ import tempfile
 import time
 
 requests = [
-    ("GET", "/", False),
     ("POST", "/api/studio", False),
     ("POST", "/api/studio", True),
     ("POST", "/mcp", True),
@@ -23,26 +22,24 @@ class Runtime(BaseHTTPRequestHandler):
         method, path, authenticated = requests[len(results)]
         headers = {"host": "localhost", "content-type": "application/json"}
         if authenticated:
-            headers["authorization"] = "Bearer test-only"
+            claims = (
+                base64.urlsafe_b64encode(b'{"sub":"test-user","username":"Pilot"}')
+                .decode()
+                .rstrip("=")
+            )
+            headers["authorization"] = f"Bearer local.{claims}.fixture"
         payload = (
             {"id": 1, "method": "tools/list", "jsonrpc": "2.0"}
             if path == "/mcp"
             else {}
         )
         event = {
-            "version": "2.0",
-            "routeKey": "$default",
-            "rawPath": path,
-            "rawQueryString": "",
+            "httpMethod": method,
+            "path": path,
             "headers": headers,
             "body": json.dumps(payload),
             "isBase64Encoded": False,
-            "requestContext": {
-                "domainName": "localhost",
-                "stage": "$default",
-                "requestId": "test",
-                "http": {"method": method, "path": path, "protocol": "HTTP/1.1"},
-            },
+            "requestContext": {"elb": {"targetGroupArn": "local-test"}},
         }
         self.send_response(200)
         self.send_header("Lambda-Runtime-Aws-Request-Id", "test")
@@ -70,19 +67,22 @@ with (
     tempfile.TemporaryDirectory() as directory,
     HTTPServer(("127.0.0.1", 0), Runtime) as runtime,
 ):
-    archive = Path("target/lambda/yarnomancy/bootstrap.zip").resolve()
-    subprocess.run(["unzip", "-qo", archive], cwd=directory, check=True)
+    bootstrap = Path("target/lambda/yarnomancer/bootstrap").resolve()
     invocation = subprocess.Popen(
-        ["./bootstrap"],
+        [str(bootstrap)],
         cwd=directory,
         env={
-            "DATABASE_URL": f"postgres://postgres@127.0.0.1:{os.environ['PG_TEST_PORT']}/postgres",
+            "DB_HOST": "127.0.0.1",
+            "DB_PORT": os.environ["PG_TEST_PORT"],
+            "DB_USERNAME": "postgres",
+            "DB_PASSWORD": "",
+            "DB_NAME": "postgres",
+            "APP_BASE_URL": "https://yarnomancer.ahara.io",
             "ASSET_BUCKET": "local-test-bucket",
-            "STUDIO_TOKEN": "test-only",
             "AWS_REGION": "us-east-1",
             "AWS_EC2_METADATA_DISABLED": "true",
             "AWS_LAMBDA_RUNTIME_API": f"127.0.0.1:{runtime.server_port}",
-            "AWS_LAMBDA_FUNCTION_NAME": "yarnomancy",
+            "AWS_LAMBDA_FUNCTION_NAME": "yarnomancer",
             "AWS_LAMBDA_FUNCTION_MEMORY_SIZE": "512",
             "AWS_LAMBDA_FUNCTION_VERSION": "1",
         },
@@ -93,16 +93,17 @@ with (
         while len(results) < len(requests):
             assert invocation.poll() is None and time.monotonic() < deadline, results
             runtime.handle_request()
-        assert [r["statusCode"] for r in results] == [200, 401, 200, 200], results
-        assert "Yarnomancy" in body(results[0])
-        assert "Dialogue" in json.loads(body(results[2]))["cards"]
-        catalog = json.loads(body(results[3]))["result"]["tools"]
+        assert [r["statusCode"] for r in results] == [401, 200, 200], results
+        assert (
+            results[1]["headers"]["access-control-allow-origin"]
+            == "https://yarnomancer.ahara.io"
+        )
+        assert "Dialogue" in json.loads(body(results[1]))["cards"]
+        catalog = json.loads(body(results[2]))["result"]["tools"]
         names = {tool["name"] for tool in catalog}
         assert {"read_experience", "read_edition", "comment_on_story"} <= names
         assert "ask_editor" not in names
-        print(
-            "Packaged Lambda served the UI, enforced authentication and handled API and MCP requests"
-        )
+        print("Lambda bootstrap handled ALB API and MCP events with CORS")
     finally:
         invocation.terminate()
         invocation.wait(timeout=5)

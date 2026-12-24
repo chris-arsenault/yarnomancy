@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import {
+  api,
   type State,
   type Page,
   type Finding,
   type Command,
   type Place,
 } from "./model";
-import { Art, Rect } from "./ui";
+import { Profile } from "./Library";
+import { Art, Rect, Modal } from "./ui";
 import { Text } from "./Reading";
 export function Thread({
   f,
@@ -22,6 +24,8 @@ export function Thread({
   jump?: () => void;
   history: () => void;
 }) {
+  const [original, setOriginal] = useState<Page>();
+  const [error, setError] = useState("");
   const [body, setBody] = useState(""),
     [status, setStatus] = useState(f.status);
   return (
@@ -30,12 +34,40 @@ export function Thread({
         <small className="badge">{f.status}</small>
         <small>{f.round}</small>
         <div className="spacer" />
-        <button onClick={history}>v{f.revision}</button>
+        {f.reference_version ? (
+          <button
+            onClick={() =>
+              api<Page>("reference_revision", {
+                id: f.page,
+                reference_version: f.reference_version,
+              })
+                .then(setOriginal)
+                .catch((x) => setError(String(x)))
+            }
+          >
+            Original · v{f.reference_version}
+          </button>
+        ) : (
+          <button onClick={history}>v{f.revision}</button>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {original && (
+          <Modal
+            title="Reviewed version"
+            close={() => setOriginal(undefined)}
+            wide
+          >
+            <div className="pad">
+              <Profile entry={original} library={data.book.library} />
+            </div>
+          </Modal>
+        )}
       </div>
       {jump && (
         <button className="link" onClick={jump}>
-          {data.book.pages.find((p) => p.id === f.page)?.title ||
-            "Original location"}
+          {[...data.book.pages, ...data.book.library].find(
+            (p) => p.id === f.page,
+          )?.title || "Original location"}
         </button>
       )}
       {f.quote && <blockquote>{f.quote}</blockquote>}
@@ -92,7 +124,7 @@ export function Review({
   history,
 }: {
   data: State;
-  place: Place;
+  place?: Place;
   p: Page;
   part: string;
   quote: string;
@@ -105,7 +137,7 @@ export function Review({
     [through, setThrough] = useState("");
   const current = p.parts.find((b) => b.id === part);
   const findings = data.findings.filter(
-    (f) => f.page === p.id && (!f.placement || f.placement === place.id),
+    (f) => f.page === p.id && (!f.placement || f.placement === place?.id),
   );
   return (
     <div className="reviews">
@@ -141,7 +173,13 @@ export function Review({
       )}
       <textarea
         rows={3}
-        placeholder={current ? "Comment on selection" : "Comment on this card"}
+        placeholder={
+          current
+            ? "Comment on selection"
+            : place
+              ? "Comment on this card"
+              : "Comment on this entry"
+        }
         value={comment}
         onChange={(e) => setComment(e.target.value)}
       />
@@ -151,7 +189,8 @@ export function Review({
         onClick={async () => {
           if (
             await save("comment_on_story", {
-              placement: place.id,
+              placement: place?.id,
+              reference_version: place ? undefined : p.version,
               page_id: p.id,
               part_id: part,
               through,

@@ -51,3 +51,19 @@ CREATE TABLE IF NOT EXISTS response (
 );
 CREATE INDEX IF NOT EXISTS findings_by_edition ON finding(edition);
 CREATE INDEX IF NOT EXISTS responses_by_finding ON response(finding,id);
+
+-- A profile belongs to the same immutable revision as its text and portrait.
+CREATE TABLE IF NOT EXISTS profile (
+ version bigint, page text, aliases text NOT NULL, role text NOT NULL,
+ voice text NOT NULL, era text NOT NULL,
+ PRIMARY KEY(version,page), FOREIGN KEY(version,page) REFERENCES page
+);
+ALTER TABLE page ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
+ALTER TABLE link ADD COLUMN IF NOT EXISTS detail text NOT NULL DEFAULT '';
+ALTER TABLE finding ADD COLUMN IF NOT EXISTS reference_version bigint REFERENCES revision;
+INSERT INTO kind VALUES ('World'),('Culture'),('Faction'),('Species'),('Tradition') ON CONFLICT DO NOTHING;
+INSERT INTO relation VALUES
+ ('about','Lore',NULL),('set in',NULL,'Place'),('located in','Place',NULL),
+ ('belongs to',NULL,NULL),('precedes','Event','Event'),('participated in','Character','Event'),
+ ('allied with',NULL,NULL),('opposes',NULL,NULL),('related to','Character','Character'),
+ ('serves','Character','Faction'),('originated in',NULL,NULL) ON CONFLICT DO NOTHING;

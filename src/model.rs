@@ -30,6 +30,16 @@ pub struct Part {
 pub struct Link {
     pub verb: String,
     pub target: String,
+    #[serde(default)]
+    pub detail: String,
+}
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    pub aliases: String,
+    pub role: String,
+    pub voice: String,
+    pub era: String,
 }
 #[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
 #[serde(default, deny_unknown_fields)]
@@ -41,6 +51,9 @@ pub struct Page {
     pub synopsis: String,
     pub notes: String,
     pub cover: String,
+    pub subject: String,
+    #[sqlx(skip)]
+    pub profile: Option<Profile>,
     pub scopes: Vec<String>,
     #[sqlx(skip)]
     pub parts: Vec<Part>,
@@ -171,6 +184,7 @@ impl Page {
         self.links
             .iter()
             .map(|l| l.target.as_str())
+            .chain((!self.subject.is_empty()).then_some(self.subject.as_str()))
             .chain(self.parts.iter().flat_map(|p| {
                 p.refs
                     .iter()
@@ -258,6 +272,15 @@ impl Book {
             );
             for id in p.references() {
                 ensure!(lib.contains_key(id), "Missing reference {id}")
+            }
+            ensure!(p.profile.is_none(), "Profiles belong to library entries");
+            if !p.subject.is_empty() {
+                let is_person = lib[p.subject.as_str()].kind == "Character";
+                ensure!(
+                    matches!(p.kind.as_str(), "Dossier" | "Lore")
+                        && (p.kind == "Dossier") == is_person,
+                    "Choose a character for a dossier or a world entry for lore"
+                );
             }
             for b in &p.parts {
                 if !b.speaker.is_empty() {
@@ -356,6 +379,7 @@ mod tests {
             links: vec![Link {
                 verb: "knows".into(),
                 target: other.into(),
+                detail: String::new(),
             }],
             ..Page::default()
         };

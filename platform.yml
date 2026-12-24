@@ -1,0 +1,17 @@
+project: yarnomancer
+prefix: yarnomancer
+migrations: db/migrations
+stack:
+  - rust
+  - typescript
+  - terraform
+rust_dir: .
+typescript_dir: web
+rust_artifacts:
+  lambdas:
+    - yarnomancer
+browser_tests:
+  runtime: host
+  engines: [chromium]
+  artifacts:
+    - target/browser-failure.png

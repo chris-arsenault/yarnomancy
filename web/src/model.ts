@@ -1,3 +1,4 @@
+import { request, config } from "./session";
 export type Block = {
   id: string;
   kind: string;
@@ -21,7 +22,14 @@ export type Page = {
   cover: string;
   parts: Block[];
   scopes: string[];
-  links: { verb: string; target: string }[];
+  links: { verb: string; target: string; detail?: string }[];
+  subject?: string;
+  profile?: {
+    aliases?: string;
+    role?: string;
+    voice?: string;
+    era?: string;
+  } | null;
 };
 export type Place = { id: string; page: string; parent: string; guard: string };
 export type Edition = {
@@ -50,6 +58,7 @@ export type Finding = {
   quote: string;
   round: string;
   revision: number;
+  reference_version?: number;
   status: string;
   region: number[];
   replies: {
@@ -172,20 +181,23 @@ export function depth(order: Place[], item: Place) {
   }
   return n;
 }
-export const headers = () => ({
-  Authorization: "Bearer " + (sessionStorage.getItem("studio") || ""),
-});
+export async function artwork(id: string) {
+  let response = await request("/assets/" + id);
+  if (!response.ok) throw Error("Artwork unavailable");
+  if (config) response = await fetch((await response.json()).url);
+  if (!response.ok) throw Error("Artwork unavailable");
+  return response.blob();
+}
 export async function api<T>(name: string, args: Args = {}): Promise<T> {
-  const response = await fetch("/api/" + name, {
+  const response = await request("/api/" + name, {
     method: "POST",
-    headers: { ...headers(), "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       ...args,
       author: localStorage.getItem("author") || "Writer",
     }),
   });
   if (response.status === 401) {
-    window.dispatchEvent(new Event("signin"));
     throw Error("Sign in to open this studio.");
   }
   if (!response.ok)
@@ -197,6 +209,15 @@ export async function api<T>(name: string, args: Args = {}): Promise<T> {
 }
 export async function upload(file: Blob) {
   if (file.size > 3500000) throw Error("Choose an image smaller than 3.5 MB.");
+  if (config) {
+    const { url, stage } = await api<{ url: string; stage: string }>(
+      "stage_art",
+      { size: file.size },
+    );
+    if (!(await fetch(url, { method: "PUT", body: file })).ok)
+      throw Error("Could not upload artwork");
+    return (await api<{ id: string }>("upload_art", { stage })).id;
+  }
   const data = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(",")[1]);

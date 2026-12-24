@@ -9,6 +9,7 @@ import {
   ClipboardPaste,
 } from "lucide-react";
 import { Modal, Picture, Rect, Art } from "./ui";
+import { Profile } from "./Library";
 import { Writing, names } from "./Reading";
 import {
   block,
@@ -51,13 +52,16 @@ export function Editor({
   selected: string;
   parent: string;
   save: Command;
-  close: () => void;
+  close: (saved?: boolean) => void;
   fail: (x: string) => void;
 }) {
   const {
     edition: e,
     book: { order, library },
   } = data;
+  const person = lib && initial.kind === "Character";
+  const readerEntry = !lib && ["Lore", "Dossier"].includes(initial.kind);
+  const [after, setAfter] = useState("");
   const editing = initial.version !== 0;
   const draftKey = [
     "draft",
@@ -147,7 +151,9 @@ export function Editor({
           );
           if (match) {
             const speakers = people.filter(
-              (x) => x.title.toLowerCase() === match[1].trim().toLowerCase(),
+              (x) =>
+                x.id === match[1].trim() ||
+                x.title.toLowerCase() === match[1].trim().toLowerCase(),
             );
             if (speakers.length !== 1)
               throw Error(
@@ -178,9 +184,9 @@ export function Editor({
       fail(String(x));
     }
   }
-  function dismiss() {
+  function dismiss(saved = false) {
     sessionStorage.removeItem(draftKey);
-    close();
+    close(saved);
   }
   async function commit() {
     if (!p.title.trim()) {
@@ -199,10 +205,19 @@ export function Editor({
     };
     let done = false;
     if (lib) done = await save("write_reference", { page: args });
-    else if (split > 0) {
+    else if (!editing && readerEntry && after) {
+      const index = order.findIndex((o) => o.id === after);
+      const updated = order.slice();
+      updated.splice(index + 1, 0, placement(p.id, after));
+      done = await save("arrange_storyboard", {
+        order: updated,
+        pages: [args],
+      });
+    } else if (split > 0) {
       const next = {
         ...page(p.kind, p.title + " · continued"),
         parts: p.parts.slice(split),
+        subject: p.subject,
       };
       const place = order.find((pl) => pl.id === selected)!;
       const idx = order.indexOf(children(order, selected).at(-1)!) + 1;
@@ -221,7 +236,7 @@ export function Editor({
         pages: [args],
       });
     setBusy(false);
-    if (done) dismiss();
+    if (done) dismiss(true);
   }
   const verbs = cat.relations.filter((x) => !x.source || x.source === p.kind);
   return (
@@ -235,7 +250,7 @@ export function Editor({
           <h2>Discard unsaved writing?</h2>
           <div className="row">
             <button onClick={() => setDiscard(false)}>Keep writing</button>
-            <button className="danger" onClick={dismiss}>
+            <button className="danger" onClick={() => dismiss()}>
               Discard
             </button>
           </div>
@@ -270,10 +285,57 @@ export function Editor({
               </button>
             )}
             {preview ? (
-              <Writing p={p} library={library} />
+              lib ? (
+                <Profile entry={p} library={library} />
+              ) : (
+                <Writing p={p} library={library} />
+              )
             ) : (
               <>
-                {!lib && !editing && (
+                {readerEntry && (
+                  <>
+                    <label>
+                      {p.kind === "Dossier" ? "Character" : "World entry"}
+                      <select
+                        value={p.subject || ""}
+                        onChange={(ev) => set({ subject: ev.target.value })}
+                      >
+                        <option value="">Standalone card</option>
+                        {library
+                          .filter(
+                            (x) =>
+                              (x.kind === "Character") ===
+                              (p.kind === "Dossier"),
+                          )
+                          .map((x) => (
+                            <option key={x.id} value={x.id}>
+                              {x.title}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    {!editing && (
+                      <label>
+                        Reveal after
+                        <select
+                          value={after}
+                          onChange={(ev) => setAfter(ev.target.value)}
+                        >
+                          <option value="">At the end of a sequence</option>
+                          {order.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {
+                                data.book.pages.find((x) => x.id === o.page)
+                                  ?.title
+                              }
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
+                {!lib && !editing && !after && (
                   <label>
                     Place inside
                     <select
@@ -290,117 +352,218 @@ export function Editor({
                   </label>
                 )}
                 {lib && (
-                  <label>
-                    Applies to · one group per line
-                    <textarea
-                      value={scopes}
-                      onChange={(ev) => {
-                        setScopes(ev.target.value);
-                        set({ scopes: ev.target.value.split("\n") });
-                      }}
-                    />
-                    <div className="row">
-                      <button
-                        onClick={() => {
-                          setScopes("*");
-                          set({ scopes: ["*"] });
-                        }}
-                      >
-                        Global
-                      </button>
-                      <button
-                        onClick={() => {
-                          setScopes("product=" + e.product);
-                          set({ scopes: ["product=" + e.product] });
-                        }}
-                      >
-                        Only {e.title}
-                      </button>
-                      {e.context.map((t) => (
-                        <button
-                          key={t}
-                          onClick={() => {
-                            setScopes(t);
-                            set({ scopes: [t] });
-                          }}
-                        >
-                          {t}
-                        </button>
-                      ))}
+                  <>
+                    <div className="profileInputs">
+                      {person ? (
+                        <label>
+                          Role
+                          <input
+                            value={p.profile?.role || ""}
+                            onChange={(ev) =>
+                              set({
+                                profile: {
+                                  ...p.profile,
+                                  role: ev.target.value,
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      ) : (
+                        <label>
+                          Era or date
+                          <input
+                            value={p.profile?.era || ""}
+                            onChange={(ev) =>
+                              set({
+                                profile: { ...p.profile, era: ev.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                      <label>
+                        Also known as
+                        <input
+                          value={p.profile?.aliases || ""}
+                          onChange={(ev) =>
+                            set({
+                              profile: {
+                                ...p.profile,
+                                aliases: ev.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
                     </div>
-                  </label>
+                    <Picture
+                      asset={p.cover}
+                      change={(cover) => set({ cover })}
+                      label={person ? "Add portrait" : "Add illustration"}
+                    />
+                    {person && (
+                      <label>
+                        Voice
+                        <textarea
+                          placeholder="How they sound, phrasing, sample speech"
+                          value={p.profile?.voice || ""}
+                          onChange={(ev) =>
+                            set({
+                              profile: { ...p.profile, voice: ev.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </>
                 )}
                 <textarea
                   aria-label="Synopsis"
-                  placeholder="Synopsis for the storyboard"
+                  placeholder={lib ? "Overview" : "Synopsis for the storyboard"}
                   value={p.synopsis}
                   onChange={(ev) => set({ synopsis: ev.target.value })}
                 />
-                <details>
-                  <summary>Cover, references & notes</summary>
-                  <Picture
-                    asset={p.cover}
-                    change={(cover) => set({ cover })}
-                    label="Add cover"
-                  />
-                  <label>
-                    Editorial notes
-                    <textarea
-                      value={p.notes}
-                      onChange={(ev) => set({ notes: ev.target.value })}
-                    />
-                  </label>
-                  {p.links.map((l, i) => (
-                    <div className="row" key={i}>
-                      <select
-                        aria-label="Relationship"
-                        value={l.verb}
-                        onChange={(ev) =>
-                          set({
-                            links: p.links.map((x, n) =>
-                              n === i
-                                ? { verb: ev.target.value, target: "" }
-                                : x,
-                            ),
-                          })
-                        }
-                      >
-                        {verbs.map((x) => (
-                          <option key={x.name}>{x.name}</option>
+                {lib && (
+                  <details>
+                    <summary>
+                      Scope ·{" "}
+                      {p.scopes
+                        .map((g) =>
+                          g === "*"
+                            ? "All products"
+                            : g.replace("product=" + e.product, e.title),
+                        )
+                        .join(" or ")}
+                    </summary>
+                    <label>
+                      Applies to · one group per line
+                      <textarea
+                        value={scopes}
+                        onChange={(ev) => {
+                          setScopes(ev.target.value);
+                          set({ scopes: ev.target.value.split("\n") });
+                        }}
+                      />
+                      <div className="row wrap">
+                        <button
+                          onClick={() => {
+                            setScopes("*");
+                            set({ scopes: ["*"] });
+                          }}
+                        >
+                          Global
+                        </button>
+                        <button
+                          onClick={() => {
+                            setScopes("product=" + e.product);
+                            set({ scopes: ["product=" + e.product] });
+                          }}
+                        >
+                          Only {e.title}
+                        </button>
+                        {e.context.map((t) => (
+                          <button
+                            key={t}
+                            onClick={() => {
+                              setScopes(t);
+                              set({ scopes: [t] });
+                            }}
+                          >
+                            {t}
+                          </button>
                         ))}
-                      </select>
-                      <select
-                        aria-label="Relationship target"
-                        value={l.target}
+                      </div>
+                    </label>
+                  </details>
+                )}
+                <details open={lib && p.links.length > 0}>
+                  <summary>
+                    {lib
+                      ? "Relationships (" + p.links.length + ")"
+                      : "Cover, references & notes"}
+                  </summary>
+                  {!lib && (
+                    <Picture
+                      asset={p.cover}
+                      change={(cover) => set({ cover })}
+                      label="Add cover"
+                    />
+                  )}
+                  {!lib && (
+                    <label>
+                      Editorial notes
+                      <textarea
+                        value={p.notes}
+                        onChange={(ev) => set({ notes: ev.target.value })}
+                      />
+                    </label>
+                  )}
+                  {p.links.map((l, i) => (
+                    <div className="relationship" key={i}>
+                      <div className="row">
+                        <select
+                          aria-label="Relationship"
+                          value={l.verb}
+                          onChange={(ev) =>
+                            set({
+                              links: p.links.map((x, n) =>
+                                n === i
+                                  ? { verb: ev.target.value, target: "" }
+                                  : x,
+                              ),
+                            })
+                          }
+                        >
+                          {verbs.map((x) => (
+                            <option key={x.name}>{x.name}</option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Relationship target"
+                          value={l.target}
+                          onChange={(ev) =>
+                            set({
+                              links: p.links.map((x, n) =>
+                                n === i ? { ...x, target: ev.target.value } : x,
+                              ),
+                            })
+                          }
+                        >
+                          <option value="">Choose entry</option>
+                          {library
+                            .filter((x) => {
+                              const k = verbs.find(
+                                (v) => v.name === l.verb,
+                              )?.target;
+                              return !k || k === x.kind;
+                            })
+                            .map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.title}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          onClick={() =>
+                            set({ links: p.links.filter((_, n) => n !== i) })
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <input
+                        aria-label="Relationship detail"
+                        placeholder="Context or time period"
+                        value={l.detail || ""}
                         onChange={(ev) =>
                           set({
                             links: p.links.map((x, n) =>
-                              n === i ? { ...x, target: ev.target.value } : x,
+                              n === i ? { ...x, detail: ev.target.value } : x,
                             ),
                           })
                         }
-                      >
-                        <option value="">Choose entry</option>
-                        {library
-                          .filter((x) => {
-                            const k = verbs.find(
-                              (v) => v.name === l.verb,
-                            )?.target;
-                            return !k || k === x.kind;
-                          })
-                          .map((x) => (
-                            <option key={x.id} value={x.id}>
-                              {x.title}
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        onClick={() =>
-                          set({ links: p.links.filter((_, n) => n !== i) })
-                        }
-                      >
-                        Remove
-                      </button>
+                      />
                     </div>
                   ))}
                   <button
@@ -417,6 +580,19 @@ export function Editor({
                     Relationship
                   </button>
                 </details>
+                {lib && (
+                  <>
+                    <details>
+                      <summary>Writer’s notes</summary>
+                      <textarea
+                        aria-label="Writer’s notes"
+                        value={p.notes}
+                        onChange={(ev) => set({ notes: ev.target.value })}
+                      />
+                    </details>
+                    <h3>{person ? "Biography" : "Article"}</h3>
+                  </>
+                )}
                 {p.parts.map((b, i) => {
                   const image = ["panel", "image"].includes(b.kind);
                   return (
@@ -601,7 +777,13 @@ export function Editor({
                       )}
                       {b.kind === "line" && b.speaker && (
                         <details className="voice">
-                          <summary>Read this speaker’s other lines</summary>
+                          <summary>Voice & other lines</summary>
+                          <p>
+                            {
+                              people.find((x) => x.id === b.speaker)?.profile
+                                ?.voice
+                            }
+                          </p>
                           {data.book.pages
                             .filter((x) => x.id !== p.id)
                             .concat(p)

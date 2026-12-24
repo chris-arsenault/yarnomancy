@@ -7,3 +7,5 @@
 .terraform/
 *.tfstate*
 *.tfvars
+/.ahara-tf-patterns
+/coverage
