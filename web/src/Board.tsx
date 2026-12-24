@@ -1,0 +1,788 @@
+import { useState, type DragEvent } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Ellipsis,
+  GitBranch,
+  MessageSquare,
+  Play,
+  Plus,
+  Repeat2,
+  Rows3,
+  SquareSplitVertical,
+  Trash2,
+} from "lucide-react";
+import {
+  block,
+  children,
+  move,
+  page,
+  source,
+  type Block,
+  type Book,
+  type Page,
+  type Place,
+} from "./model";
+import { store, useStudio } from "./store";
+import { Art, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
+import { Plain } from "./Text";
+import {
+  addCard,
+  Conditions,
+  Face,
+  go,
+  jump,
+  KindMenu,
+  live,
+  name,
+  scenes,
+  setUi,
+  shift,
+  speakers,
+  useTones,
+  useUi,
+  when,
+} from "./studio";
+import { cardMenu } from "./Manuscript";
+import { choosePassages, slotText } from "./Passage";
+import { Thread, Compose } from "./Comments";
+
+const count = (p: Page) => {
+  const panels = p.parts.filter((b) => b.kind === "panel").length;
+  const options = p.parts.filter((b) => b.kind === "option").length;
+  const lines = p.parts.filter((b) => b.kind === "line").length;
+  const goals = p.parts.filter((b) => b.kind === "objective").length;
+  const words = p.parts.reduce(
+    (n, b) => n + b.body.split(/\s+/).filter(Boolean).length,
+    0,
+  );
+  const say = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
+  return panels
+    ? say(panels, "panel")
+    : p.kind === "Choice"
+      ? say(options, "choice")
+      : p.kind === "Mission"
+        ? say(goals, "goal")
+        : lines
+          ? say(lines, "line")
+          : say(words, "word");
+};
+let carried = "";
+// Dropping on the left half of a card places before it, the right half after.
+function useDrop(drop: (id: string, target: string, after: boolean) => void) {
+  const [over, setOver] = useState("");
+  return {
+    over,
+    on: (id: string) => ({
+      onDragOver: (e: DragEvent<HTMLElement>) => {
+        if (!carried) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        setOver(id + (e.clientX > r.left + r.width / 2 ? ">" : "<"));
+      },
+      onDragLeave: () => setOver(""),
+      onDrop: (e: DragEvent<HTMLElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOver("");
+        if (carried && carried !== id) drop(carried, id, over.endsWith(">"));
+        carried = "";
+      },
+    }),
+    mark: (id: string) =>
+      over === id + "<" ? " before" : over === id + ">" ? " after" : "",
+  };
+}
+export function Board() {
+  const { state } = useStudio();
+  const { plan } = useUi();
+  const { book, edition } = state!;
+  const plans = book.pages.filter((p) => p.kind === "Experience");
+  const shown = plans.find((p) => p.id === plan);
+  return (
+    <div className="bd">
+      {(plans.length > 0 || !edition.frozen) && book.order.length > 0 && (
+        <div className="orders" role="group" aria-label="Which order to show">
+          <button aria-pressed={!shown} onClick={() => setUi({ plan: "" })}>
+            Story order
+          </button>
+          {plans.map((p) => (
+            <button
+              key={p.id}
+              aria-pressed={p === shown}
+              onClick={() => setUi({ plan: p.id })}
+            >
+              {p.title}
+            </button>
+          ))}
+          {!edition.frozen && (
+            <Glyph
+              icon={Plus}
+              tip="Arrange the same scenes for a different audience"
+              run={() => {
+                const p = {
+                  ...page("Experience", "Another order"),
+                  scopes: [],
+                  parts: [block("screen", "First screen")],
+                };
+                store.edit("Added an audience order", { pages: [p] });
+                setUi({ plan: p.id });
+              }}
+            />
+          )}
+        </div>
+      )}
+      {shown ? (
+        <Audience
+          key={shown.id}
+          p={shown}
+          book={book}
+          readOnly={edition.frozen}
+        />
+      ) : (
+        <Story book={book} readOnly={edition.frozen} />
+      )}
+    </div>
+  );
+}
+function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
+  const { findings } = useStudio().state!;
+  const { place: current } = useUi();
+  const tones = useTones(book.library);
+  const card = (o: Place) => book.pages.find((p) => p.id === o.page)!;
+  const drop = useDrop((id, target, after) => {
+    const order = book.order;
+    const t = order.find((o) => o.id === target)!;
+    const act =
+      card(t).kind === "Sequence" &&
+      card(order.find((o) => o.id === id)!).kind !== "Sequence";
+    if (act) return arrange(id, move(order, id, t.id));
+    let before = t.id;
+    if (after) {
+      const at = order.indexOf(t) + children(order, t.id).length;
+      before = order[at]?.id || "";
+      if (before === id) return;
+    }
+    const next = order.find((o) => o.id === before);
+    arrange(id, move(order, id, t.parent, next ? before : ""));
+  });
+  const arrange = (id: string, order: Place[]) => {
+    if (order !== book.order)
+      store.edit("Moved " + name(book.order.find((o) => o.id === id)!), {
+        order,
+      });
+    setUi({ place: id });
+  };
+  const lanes: { act?: Place; cards: Place[] }[] = [];
+  for (const o of book.order) {
+    if (o.parent) lanes.at(-1)!.cards.push(o);
+    else if (card(o).kind === "Sequence") lanes.push({ act: o, cards: [] });
+    else if (lanes.length && !lanes.at(-1)!.act) lanes.at(-1)!.cards.push(o);
+    else lanes.push({ cards: [o] });
+  }
+  if (!lanes.length)
+    return (
+      <div className="blank">
+        <h2>Start with a scene</h2>
+        <p>Every scene you add shows up here in story order.</p>
+        {!readOnly && (
+          <div className="start">
+            {["Scene", "Dialogue", "Comic", "Mission", "Prose"].map((k) => (
+              <button key={k} onClick={() => jump(addCard(k, {}))}>
+                <Icon kind={k} />
+                {cardName(k)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  return (
+    <>
+      {lanes.map(({ act, cards }, n) => {
+        const p = act && card(act);
+        return (
+          <section
+            className="lane"
+            key={act?.id || "loose" + n}
+            aria-label={p?.title || "Scenes"}
+          >
+            <div
+              className={"head" + (act ? drop.mark(act.id) : "")}
+              {...(act && !readOnly ? drop.on(act.id) : {})}
+              draggable={!!act && !readOnly}
+              onDragStart={(e) => {
+                if ((e.target as HTMLElement).closest("textarea"))
+                  return e.preventDefault();
+                carried = act!.id;
+              }}
+            >
+              {act && p && (
+                <>
+                  <Plain
+                    single
+                    value={p.title}
+                    label="Act title"
+                    owner={"act-" + act.id}
+                    readOnly={readOnly}
+                    change={(title) =>
+                      store.patch(
+                        p.id,
+                        (x) => ({ ...x, title }),
+                        "Renamed an act",
+                        p.id + "t",
+                      )
+                    }
+                  />
+                  <span className="under">
+                    <small>
+                      {cards.length} {cards.length === 1 ? "scene" : "scenes"}
+                    </small>
+                    {act.guard && (
+                      <GitBranch
+                        aria-hidden
+                        className="branch"
+                        data-tip={"Only if " + when(book, act.guard)}
+                      />
+                    )}
+                    {!readOnly && (
+                      <Glyph
+                        icon={Ellipsis}
+                        tip="Act actions"
+                        run={(el) =>
+                          cardMenu(el, act.id, readOnly, "Storyboard")
+                        }
+                      />
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="cards">
+              {cards.map((o) => {
+                const c = card(o);
+                const open = findings.filter(
+                  (f) =>
+                    live(f) &&
+                    f.page === c.id &&
+                    (!f.placement || f.placement === o.id),
+                ).length;
+                const routes = c.parts.some(
+                  (b) => b.kind === "option" || b.kind === "success",
+                );
+                const repeats = book.order.filter(
+                  (x) => x.page === c.id,
+                ).length;
+                return (
+                  <article
+                    key={o.id}
+                    className={
+                      "k" +
+                      drop.mark(o.id) +
+                      (c.kind === "Sequence" ? " sub" : "")
+                    }
+                    tabIndex={0}
+                    role="button"
+                    aria-label={c.title}
+                    aria-pressed={o.id === current}
+                    draggable={!readOnly}
+                    onDragStart={() => (carried = o.id)}
+                    onDragEnd={() => (carried = "")}
+                    {...(readOnly ? {} : drop.on(o.id))}
+                    onClick={() => setUi({ place: o.id })}
+                    onDoubleClick={() => jump(o.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setUi({ place: o.id });
+                      cardMenu(
+                        { x: e.clientX, y: e.clientY },
+                        o.id,
+                        readOnly,
+                        "Storyboard",
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter") jump(o.id);
+                      const by =
+                        e.altKey && !readOnly
+                          ? { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+                          : 0;
+                      if (by) {
+                        e.preventDefault();
+                        shift(o.id, by);
+                      }
+                      const step =
+                        !e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+                      if (step) {
+                        e.preventDefault();
+                        const all = [
+                          ...document.querySelectorAll<HTMLElement>(".k"),
+                        ];
+                        all[all.indexOf(e.currentTarget) + step]?.focus();
+                      }
+                    }}
+                    onFocus={(e) => {
+                      if (e.target === e.currentTarget) setUi({ place: o.id });
+                    }}
+                  >
+                    {c.cover && (
+                      <div className="pic">
+                        <Art asset={c.cover} />
+                      </div>
+                    )}
+                    <div className="t">
+                      <span data-tip={cardName(c.kind)}>
+                        <Icon kind={c.kind} />
+                      </span>
+                      {o.id === current && !readOnly ? (
+                        <Plain
+                          single
+                          value={c.title}
+                          label="Card title"
+                          owner={"title-" + o.id}
+                          change={(title) =>
+                            store.patch(
+                              c.id,
+                              (x) => ({ ...x, title }),
+                              "Renamed a scene",
+                              c.id + "t",
+                            )
+                          }
+                        />
+                      ) : (
+                        <span>{c.title}</span>
+                      )}
+                    </div>
+                    <p>{c.synopsis}</p>
+                    <div className="f">
+                      <span className="n">{count(c)}</span>
+                      {open > 0 && (
+                        <span
+                          className="n o"
+                          data-tip={
+                            open +
+                            (open === 1 ? " open comment" : " open comments")
+                          }
+                        >
+                          <MessageSquare aria-hidden />
+                          {open}
+                        </span>
+                      )}
+                      {(routes || o.guard) && (
+                        <span
+                          className="n branch"
+                          data-tip={
+                            o.guard
+                              ? "Only if " + when(book, o.guard)
+                              : "The story can go two ways from here"
+                          }
+                        >
+                          <GitBranch aria-hidden />
+                        </span>
+                      )}
+                      {repeats > 1 && (
+                        <span
+                          className="n"
+                          data-tip={"Shown " + repeats + " times"}
+                        >
+                          <Repeat2 aria-hidden />
+                        </span>
+                      )}
+                      <span className="avs">
+                        {speakers(c)
+                          .slice(0, 5)
+                          .map((s) => (
+                            <Face
+                              key={s}
+                              p={book.library.find((x) => x.id === s)}
+                              tone={tones[s]}
+                            />
+                          ))}
+                      </span>
+                      <Glyph
+                        className="act-on"
+                        icon={Ellipsis}
+                        tip="Card actions"
+                        run={(el) => {
+                          setUi({ place: o.id });
+                          cardMenu(el, o.id, readOnly, "Storyboard");
+                        }}
+                      />
+                    </div>
+                  </article>
+                );
+              })}
+              {!readOnly && (
+                <button
+                  className="add"
+                  aria-label={"Add to " + (p?.title || "the story")}
+                  onClick={(e) =>
+                    pop(
+                      e.currentTarget,
+                      "Add a card",
+                      <KindMenu
+                        act
+                        choose={(k) =>
+                          k === "Sequence"
+                            ? addCard(k, { after: act?.id || cards.at(-1)?.id })
+                            : addCard(
+                                k,
+                                act
+                                  ? { parent: act.id }
+                                  : { after: cards.at(-1)?.id },
+                              )
+                        }
+                      />,
+                    )
+                  }
+                  onDragOver={(e) => carried && e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (carried && carried !== act?.id)
+                      arrange(
+                        carried,
+                        move(book.order, carried, act?.id || ""),
+                      );
+                    carried = "";
+                  }}
+                >
+                  <Plus aria-hidden />
+                </button>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+// The same writing in another order, screen by screen.
+function Audience({
+  p,
+  book,
+  readOnly,
+}: {
+  p: Page;
+  book: Book;
+  readOnly: boolean;
+}) {
+  const { findings } = useStudio().state!;
+  const { comment, draft } = useUi();
+  const tones = useTones(book.library);
+  const groups: { screen: Block; slots: Block[] }[] = [];
+  for (const b of p.parts)
+    if (b.kind === "screen") groups.push({ screen: b, slots: [] });
+    else groups.at(-1)?.slots.push(b);
+  const write = (next: typeof groups, label: string) =>
+    store.patch(
+      p.id,
+      (x) => ({ ...x, parts: next.flatMap((g) => [g.screen, ...g.slots]) }),
+      label,
+    );
+  const drop = useDrop((id, target, after) => {
+    const slot = p.parts.find((b) => b.id === id);
+    if (!slot || slot.kind !== "slot") return;
+    write(
+      groups.map((g) => {
+        const slots = g.slots.filter((b) => b.id !== id);
+        if (g.screen.id === target) slots.push(slot);
+        const i = slots.findIndex((b) => b.id === target);
+        if (i >= 0) slots.splice(after ? i + 1 : i, 0, slot);
+        return { ...g, slots };
+      }),
+      "Moved a scene",
+    );
+  });
+  const notes = findings.filter(
+    (f) => f.page === p.id && (live(f) || f.id === comment),
+  );
+  const addTo = (at: Element, n: number) =>
+    pop(
+      at,
+      "Add a scene to this screen",
+      <Pick
+        label="Find a scene"
+        items={scenes(book)}
+        text={(x) => x.card.title}
+        row={(x) => ({ mark: <Icon kind={x.card.kind} /> })}
+        choose={(x) =>
+          write(
+            groups.map((g, i) =>
+              i === n
+                ? {
+                    ...g,
+                    slots: [
+                      ...g.slots,
+                      { ...block("slot"), destination: x.place.id },
+                    ],
+                  }
+                : g,
+            ),
+            "Added " + x.card.title,
+          )
+        }
+      />,
+    );
+  return (
+    <>
+      <div className="plan">
+        <Plain
+          single
+          value={p.title}
+          label="Name of this order"
+          readOnly={readOnly}
+          change={(title) =>
+            store.patch(
+              p.id,
+              (x) => ({ ...x, title }),
+              "Renamed an order",
+              p.id,
+            )
+          }
+        />
+        <Glyph
+          icon={Play}
+          tip="Read in this order"
+          run={() => go("Read", { read: p.id })}
+        />
+        <Glyph
+          icon={MessageSquare}
+          tip="Comment on this order"
+          run={() => setUi({ draft: { page: p.id }, comment: "" })}
+        />
+        {!readOnly && (
+          <Glyph
+            icon={Trash2}
+            tip="Delete this order. The scenes stay."
+            run={() => {
+              setUi({ plan: "" });
+              store.edit("Deleted " + p.title, { drop: [p.id] });
+            }}
+          />
+        )}
+      </div>
+      {(notes.length > 0 || draft?.page === p.id) && (
+        <div className="inline">
+          {notes.map((f) => (
+            <Thread key={f.id} f={f} on={f.id === comment} />
+          ))}
+          {draft?.page === p.id && <Compose p={p} />}
+        </div>
+      )}
+      {groups.map((g, n) => (
+        <section className="lane" key={g.screen.id}>
+          <div
+            className={"head" + drop.mark(g.screen.id)}
+            {...(readOnly ? {} : drop.on(g.screen.id))}
+          >
+            <Plain
+              single
+              value={g.screen.body}
+              label="Screen name"
+              placeholder={"Screen " + (n + 1)}
+              readOnly={readOnly}
+              change={(body) =>
+                store.part(
+                  p.id,
+                  g.screen.id,
+                  { body },
+                  "Renamed a screen",
+                  g.screen.id,
+                )
+              }
+            />
+            <span className="under">
+              <small>Screen {n + 1}</small>
+              {g.screen.guard && (
+                <GitBranch
+                  className="branch"
+                  aria-hidden
+                  data-tip={"Only if " + when(book, g.screen.guard)}
+                />
+              )}
+              {!readOnly && (
+                <Glyph
+                  icon={Ellipsis}
+                  tip="Screen actions"
+                  run={(el) => {
+                    const swap = (d: number) => {
+                      const next = groups.slice();
+                      next.splice(n, 1);
+                      next.splice(n + d, 0, g);
+                      write(next, "Moved a screen");
+                    };
+                    pop(
+                      el,
+                      "Screen actions",
+                      <>
+                        <Item
+                          icon={GitBranch}
+                          run={() =>
+                            pop(
+                              el,
+                              "When this screen appears",
+                              <Conditions
+                                subject="screen"
+                                guard={() =>
+                                  store
+                                    .page(p.id)
+                                    ?.parts.find((b) => b.id === g.screen.id)
+                                    ?.guard || ""
+                                }
+                                set={(guard) =>
+                                  store.part(
+                                    p.id,
+                                    g.screen.id,
+                                    { guard },
+                                    "Changed when a screen appears",
+                                  )
+                                }
+                              />,
+                            )
+                          }
+                        >
+                          Show only if…
+                        </Item>
+                        <Item icon={ArrowUp} disabled={!n} run={() => swap(-1)}>
+                          Move up
+                        </Item>
+                        <Item
+                          icon={ArrowDown}
+                          disabled={n === groups.length - 1}
+                          run={() => swap(1)}
+                        >
+                          Move down
+                        </Item>
+                        <Item
+                          icon={SquareSplitVertical}
+                          run={() =>
+                            write(
+                              [
+                                ...groups.slice(0, n + 1),
+                                { screen: block("screen"), slots: [] },
+                                ...groups.slice(n + 1),
+                              ],
+                              "Added a screen",
+                            )
+                          }
+                        >
+                          Add screen after
+                        </Item>
+                        <hr />
+                        <Item
+                          icon={Trash2}
+                          bad
+                          disabled={groups.length < 2}
+                          run={() =>
+                            write(
+                              groups.filter((x) => x !== g),
+                              "Deleted a screen",
+                            )
+                          }
+                        >
+                          Delete screen
+                        </Item>
+                      </>,
+                    );
+                  }}
+                />
+              )}
+            </span>
+          </div>
+          <div className="cards">
+            {g.slots.map((b) => {
+              const src = source(book, b);
+              if (!src) return null;
+              const text = slotText(book, b);
+              const all = slotText(book, { ...b, passages: [] }).length;
+              return (
+                <article
+                  key={b.id}
+                  className={"k" + drop.mark(b.id)}
+                  tabIndex={0}
+                  aria-label={src.card.title}
+                  draggable={!readOnly}
+                  onDragStart={() => (carried = b.id)}
+                  onDragEnd={() => (carried = "")}
+                  {...(readOnly ? {} : drop.on(b.id))}
+                  onDoubleClick={() => jump(src.at.id, b.passages[0])}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && e.key === "Enter")
+                      jump(src.at.id, b.passages[0]);
+                  }}
+                >
+                  <div className="t">
+                    <Icon kind={src.card.kind} />
+                    <span>{src.card.title}</span>
+                  </div>
+                  <p>{text.map((x) => x.caption || x.body).join(" ")}</p>
+                  <div className="f">
+                    <button
+                      className="quiet"
+                      disabled={readOnly}
+                      onClick={(e) => choosePassages(e.currentTarget, p.id, b)}
+                    >
+                      {b.passages.length
+                        ? `${text.length} of ${all} lines`
+                        : "Whole scene"}
+                    </button>
+                    <span className="avs">
+                      {speakers({ ...src.card, parts: text }).map((s) => (
+                        <Face
+                          key={s}
+                          p={book.library.find((x) => x.id === s)}
+                          tone={tones[s]}
+                        />
+                      ))}
+                    </span>
+                    {!readOnly && (
+                      <Glyph
+                        className="act-on"
+                        icon={Trash2}
+                        tip="Leave out of this order"
+                        run={() =>
+                          write(
+                            groups.map((x) => ({
+                              ...x,
+                              slots: x.slots.filter((y) => y !== b),
+                            })),
+                            "Left out " + src.card.title,
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+            {!readOnly && (
+              <button
+                className="add"
+                aria-label={"Add a scene to screen " + (n + 1)}
+                onClick={(e) => addTo(e.currentTarget, n)}
+              >
+                <Plus aria-hidden />
+              </button>
+            )}
+          </div>
+        </section>
+      ))}
+      {!readOnly && (
+        <button
+          className="quiet row"
+          onClick={() =>
+            write(
+              [...groups, { screen: block("screen"), slots: [] }],
+              "Added a screen",
+            )
+          }
+        >
+          <Rows3 aria-hidden />
+          Add screen
+        </button>
+      )}
+    </>
+  );
+}

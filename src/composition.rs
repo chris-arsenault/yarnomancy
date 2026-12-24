@@ -24,6 +24,10 @@ impl Reader<'_> {
             return self.material(source, &part.passages);
         }
         let image = matches!(part.kind.as_str(), "panel" | "image");
+        // Drafts can hold passages nobody has written yet.
+        if !image && part.body.trim().is_empty() {
+            return Ok(vec![]);
+        }
         let name = |id: &str| -> Result<String> {
             Ok(if id.is_empty() {
                 String::new()

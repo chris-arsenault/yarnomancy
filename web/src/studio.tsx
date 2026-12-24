@@ -1,0 +1,688 @@
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Eye, GitBranch, UserRoundPlus } from "lucide-react";
+import {
+  block,
+  children,
+  id,
+  insert,
+  move,
+  page,
+  placement,
+  splitLinks,
+  tokens,
+  type Block,
+  type Book,
+  type Finding,
+  type Page,
+  type Place,
+} from "./model";
+import { store, useStudio, line } from "./store";
+import { cardName, Icon, Item, Pick, pop } from "./ui";
+import { focusOn } from "./Text";
+
+export type View =
+  | "Storyboard"
+  | "Manuscript"
+  | "Cast"
+  | "World"
+  | "Threads"
+  | "Read"
+  | "Compare";
+export type Draft = {
+  page: string;
+  place?: string;
+  part?: string;
+  through?: string;
+  quote?: string;
+  region?: number[];
+};
+type Ui = {
+  view: View;
+  place: string;
+  cast: string;
+  world: string;
+  beat: string;
+  plan: string;
+  read: string;
+  comment: string;
+  draft?: Draft;
+  filter: "" | "open" | "ready" | "done";
+  drawer: boolean;
+  since: number;
+  back: View;
+};
+let ui: Ui = {
+  view: "Storyboard",
+  place: "",
+  cast: "",
+  world: "",
+  beat: "",
+  plan: "",
+  read: "",
+  comment: "",
+  filter: "",
+  drawer: false,
+  since: 0,
+  back: "Storyboard",
+};
+const subs = new Set<() => void>();
+export const getUi = () => ui;
+export function setUi(change: Partial<Ui>) {
+  ui = { ...ui, ...change };
+  const e = store.get().state?.edition.id;
+  if (e && ui.view !== "Compare")
+    localStorage.setItem(
+      "where/" + e,
+      JSON.stringify({
+        view: ui.view === "Read" ? ui.back : ui.view,
+        place: ui.place,
+        cast: ui.cast,
+        world: ui.world,
+      }),
+    );
+  subs.forEach((f) => f());
+}
+export const useUi = () =>
+  useSyncExternalStore(
+    (f) => {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+    () => ui,
+  );
+export function restore(edition: string) {
+  let was = {};
+  try {
+    was = JSON.parse(localStorage.getItem("where/" + edition) || "{}");
+  } catch {
+    // An unreadable position only means starting at the storyboard.
+  }
+  scrolls.clear();
+  setUi({
+    view: "Storyboard",
+    place: "",
+    cast: "",
+    world: "",
+    beat: "",
+    plan: "",
+    read: "",
+    comment: "",
+    draft: undefined,
+    filter: "",
+    drawer: false,
+    since: 0,
+    ...was,
+  });
+}
+const scrolls = new Map<View, number>();
+const main = () => document.querySelector("main");
+export function go(view: View, change: Partial<Ui> = {}) {
+  if (main()) scrolls.set(ui.view, main()!.scrollTop);
+  const back = ui.view === "Read" || ui.view === "Compare" ? ui.back : ui.view;
+  setUi({ view, back, drawer: false, draft: undefined, ...change });
+  requestAnimationFrame(() => {
+    if (main()) main()!.scrollTop = scrolls.get(view) || 0;
+  });
+}
+export function jump(place: string, part = "", comment = "") {
+  go("Manuscript", { place, comment });
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const root = main(),
+        scene = document.getElementById("scene-" + place);
+      const el =
+        (part && scene?.querySelector(`[data-part="${part}"]`)) || scene;
+      if (!root || !el) return;
+      const top =
+        el.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      root.scrollBy(0, top - (part ? root.clientHeight / 3 : 0));
+    }),
+  );
+}
+export function openEntry(entry: string) {
+  const p = store.page(entry);
+  if (!p) return;
+  if (p.kind === "Character") go("Cast", { cast: entry });
+  else go("World", { world: entry });
+}
+export function openFinding(f: Finding) {
+  const b = store.book;
+  if (b.library.some((p) => p.id === f.page)) {
+    openEntry(f.page);
+    return setUi({ comment: f.id });
+  }
+  const p = b.pages.find((x) => x.id === f.page);
+  if (p?.kind === "Experience")
+    return go("Storyboard", { plan: p.id, comment: f.id });
+  if (p && isPlan(p))
+    return go("Threads", { beat: f.part || "", comment: f.id });
+  const at =
+    b.order.find((o) => o.id === f.placement) ||
+    b.order.find((o) => o.page === f.page);
+  if (at) jump(at.id, f.part, f.id);
+  else go("Compare", { since: f.revision, comment: f.id });
+}
+export const isPlan = (p: Page) =>
+  ["Arc", "Thread", "Event", "Experience"].includes(p.kind);
+export const live = (f: Finding) => f.status === "open" || f.status === "ready";
+
+/* People */
+const tones = [
+  "#9a4a3c",
+  "#2f6690",
+  "#7b4c93",
+  "#96601a",
+  "#a23d6b",
+  "#4a5a9c",
+  "#4d7a2a",
+];
+export function toneMap(library: Page[]) {
+  const map: Record<string, string> = {};
+  let used: string[] = [];
+  for (const p of library
+    .filter((x) => x.kind === "Character")
+    .sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (used.length === tones.length) used = [];
+    let n = [...p.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+    while (used.includes(tones[n % tones.length])) n++;
+    used.push((map[p.id] = tones[n % tones.length]));
+  }
+  return map;
+}
+export const useTones = (library: Page[]) =>
+  useMemo(() => toneMap(library), [library]);
+export function Face({ p, tone }: { p?: Page; tone?: string }) {
+  if (!p) return null;
+  return (
+    <i
+      className="av"
+      style={{ background: tone || "#756e7c" }}
+      data-tip={p.title}
+      aria-label={p.title}
+      role="img"
+    >
+      {p.title.slice(0, 1).toUpperCase()}
+    </i>
+  );
+}
+export const people = (b: Book) =>
+  b.library
+    .filter((p) => p.kind === "Character")
+    .sort((a, c) => a.title.localeCompare(c.title));
+export function newEntry(kind: string, title: string) {
+  const p = page(kind, title);
+  p.scopes = ["product=" + store.get().state!.edition.product];
+  p.parts = [block("paragraph")];
+  return p;
+}
+export function pickPerson(
+  at: Element | { x: number; y: number },
+  current: string,
+  choose: (id: string, created?: Page) => void,
+  extra?: ReactNode,
+) {
+  const all = people(store.book);
+  const tone = toneMap(store.book.library);
+  pop(
+    at,
+    "Choose a character",
+    <>
+      <Pick
+        label="Find or add a character"
+        items={all}
+        text={(p) => p.title}
+        row={(p) => ({
+          mark: <Face p={p} tone={tone[p.id]} />,
+          on: p.id === current,
+        })}
+        choose={(p) => choose(p.id)}
+        extra={(q) =>
+          q && !all.some((p) => p.title.toLowerCase() === q.toLowerCase()) ? (
+            <>
+              <hr />
+              <Item
+                icon={UserRoundPlus}
+                run={() => {
+                  const p = newEntry("Character", q);
+                  choose(p.id, p);
+                }}
+              >
+                Add {q} to the cast
+              </Item>
+            </>
+          ) : null
+        }
+      />
+      {extra}
+    </>,
+  );
+}
+
+/* Scenes */
+export function scenes(b: Book) {
+  return b.order.flatMap((place) => {
+    const card = b.pages.find((p) => p.id === place.page);
+    return card && card.kind !== "Sequence" ? [{ place, card }] : [];
+  });
+}
+export function speakers(p: Page) {
+  return [
+    ...new Set(
+      p.parts.flatMap((b) => [b.speaker, ...b.balloons.map((l) => l.speaker)]),
+    ),
+  ].filter(Boolean);
+}
+export function spoken(p: Page, who: string) {
+  return p.parts.reduce(
+    (n, b) =>
+      n +
+      (b.speaker === who ? 1 : 0) +
+      b.balloons.filter((l) => l.speaker === who).length,
+    0,
+  );
+}
+export function uses(p: Page, entry: string) {
+  return (
+    p.subject === entry ||
+    p.links.some((l) => l.target === entry) ||
+    p.parts.some(
+      (b) =>
+        b.speaker === entry ||
+        b.refs.includes(entry) ||
+        b.balloons.some((l) => l.speaker === entry),
+    )
+  );
+}
+export function pickScene(
+  at: Element,
+  label: string,
+  choose: (o: Place, p: Page) => void,
+  current = "",
+  allow: (p: Page) => boolean = () => true,
+  extra?: ReactNode,
+) {
+  pop(
+    at,
+    label,
+    <>
+      <Pick
+        label={label}
+        items={scenes(store.book).filter((x) => allow(x.card))}
+        text={(x) => x.card.title || "Untitled"}
+        row={(x) => ({
+          mark: <Icon kind={x.card.kind} />,
+          on: x.place.id === current,
+        })}
+        choose={(x) => choose(x.place, x.card)}
+      />
+      {extra}
+    </>,
+  );
+}
+export const cardKinds = [
+  "Scene",
+  "Dialogue",
+  "Comic",
+  "Mission",
+  "Choice",
+  "Prose",
+];
+export const moreKinds = ["Tutorial", "Interface", "Illustration", "Outline"];
+export const optionCue = () => {
+  const n = id().slice(0, 8);
+  return "choice-" + n + "=" + n;
+};
+export function starter(kind: string): Block[] {
+  const cast = people(store.book);
+  const panel = (span: number) => ({ ...block("panel"), span, height: 2 });
+  const key = "choice-" + id().slice(0, 8);
+  const option = (n: number) => ({
+    ...block("option", n === 1 ? "First choice" : "Second choice"),
+    cue: key + "=" + n,
+  });
+  const ending = (k: string) => ({ ...block(k), guard: "result=" + k });
+  switch (kind) {
+    case "Scene":
+      return [block("heading"), block("action")];
+    case "Dialogue":
+      return [cast[0] ? line(cast[0].id) : block("action")];
+    case "Comic":
+      return [4, 2, 2, 4].map(panel);
+    case "Mission":
+      return [
+        block("briefing"),
+        block("objective"),
+        block("instruction"),
+        ending("success"),
+        ending("failure"),
+      ];
+    case "Choice":
+      return [option(1), option(2)];
+    case "Tutorial":
+      return [block("instruction")];
+    case "Interface":
+      return [block("interface")];
+    case "Illustration":
+      return [block("image")];
+    case "Sequence":
+      return [];
+    default:
+      return [block("paragraph")];
+  }
+}
+// Place a card after another, or last inside an act.
+export function addCard(
+  kind: string,
+  where: { after?: string; parent?: string },
+  change: Partial<Page> = {},
+) {
+  const b = store.book;
+  const p = {
+    ...page(
+      kind,
+      kind === "Sequence" ? "New act" : "New " + cardName(kind).toLowerCase(),
+    ),
+    parts: starter(kind),
+    scopes: [],
+    ...change,
+  };
+  const at = b.order.find((o) => o.id === where.after);
+  const parent = at ? at.parent : where.parent || "";
+  const o = placement(p.id, parent);
+  let before = "";
+  if (at) {
+    const tree = children(b.order, at.id);
+    before = b.order[b.order.indexOf(at) + tree.length]?.id || "";
+  }
+  store.edit("Added " + p.title, {
+    pages: [p],
+    order: insert(b.order, [o], parent, before),
+  });
+  setUi({ place: o.id });
+  if (kind !== "Sequence") focusOn("title-" + o.id, "all");
+  return o.id;
+}
+export function KindMenu({
+  choose,
+  act,
+}: {
+  choose: (kind: string) => void;
+  act?: boolean;
+}) {
+  const row = (k: string) => (
+    <Item key={k} mark={<Icon kind={k} />} run={() => choose(k)}>
+      {cardName(k)}
+    </Item>
+  );
+  return (
+    <>
+      {cardKinds.map(row)}
+      <hr />
+      {moreKinds.map(row)}
+      {act && (
+        <>
+          <hr />
+          {row("Sequence")}
+        </>
+      )}
+    </>
+  );
+}
+export function shift(place: string, by: number) {
+  const { order } = store.book;
+  const o = order.find((x) => x.id === place)!;
+  const peers = order.filter((x) => x.parent === o.parent);
+  const i = peers.indexOf(o);
+  if (by < 0) {
+    if (i > 0)
+      return store.edit("Moved " + name(o), {
+        order: move(order, place, o.parent, peers[i - 1].id),
+      });
+  } else if (i < peers.length - 1)
+    return store.edit("Moved " + name(o), {
+      order: move(order, place, o.parent, peers[i + 2]?.id),
+    });
+  // Step out of this act into its neighbour.
+  const acts = order.filter(
+    (x) => !x.parent && store.page(x.page)?.kind === "Sequence",
+  );
+  const next = acts[acts.findIndex((x) => x.id === o.parent) + by];
+  if (!o.parent || !next) return;
+  const first = order.find((x) => x.parent === next.id);
+  store.edit("Moved " + name(o), {
+    order: move(order, place, next.id, by > 0 ? first?.id : undefined),
+  });
+}
+export const name = (o: Place) => store.page(o.page)?.title || "card";
+export function remove(place: string, keepScenes = false) {
+  const { order } = store.book;
+  const o = order.find((x) => x.id === place)!;
+  const tree = children(order, place);
+  const i = order.indexOf(o);
+  const next = keepScenes
+    ? order
+        .filter((x) => x !== o)
+        .map((x) => (x.parent === place ? { ...x, parent: o.parent } : x))
+    : order.filter((x) => !tree.includes(x));
+  const label = "Removed " + name(o);
+  if (getUi().place === place)
+    setUi({ place: next[Math.min(i, next.length - 1)]?.id || "" });
+  store.edit(label, { order: next });
+}
+export function setGuard(place: string, guard: string) {
+  store.edit("Changed when a card appears", {
+    order: store.book.order.map((o) => (o.id === place ? { ...o, guard } : o)),
+  });
+}
+export function splitScene(place: string, part: string) {
+  const b = store.book;
+  const o = b.order.find((x) => x.id === place)!;
+  const p = store.page(o.page)!;
+  const n = p.parts.findIndex((x) => x.id === part);
+  if (n < 1) return;
+  const moved = p.parts.slice(n);
+  const next = {
+    ...page(p.kind, p.title + ", continued"),
+    scopes: [],
+    parts: moved,
+    subject: p.subject || "",
+  };
+  const cont = { ...placement(next.id, o.parent), guard: o.guard };
+  const links = splitLinks(b.pages, place, cont.id, moved);
+  const before =
+    b.order[b.order.indexOf(o) + children(b.order, place).length]?.id;
+  store.edit("Split " + p.title, {
+    pages: [{ ...p, parts: p.parts.slice(0, n) }, next, ...links],
+    order: insert(b.order, [cont], o.parent, before),
+  });
+  jump(cont.id);
+}
+
+/* Passages */
+export function addPart(
+  p: string,
+  after: string,
+  b: Block,
+  label = "Added a line",
+  change?: Partial<Block>,
+) {
+  store.patch(
+    p,
+    (x) => {
+      const parts = x.parts.map((y) =>
+        y.id === after && change ? { ...y, ...change } : y,
+      );
+      const i = after
+        ? parts.findIndex((y) => y.id === after)
+        : parts.length - 1;
+      parts.splice(i + 1, 0, b);
+      return { ...x, parts };
+    },
+    label,
+  );
+  focusOn(b.id, change ? 0 : "end");
+}
+export function dropPart(p: string, part: string, focus = false) {
+  const parts = store.page(p)!.parts;
+  const i = parts.findIndex((b) => b.id === part);
+  store.patch(
+    p,
+    (x) => ({ ...x, parts: x.parts.filter((b) => b.id !== part) }),
+    "Deleted a passage",
+  );
+  if (focus) focusOn((parts[i - 1] || parts[i + 1])?.id || "");
+}
+export function shiftPart(p: string, part: string, by: number) {
+  store.patch(
+    p,
+    (x) => {
+      const i = x.parts.findIndex((b) => b.id === part);
+      const parts = x.parts.slice();
+      if (!parts[i + by]) return x;
+      const [b] = parts.splice(i, 1);
+      parts.splice(i + by, 0, b);
+      return { ...x, parts };
+    },
+    "Moved a passage",
+  );
+}
+// The person who answers is usually the last one who spoke before this speaker.
+export function nextSpeaker(parts: Block[], i: number) {
+  const said = parts
+    .slice(0, i + 1)
+    .reverse()
+    .filter((b) => b.speaker);
+  return (
+    said.find((b) => b.speaker !== said[0].speaker)?.speaker ||
+    said[0]?.speaker ||
+    people(store.book)[0]?.id ||
+    ""
+  );
+}
+
+/* Conditions, in the words of the choices that set them. */
+export function outcomes(b: Book) {
+  const groups = new Map<
+    string,
+    { title: string; items: Map<string, string> }
+  >();
+  const add = (term: string, title: string, label: string) => {
+    const key = term.split("=")[0];
+    if (!groups.has(key)) groups.set(key, { title, items: new Map() });
+    const g = groups.get(key)!;
+    if (!g.items.has(term)) g.items.set(term, label);
+  };
+  for (const p of b.pages)
+    for (const x of p.parts) {
+      if (x.kind === "option" && x.cue) add(x.cue, p.title, x.body);
+      if (x.kind === "success" || x.kind === "failure") {
+        add("result=success", "A mission ends", "Succeeded");
+        add("result=failure", "A mission ends", "Failed");
+      }
+    }
+  const guards = [
+    ...b.order.map((o) => o.guard),
+    ...b.pages.flatMap((p) => p.parts.map((x) => x.guard)),
+  ];
+  for (const t of guards.flatMap(tokens)) {
+    const [k, v] = t.split("=");
+    add(t, "Set by the game: " + k, v);
+  }
+  return groups;
+}
+export function when(b: Book, guard: string) {
+  const known = outcomes(b);
+  return tokens(guard)
+    .map((t) => {
+      const g = known.get(t.split("=")[0]);
+      const label = g?.items.get(t) || t.split("=")[1];
+      if (t === "result=success") return "the mission succeeds";
+      if (t === "result=failure") return "the mission fails";
+      return g?.title.startsWith("Set by the game")
+        ? t.replace("=", " is ")
+        : "“" + label + "” is chosen";
+    })
+    .join(" and ");
+}
+export function Conditions({
+  guard,
+  set,
+  subject,
+}: {
+  guard: () => string;
+  set: (g: string) => void;
+  subject: string;
+}) {
+  const { state } = useStudio();
+  const groups = [...outcomes(state!.book)];
+  const now = tokens(guard());
+  return (
+    <>
+      <h4>Show this {subject} only if</h4>
+      <div className="list">
+        {!groups.length && (
+          <p className="none">
+            Add a player choice to the story first. Its options appear here.
+          </p>
+        )}
+        {groups.map(([key, g]) => (
+          <section key={key}>
+            <h5>{g.title}</h5>
+            {[...g.items].map(([term, label]) => (
+              <Item
+                key={term}
+                stay
+                icon={GitBranch}
+                on={now.includes(term)}
+                run={() =>
+                  set(
+                    [
+                      ...now.filter((t) => t.split("=")[0] !== key),
+                      ...(now.includes(term) ? [] : [term]),
+                    ].join(" "),
+                  )
+                }
+              >
+                {label}
+              </Item>
+            ))}
+          </section>
+        ))}
+      </div>
+      {!!now.length && (
+        <>
+          <hr />
+          <Item icon={Eye} run={() => set("")}>
+            Always show
+          </Item>
+        </>
+      )}
+    </>
+  );
+}
+export function LinkMenu({
+  refs,
+  set,
+}: {
+  refs: () => string[];
+  set: (r: string[]) => void;
+}) {
+  const { state } = useStudio();
+  const now = refs();
+  return (
+    <Pick
+      label="Find a person, place or lore"
+      stay
+      items={[...state!.book.library].sort(
+        (a, b) =>
+          Number(now.includes(b.id)) - Number(now.includes(a.id)) ||
+          a.title.localeCompare(b.title),
+      )}
+      text={(p) => p.title}
+      row={(p) => ({ mark: <Icon kind={p.kind} />, on: now.includes(p.id) })}
+      choose={(p) =>
+        set(now.includes(p.id) ? now.filter((x) => x !== p.id) : [...now, p.id])
+      }
+    />
+  );
+}

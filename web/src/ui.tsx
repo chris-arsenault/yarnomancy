@@ -1,242 +1,609 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
-  X,
-  ImagePlus,
-  LoaderCircle,
-  BookOpen,
-  Clapperboard,
-  MessagesSquare,
-  PanelsTopLeft,
-  ListChecks,
-  FolderOpen,
-  Signpost,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import {
   BookMarked,
+  BookOpen,
+  Calendar,
+  Check,
+  Clapperboard,
+  Flag,
+  FolderOpen,
+  GraduationCap,
+  ImagePlus,
+  ListChecks,
+  MapPin,
+  MessagesSquare,
+  Network,
+  PanelsTopLeft,
   PictureInPicture,
+  Signpost,
   Type,
   UserRound,
-  GraduationCap,
-  Network,
+  Wrench,
+  type LucideIcon,
 } from "lucide-react";
 import { artwork, upload } from "./model";
-export function Logo() {
+import { store } from "./store";
+
+const glyphs: Record<string, LucideIcon> = {
+  Scene: Clapperboard,
+  Dialogue: MessagesSquare,
+  Sequence: FolderOpen,
+  Comic: PanelsTopLeft,
+  Mission: ListChecks,
+  Choice: Signpost,
+  Prose: BookOpen,
+  Dossier: UserRound,
+  Character: UserRound,
+  Illustration: PictureInPicture,
+  Tutorial: GraduationCap,
+  Lore: BookMarked,
+  Outline: Network,
+  Place: MapPin,
+  Group: Flag,
+  Faction: Flag,
+  Object: Wrench,
+  Event: Calendar,
+};
+export function Icon({ kind }: { kind: string }) {
+  const I = glyphs[kind] || Type;
+  return <I aria-hidden />;
+}
+// What people call each card on screen.
+export const cardName = (kind: string) =>
+  ({
+    Sequence: "Act",
+    Comic: "Comic page",
+    Choice: "Player choice",
+    Dossier: "Character reveal",
+    Lore: "Lore reveal",
+    Interface: "Interface text",
+  })[kind] || kind;
+
+/* Popovers. One is open at a time, anchored to what it changes. */
+type Spot = Element | { x: number; y: number };
+type Open = {
+  at: Spot;
+  body: ReactNode;
+  label: string;
+  from: HTMLElement | null;
+};
+let open: Open | undefined;
+const watchers = new Set<() => void>();
+const tell = () => watchers.forEach((f) => f());
+export function pop(at: Spot, label: string, body: ReactNode) {
+  const active = document.activeElement as HTMLElement | null;
+  const inside = active?.closest(".pop");
+  open = { at, body, label, from: inside ? open?.from || null : active };
+  tell();
+}
+export function shut(refocus = false) {
+  const from = open?.from;
+  open = undefined;
+  tell();
+  if (refocus && from?.isConnected) from.focus({ preventScroll: true });
+}
+export const popped = () => !!open;
+function place(el: HTMLElement, at: Spot) {
+  const r =
+    at instanceof Element
+      ? at.getBoundingClientRect()
+      : { left: at.x, bottom: at.y, top: at.y };
+  const { width, height } = el.getBoundingClientRect();
+  const below = r.bottom + 4 + height <= innerHeight - 8;
+  const top =
+    below || r.top - height - 4 < 8 ? r.bottom + 4 : r.top - height - 4;
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - width - 8)) + "px";
+  el.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
+}
+export function PopHost() {
+  const now = useSyncExternalStore(
+    (f) => {
+      watchers.add(f);
+      return () => watchers.delete(f);
+    },
+    () => open,
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !now) return;
+    place(el, now.at);
+    const watch = new ResizeObserver(() => place(el, now.at));
+    watch.observe(el);
+    if (!el.contains(document.activeElement))
+      (
+        el.querySelector<HTMLElement>("[data-first]") ||
+        el.querySelector<HTMLElement>("button,textarea,input")
+      )?.focus({ preventScroll: true });
+    const away = (e: PointerEvent) => {
+      if (!el.contains(e.target as Node)) shut();
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => {
+      watch.disconnect();
+      document.removeEventListener("pointerdown", away, true);
+    };
+  }, [now]);
+  if (!now) return null;
   return (
-    <div className="logo">
-      <a
-        href="https://ahara.io/"
-        aria-label="Ahara"
-        title="Ahara"
-        target="_blank"
-        rel="noreferrer"
-      >
-        <img src="/ahara-a.svg" width="33" height="30" alt="" />
-      </a>
-      <span>Yarnomancy</span>
+    <div
+      ref={ref}
+      className="pop"
+      role="dialog"
+      aria-label={now.label}
+      onKeyDown={(e) => {
+        const typing = (e.target as HTMLElement).matches("textarea,input");
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          e.preventDefault();
+          return shut(true);
+        }
+        const items = [
+          ...ref.current!.querySelectorAll<HTMLElement>(".i:not(:disabled)"),
+        ];
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (typing && (e.target as HTMLElement).matches("textarea")) return;
+          e.preventDefault();
+          const i = items.indexOf(document.activeElement as HTMLElement);
+          const n = i < 0 && e.key === "ArrowUp" ? 0 : i;
+          items[
+            (n + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
+          ]?.focus();
+        } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const hit = items.find(
+            (x) => x.dataset.k?.toLowerCase() === e.key.toLowerCase(),
+          );
+          if (hit) {
+            e.preventDefault();
+            hit.click();
+          }
+        }
+      }}
+    >
+      {now.body}
     </div>
   );
 }
-export function Icon({ kind, size = 16 }: { kind: string; size?: number }) {
-  const I =
-    (
-      {
-        Scene: Clapperboard,
-        Dialogue: MessagesSquare,
-        Sequence: FolderOpen,
-        Comic: PanelsTopLeft,
-        Mission: ListChecks,
-        Choice: Signpost,
-        Prose: BookOpen,
-        Dossier: UserRound,
-        Illustration: PictureInPicture,
-        Tutorial: GraduationCap,
-        Lore: BookMarked,
-        Outline: Network,
-      } as Record<string, typeof BookOpen>
-    )[kind] || Type;
-  return <I size={size} strokeWidth={1.75} />;
-}
-export function Modal({
-  title,
+export function Item({
+  icon: I,
+  mark,
   children,
-  close,
-  wide = false,
+  k,
+  bad,
+  on,
+  run,
+  stay,
+  disabled,
+  tip,
 }: {
-  title: string;
+  icon?: LucideIcon;
+  mark?: ReactNode;
   children: ReactNode;
-  close: () => void;
-  wide?: boolean;
+  k?: string;
+  bad?: boolean;
+  on?: boolean;
+  run: () => void;
+  stay?: boolean;
+  disabled?: boolean;
+  tip?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   return (
-    <dialog
-      aria-label={title}
-      className={wide ? "wide" : ""}
-      ref={ref}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
+    <button
+      className={"i" + (bad ? " bad" : "")}
+      data-k={k}
+      data-tip={tip}
+      disabled={disabled}
+      aria-pressed={on}
+      onClick={() => {
+        if (!stay) shut(true);
+        run();
       }}
     >
-      <header>
-        <h2>{title}</h2>
-        <button aria-label="Close" onClick={close}>
-          <X />
-        </button>
-      </header>
-      {children}
-    </dialog>
+      {mark || (I ? <I aria-hidden /> : <span className="blank" />)}
+      <span>{children}</span>
+      {on && <Check aria-hidden className="tick" />}
+      {k && !on && <kbd>{k === "Delete" ? "Del" : k.toUpperCase()}</kbd>}
+    </button>
   );
 }
+// A name typed straight into a menu.
+export function Ask({
+  label,
+  start = "",
+  go,
+  done,
+}: {
+  label: string;
+  start?: string;
+  go: string;
+  done: (v: string) => void;
+}) {
+  const [v, set] = useState(start);
+  return (
+    <form
+      className="ask"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!v.trim()) return;
+        shut(true);
+        done(v.trim());
+      }}
+    >
+      <input
+        data-first
+        aria-label={label}
+        placeholder={label}
+        value={v}
+        onChange={(e) => set(e.target.value)}
+      />
+      <button className="go" disabled={!v.trim()}>
+        {go}
+      </button>
+    </form>
+  );
+}
+// A searchable list for picking a scene, character or entry.
+export function Pick<T>({
+  label,
+  items,
+  text,
+  row,
+  choose,
+  extra,
+  stay,
+}: {
+  label: string;
+  items: T[];
+  text: (x: T) => string;
+  row: (x: T) => { mark?: ReactNode; on?: boolean; note?: string };
+  choose: (x: T) => void;
+  extra?: (query: string) => ReactNode;
+  stay?: boolean;
+}) {
+  const [q, set] = useState("");
+  const found = items.filter((x) =>
+    text(x).toLowerCase().includes(q.trim().toLowerCase()),
+  );
+  return (
+    <>
+      {(items.length > 8 || extra) && (
+        <input
+          className="find"
+          data-first
+          aria-label={label}
+          placeholder={label}
+          value={q}
+          onChange={(e) => set(e.target.value)}
+        />
+      )}
+      <div className="list">
+        {found.map((x, i) => {
+          const r = row(x);
+          return (
+            <Item
+              key={i}
+              mark={r.mark}
+              on={r.on}
+              stay={stay}
+              run={() => choose(x)}
+            >
+              {text(x)}
+              {r.note && <small>{r.note}</small>}
+            </Item>
+          );
+        })}
+        {!found.length && !extra && <p className="none">Nothing matches.</p>}
+      </div>
+      {extra?.(q.trim())}
+    </>
+  );
+}
+export function Glyph({
+  icon: I,
+  tip,
+  run,
+  className = "",
+  disabled,
+  pressed,
+  soft,
+}: {
+  icon: LucideIcon;
+  tip: string;
+  run: (el: HTMLElement) => void;
+  className?: string;
+  disabled?: boolean;
+  pressed?: boolean;
+  soft?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={"g " + className}
+      aria-label={tip.split("  ")[0]}
+      data-tip={tip}
+      disabled={disabled}
+      aria-pressed={pressed}
+      // Keep the caret in the writing while a tool is pressed.
+      onMouseDown={soft ? (e) => e.preventDefault() : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        run(e.currentTarget);
+      }}
+    >
+      <I aria-hidden />
+    </button>
+  );
+}
+export function Tips() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current!;
+    let timer = 0;
+    const off = () => {
+      clearTimeout(timer);
+      el.hidden = true;
+    };
+    const on = (e: Event) => {
+      const t = (e.target as Element | null)?.closest?.("[data-tip]");
+      off();
+      if (!t || (open && !t.closest(".pop"))) return;
+      if (e.type === "focusin" && !t.matches(":focus-visible")) return;
+      timer = window.setTimeout(() => {
+        if (!t.isConnected) return;
+        el.textContent = t.getAttribute("data-tip");
+        el.hidden = false;
+        const a = t.getBoundingClientRect(),
+          b = el.getBoundingClientRect();
+        el.style.left =
+          Math.max(
+            4,
+            Math.min(
+              a.left + a.width / 2 - b.width / 2,
+              innerWidth - b.width - 4,
+            ),
+          ) + "px";
+        el.style.top =
+          (a.bottom + b.height + 6 > innerHeight
+            ? a.top - b.height - 4
+            : a.bottom + 4) + "px";
+      }, 250);
+    };
+    document.addEventListener("mouseover", on);
+    document.addEventListener("focusin", on);
+    document.addEventListener("pointerdown", off, true);
+    document.addEventListener("keydown", off, true);
+    document.addEventListener("scroll", off, true);
+    return () => {
+      off();
+      document.removeEventListener("mouseover", on);
+      document.removeEventListener("focusin", on);
+      document.removeEventListener("pointerdown", off, true);
+      document.removeEventListener("keydown", off, true);
+      document.removeEventListener("scroll", off, true);
+    };
+  }, []);
+  return <div ref={ref} className="tip" role="tooltip" hidden />;
+}
+
+const cache = new Map<string, Promise<string>>();
+export function useArt(asset: string) {
+  const [src, set] = useState("");
+  useEffect(() => {
+    let live = true;
+    set("");
+    if (!asset) return;
+    if (!cache.has(asset))
+      cache.set(
+        asset,
+        artwork(asset).then((b) => URL.createObjectURL(b)),
+      );
+    cache
+      .get(asset)!
+      .then((url) => live && set(url))
+      .catch(() => {
+        cache.delete(asset);
+        if (live) set("error");
+      });
+    return () => {
+      live = false;
+    };
+  }, [asset]);
+  return src;
+}
+// Fill a frame with the chosen part of a picture.
 export function Art({
   asset,
   alt = "",
   crop = [],
-  region = [],
+  fit = "cover",
 }: {
   asset: string;
   alt?: string;
   crop?: number[];
-  region?: number[];
+  fit?: CSSProperties["objectFit"];
 }) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    let stop = false,
-      url = "";
-    setSrc("");
-    if (asset)
-      artwork(asset)
-        .then((b) => {
-          if (!stop) {
-            url = URL.createObjectURL(b);
-            setSrc(url);
-          }
-        })
-        .catch(() => {
-          if (!stop) setSrc("error");
-        });
-    return () => {
-      stop = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [asset]);
-  const [x, y, w, h] = crop;
-  const [a, b, c, d] = region;
-  const [ratio, setRatio] = useState(1.6);
-  return src === "error" ? (
-    <em>Image unavailable</em>
-  ) : (
-    <div
-      className="art"
-      style={w ? { aspectRatio: String((ratio * w) / h) } : {}}
-    >
-      {src && (
-        <img
-          src={src}
-          alt={alt}
-          onLoad={(e) =>
-            setRatio(
-              e.currentTarget.naturalWidth / e.currentTarget.naturalHeight,
-            )
-          }
-          style={
-            w
-              ? {
-                  position: "absolute",
-                  width: 10000 / w + "%",
-                  top: (-100 * y) / h + "%",
-                  left: (-100 * x) / w + "%",
-                  height: "auto",
-                }
-              : {}
-          }
-        />
-      )}
-      {c && (
-        <span
-          className="region"
-          style={{
-            left: a + "%",
-            top: b + "%",
-            width: c + "%",
-            height: d + "%",
-          }}
-        />
-      )}
+  const src = useArt(asset);
+  if (src === "error") return <em className="lost">Picture unavailable</em>;
+  if (!src) return null;
+  const [x, y, w, h] = crop.length ? crop : [0, 0, 100, 100];
+  return (
+    <div className="art">
+      <img
+        src={src}
+        alt={alt}
+        draggable={false}
+        style={{
+          position: "absolute",
+          width: 10000 / w + "%",
+          height: 10000 / h + "%",
+          left: (-100 * x) / w + "%",
+          top: (-100 * y) / h + "%",
+          objectFit: fit,
+        }}
+      />
     </div>
   );
 }
-export function Picture({
+export function choosePicture(done: (id: string) => void) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/png,image/jpeg,image/webp";
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    store.say("Adding picture…");
+    try {
+      done(await upload(f));
+    } catch (x) {
+      store.say("");
+      store.fail(x);
+    }
+  };
+  input.click();
+}
+export function Portrait({
   asset,
+  letter,
   change,
-  label = "Add artwork",
 }: {
   asset: string;
-  change: (id: string) => void;
-  label?: string;
+  letter: string;
+  change?: (id: string) => void;
 }) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const inner = asset ? <Art asset={asset} /> : <b aria-hidden>{letter}</b>;
+  if (!change) return <div className="por">{inner}</div>;
   return (
-    <div className="picture">
-      {asset && <Art asset={asset} />}
-      <label className="button">
-        {busy ? <LoaderCircle /> : <ImagePlus />}
-        {asset ? "Replace" : label}
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          disabled={busy}
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
-            e.target.value = "";
-            setBusy(true);
-            setError("");
-            try {
-              change(await upload(f));
-            } catch (x) {
-              setError(String(x));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-      </label>
-      {asset && <button onClick={() => change("")}>Remove</button>}
-      {error && <p className="error">{error}</p>}
-    </div>
+    <button
+      className="por"
+      aria-label={asset ? "Change picture" : "Add picture"}
+      data-tip={asset ? "Change picture" : "Add picture"}
+      onClick={(e) =>
+        asset
+          ? pop(
+              e.currentTarget,
+              "Picture",
+              <>
+                <Item icon={ImagePlus} run={() => choosePicture(change)}>
+                  Replace picture
+                </Item>
+                <Item bad run={() => change("")}>
+                  Remove picture
+                </Item>
+              </>,
+            )
+          : choosePicture(change)
+      }
+    >
+      {inner}
+      <ImagePlus aria-hidden />
+    </button>
   );
 }
-export function Rect({
-  value,
-  onChange,
+// Drag a rectangle over a picture, in percent. Arrow keys move it.
+export function Region({
+  asset,
+  crop,
+  start,
+  go,
+  clear,
+  done,
 }: {
-  value: number[];
-  onChange: (v: number[]) => void;
+  asset: string;
+  crop?: number[];
+  start: number[];
+  go: string;
+  clear?: string;
+  done: (r: number[]) => void;
 }) {
+  const [r, set] = useState(start);
+  const from = useRef<[number, number]>(undefined);
+  const spot = (e: React.PointerEvent): [number, number] => {
+    const b = e.currentTarget.getBoundingClientRect();
+    const f = (v: number) => Math.round(Math.max(0, Math.min(100, v)));
+    return [
+      f(((e.clientX - b.left) / b.width) * 100),
+      f(((e.clientY - b.top) / b.height) * 100),
+    ];
+  };
   return (
-    <div className="row rect">
-      {["Left", "Top", "Width", "Height"].map((label, i) => (
-        <label key={label}>
-          {label} %
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={value[i] ?? ""}
-            onChange={(e) => {
-              const r = value.length ? [...value] : [0, 0, 100, 100];
-              r[i] = Number(e.target.value);
-              onChange(r);
+    <div className="region">
+      <div
+        className="field"
+        role="application"
+        aria-label="Drag over the part you mean. Arrow keys move it, Shift and arrows resize it."
+        tabIndex={0}
+        data-first
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          from.current = spot(e);
+        }}
+        onPointerMove={(e) => {
+          if (!from.current) return;
+          const [a, b] = from.current,
+            [c, d] = spot(e);
+          const w = Math.abs(c - a),
+            h = Math.abs(d - b);
+          if (w > 1 && h > 1) set([Math.min(a, c), Math.min(b, d), w, h]);
+        }}
+        onPointerUp={() => (from.current = undefined)}
+        onKeyDown={(e) => {
+          const dx = { ArrowLeft: -2, ArrowRight: 2 }[e.key] || 0,
+            dy = { ArrowUp: -2, ArrowDown: 2 }[e.key] || 0;
+          if (!dx && !dy) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const [x, y, w, h] = r.length ? r : [25, 25, 50, 50];
+          const lim = (v: number, a: number, b: number) =>
+            Math.max(a, Math.min(b, v));
+          set(
+            e.shiftKey
+              ? [x, y, lim(w + dx, 2, 100 - x), lim(h + dy, 2, 100 - y)]
+              : [lim(x + dx, 0, 100 - w), lim(y + dy, 0, 100 - h), w, h],
+          );
+        }}
+      >
+        <Art asset={asset} crop={crop} fit="fill" />
+        {!!r.length && (
+          <span
+            style={{
+              left: r[0] + "%",
+              top: r[1] + "%",
+              width: r[2] + "%",
+              height: r[3] + "%",
             }}
           />
-        </label>
-      ))}
-      <button onClick={() => onChange([])}>Clear</button>
+        )}
+      </div>
+      <div className="acts">
+        {clear && (
+          <button
+            onClick={() => {
+              shut(true);
+              done([]);
+            }}
+          >
+            {clear}
+          </button>
+        )}
+        <button
+          className="go"
+          disabled={!r.length}
+          onClick={() => {
+            shut(true);
+            done(r);
+          }}
+        >
+          {go}
+        </button>
+      </div>
     </div>
   );
 }

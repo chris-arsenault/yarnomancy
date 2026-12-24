@@ -8,7 +8,12 @@ for n in {1..50}; do
   sleep .25
 done
 export PG_TEST_PORT=$(docker port "$db" 5432 | cut -d: -f2)
-node web/test.mjs
+docker exec "$db" createdb -h 127.0.0.1 -U postgres browser
+node web/test.mjs browser & browser=$!
+api=0
+node web/test.mjs || api=$?
+wait "$browser"
+(( api == 0 ))
 if [[ "${1:-}" == "lambda" ]]; then
   python3 tests/runtime.py
 fi

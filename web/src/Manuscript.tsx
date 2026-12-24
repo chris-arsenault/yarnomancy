@@ -1,0 +1,706 @@
+import { memo, useMemo, useRef, type ReactNode } from "react";
+import {
+  BookOpen,
+  Copy,
+  Ellipsis,
+  FolderPlus,
+  GitBranch,
+  ImagePlus,
+  Info,
+  LayoutGrid,
+  MessageSquare,
+  MoveLeft,
+  MoveRight,
+  Plus,
+  Repeat2,
+  StickyNote,
+  Trash2,
+} from "lucide-react";
+import {
+  children,
+  depth,
+  id,
+  insert,
+  placement,
+  type Block,
+  type Book,
+  type Finding,
+  type Page,
+  type Place,
+} from "./model";
+import { store, useStudio } from "./store";
+import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
+import { Plain } from "./Text";
+import {
+  addCard,
+  addPart as add,
+  Conditions,
+  Face,
+  go,
+  jump,
+  KindMenu,
+  LinkMenu,
+  live,
+  openEntry,
+  remove,
+  setGuard,
+  setUi,
+  shift,
+  speakers,
+  useTones,
+  useUi,
+  when,
+} from "./studio";
+import { addMenu, fresh, Passage, startComment } from "./Passage";
+import { Comic } from "./Comic";
+import { Margin } from "./Comments";
+
+type Shared = {
+  library: Page[];
+  tones: Record<string, string>;
+  readOnly: boolean;
+};
+const stageOf = (b: Block) =>
+  b.kind === "screen"
+    ? "Screen"
+    : b.kind === "briefing"
+      ? "Briefing"
+      : b.kind === "objective"
+        ? "Goals"
+        : ["success", "failure", "aftermath"].includes(b.kind) ||
+            /(^|\s)result=(success|failure)(\s|$)/.test(b.guard)
+          ? "Ending"
+          : "In play";
+function SceneBody({
+  place,
+  p,
+  book,
+  findings,
+  comment,
+  part,
+  conflicts,
+  library,
+  tones,
+  readOnly,
+}: Shared & {
+  place: Place;
+  p: Page;
+  book: Book;
+  findings: Finding[];
+  comment?: Finding;
+  part: string;
+  conflicts: Record<string, Block>;
+}) {
+  const marks = new Map<string, string[]>();
+  for (const f of findings) {
+    const a = p.parts.findIndex((b) => b.id === f.part);
+    if (a < 0) continue;
+    const z = p.parts.findIndex((b) => b.id === f.through);
+    for (let i = a; i <= Math.max(a, z); i++)
+      marks.set(p.parts[i].id, [
+        ...(marks.get(p.parts[i].id) || []),
+        f.through ? "" : f.quote,
+      ]);
+  }
+  const lit = comment?.part || part;
+  const row = (b: Block, label = true) => (
+    <Passage
+      key={b.id}
+      {...{ p, b, place, library, tones, readOnly, label }}
+      marks={marks.get(b.id)}
+      on={lit === b.id}
+      book={
+        b.kind === "slot" || b.kind === "option" || b.guard ? book : undefined
+      }
+      conflict={conflicts[b.id]}
+    />
+  );
+  const comic = (parts: Block[]) => (
+    <Comic
+      key={parts[0].id}
+      {...{ p, parts, place, library, tones, readOnly, book }}
+      selected={lit}
+      marked={[...marks.keys()]}
+    />
+  );
+  const cast = speakers(p);
+  return (
+    <section
+      className={"scene" + (depth(book.order, place) > 1 ? " deep" : "")}
+      id={"scene-" + place.id}
+      data-page={p.id}
+      data-place={place.id}
+      aria-label={p.title}
+    >
+      <div className="sc">
+        <h2>
+          <Plain
+            single
+            value={p.title}
+            label="Scene title"
+            owner={"title-" + place.id}
+            placeholder="Untitled"
+            readOnly={readOnly}
+            change={(title) =>
+              store.patch(
+                p.id,
+                (x) => ({ ...x, title }),
+                "Renamed a scene",
+                p.id + "t",
+              )
+            }
+          />
+        </h2>
+        {place.guard && (
+          <button
+            className="g branch"
+            aria-label="Shown only on some routes"
+            data-tip={"Only if " + when(book, place.guard)}
+            disabled={readOnly}
+            onClick={(e) => guardMenu(e.currentTarget, place.id)}
+          >
+            <GitBranch aria-hidden />
+          </button>
+        )}
+        <span className="avs">
+          {cast.map((c) => (
+            <button
+              key={c}
+              onClick={() => openEntry(c)}
+              aria-label={library.find((x) => x.id === c)?.title}
+            >
+              <Face p={library.find((x) => x.id === c)} tone={tones[c]} />
+            </button>
+          ))}
+        </span>
+        <Glyph
+          icon={Ellipsis}
+          tip="Scene actions"
+          run={(el) => cardMenu(el, place.id, readOnly, "Manuscript")}
+        />
+      </div>
+      {p.kind === "Mission" ? (
+        <Mission {...{ p, row, readOnly }} />
+      ) : (
+        runs(p.parts, (b) => b.kind === "panel").map((g) =>
+          g[0].kind === "panel" ? comic(g) : g.map((b) => row(b)),
+        )
+      )}
+      {!readOnly && p.kind !== "Mission" && (
+        <div className="more">
+          <Glyph
+            icon={Plus}
+            tip={p.kind === "Comic" ? "Add a panel" : "Add to this scene"}
+            run={(el) =>
+              p.kind === "Comic"
+                ? add(p.id, "", fresh("panel", p, ""), "Added a panel")
+                : addMenu(el, p)
+            }
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+const Scene = memo(SceneBody, sameScene);
+// Typing in one scene should not redraw the others. A scene depends on the rest
+// of the book only through links and conditions.
+function sameScene(
+  a: Parameters<typeof SceneBody>[0],
+  b: Parameters<typeof SceneBody>[0],
+) {
+  const linked =
+    !!b.place.guard ||
+    b.p.kind === "Choice" ||
+    b.p.parts.some((x) => x.kind === "slot" || x.kind === "option" || x.guard);
+  return (Object.keys(b) as (keyof typeof b)[]).every((k) => {
+    if (k === "book" && !linked) return true;
+    if (k === "findings")
+      return (
+        a.findings.length === b.findings.length &&
+        a.findings.every((f, i) => f === b.findings[i])
+      );
+    return a[k] === b[k];
+  });
+}
+export function runs<T>(list: T[], key: (x: T) => unknown) {
+  const out: T[][] = [];
+  for (const x of list) {
+    if (out.length && key(out.at(-1)![0]) === key(x)) out.at(-1)!.push(x);
+    else out.push([x]);
+  }
+  return out;
+}
+// A mission reads from briefing to ending. Both endings sit side by side.
+function Mission({
+  p,
+  row,
+  readOnly,
+}: {
+  p: Page;
+  row: (b: Block, label?: boolean) => ReactNode;
+  readOnly: boolean;
+}) {
+  const next: Record<string, string> = {
+    Briefing: "briefing",
+    Goals: "objective",
+  };
+  return (
+    <div className="mi">
+      {runs(p.parts, stageOf).map((g) => {
+        const stage = stageOf(g[0]);
+        const last = g.at(-1)!.id;
+        const plus = !readOnly &&
+          stage !== "Screen" &&
+          stage !== "Briefing" && (
+            <button
+              className="quiet plus"
+              onClick={(e) =>
+                next[stage]
+                  ? add(p.id, last, fresh(next[stage], p, last), "Added a goal")
+                  : addMenu(e.currentTarget, p, last)
+              }
+            >
+              <Plus aria-hidden />
+              {stage === "Goals" ? "Goal" : "Add"}
+            </button>
+          );
+        if (stage === "Screen") return row(g[0]);
+        const fork =
+          stage === "Ending" &&
+          g.some((b) => /result=/.test(b.guard) || b.kind !== "aftermath");
+        const good = (b: Block) =>
+          b.kind === "success" || /result=success/.test(b.guard);
+        const empty = (kind: string) =>
+          !readOnly && (
+            <button
+              className="quiet"
+              onClick={() =>
+                add(p.id, last, fresh(kind, p, last), "Added an ending")
+              }
+            >
+              <Plus aria-hidden />
+              Write this
+            </button>
+          );
+        const bad = (b: Block) =>
+          b.kind === "failure" || /result=failure/.test(b.guard);
+        return (
+          <div className="stg" key={g[0].id}>
+            <b>{stage}</b>
+            <div>
+              {fork ? (
+                <>
+                  <div className="fork">
+                    <div className="good">
+                      <h5>If it succeeds</h5>
+                      {g.some(good)
+                        ? g.filter(good).map((b) => row(b, false))
+                        : empty("success")}
+                    </div>
+                    <div className="bad">
+                      <h5>If it fails</h5>
+                      {g.some(bad)
+                        ? g.filter(bad).map((b) => row(b, false))
+                        : empty("failure")}
+                    </div>
+                  </div>
+                  {g.filter((b) => !good(b) && !bad(b)).map((b) => row(b))}
+                </>
+              ) : (
+                g.map((b) => row(b, !["Briefing", "Goals"].includes(stage)))
+              )}
+              {plus}
+            </div>
+          </div>
+        );
+      })}
+      {!readOnly && !p.parts.length && (
+        <Glyph
+          icon={Plus}
+          tip="Add to this mission"
+          run={(el) => addMenu(el, p)}
+        />
+      )}
+    </div>
+  );
+}
+export function guardMenu(at: Element, place: string) {
+  pop(
+    at,
+    "When this card appears",
+    <Conditions
+      subject="scene"
+      guard={() => store.book.order.find((o) => o.id === place)?.guard || ""}
+      set={(g) => setGuard(place, g)}
+    />,
+  );
+}
+function Details({ id }: { id: string }) {
+  useStudio();
+  const p = store.page(id);
+  if (!p) return null;
+  const set = (k: "synopsis" | "notes") => (v: string) =>
+    store.patch(id, (x) => ({ ...x, [k]: v }), "Typing " + k, id + k);
+  return (
+    <div className="card">
+      {p.cover && (
+        <div className="cover">
+          <Art asset={p.cover} />
+        </div>
+      )}
+      <label>
+        Synopsis
+        <Plain
+          value={p.synopsis}
+          label="Synopsis"
+          placeholder="One line for the storyboard"
+          change={set("synopsis")}
+        />
+      </label>
+      <label>
+        Notes
+        <Plain
+          value={p.notes}
+          label="Notes"
+          placeholder="Only writers see these"
+          change={set("notes")}
+        />
+      </label>
+    </div>
+  );
+}
+export function cardMenu(
+  at: Element | { x: number; y: number },
+  place: string,
+  readOnly: boolean,
+  from: "Manuscript" | "Storyboard",
+) {
+  const o = store.book.order.find((x) => x.id === place);
+  const p = o && store.page(o.page);
+  if (!o || !p) return;
+  const act = p.kind === "Sequence";
+  const has = children(store.book.order, place).length > 1;
+  const again = store.book.order.filter((x) => x.page === p.id).length > 1;
+  const link = store.get().state!.book.library;
+  const talk = (
+    <Item
+      icon={MessageSquare}
+      k="c"
+      run={() => {
+        if (from === "Storyboard" && !act) jump(place);
+        if (act) return;
+        startComment({ page: p.id, place });
+      }}
+    >
+      Comment
+    </Item>
+  );
+  if (readOnly) return pop(at, "Scene actions", talk);
+  pop(
+    at,
+    "Scene actions",
+    <>
+      {!act &&
+        (from === "Storyboard" ? (
+          <Item icon={BookOpen} run={() => jump(place)}>
+            Open in manuscript
+          </Item>
+        ) : (
+          <Item icon={LayoutGrid} run={() => go("Storyboard", { place })}>
+            Show on storyboard
+          </Item>
+        ))}
+      {!act && talk}
+      <Item
+        icon={StickyNote}
+        run={() => pop(at, "Synopsis and notes", <Details id={p.id} />)}
+      >
+        Synopsis and notes…
+      </Item>
+      {!act && (
+        <Item
+          icon={ImagePlus}
+          run={() =>
+            choosePicture((cover) =>
+              store.patch(p.id, (x) => ({ ...x, cover }), "Changed the cover"),
+            )
+          }
+        >
+          {p.cover ? "Replace cover…" : "Add cover…"}
+        </Item>
+      )}
+      {p.cover && (
+        <Item
+          run={() =>
+            store.patch(p.id, (x) => ({ ...x, cover: "" }), "Removed the cover")
+          }
+        >
+          Remove cover
+        </Item>
+      )}
+      {!act && !["Dossier", "Lore"].includes(p.kind) && (
+        <Item
+          mark={<Icon kind={p.kind} />}
+          run={() =>
+            pop(
+              at,
+              "Change what this is",
+              <KindMenu
+                choose={(kind) =>
+                  store.patch(
+                    p.id,
+                    (x) => ({ ...x, kind }),
+                    "Changed to " + cardName(kind).toLowerCase(),
+                  )
+                }
+              />,
+            )
+          }
+        >
+          Change {cardName(p.kind).toLowerCase()} to…
+        </Item>
+      )}
+      {link.some((x) => x.kind === "Place") && !act && (
+        <Item
+          icon={Info}
+          run={() =>
+            pop(
+              at,
+              "Set in",
+              <LinkMenu
+                refs={() =>
+                  store
+                    .page(p.id)!
+                    .links.filter((l) => l.verb === "set in")
+                    .map((l) => l.target)
+                }
+                set={(targets) =>
+                  store.patch(
+                    p.id,
+                    (x) => ({
+                      ...x,
+                      links: [
+                        ...x.links.filter((l) => l.verb !== "set in"),
+                        ...targets
+                          .filter((t) => store.page(t)?.kind === "Place")
+                          .map((target) => ({ verb: "set in", target })),
+                      ],
+                    }),
+                    "Changed where a scene is set",
+                  )
+                }
+              />,
+            )
+          }
+        >
+          Set in…
+        </Item>
+      )}
+      <Item
+        icon={GitBranch}
+        run={() => at instanceof Element && guardMenu(at, place)}
+      >
+        Show only if…
+      </Item>
+      <hr />
+      <Item icon={MoveLeft} run={() => shift(place, -1)}>
+        Move earlier
+      </Item>
+      <Item icon={MoveRight} run={() => shift(place, 1)}>
+        Move later
+      </Item>
+      <Item
+        icon={act ? FolderPlus : Plus}
+        run={() =>
+          act
+            ? addCard("Sequence", { after: place })
+            : pop(
+                at,
+                "Add after this",
+                <KindMenu
+                  choose={(kind) => {
+                    const n = addCard(kind, { after: place });
+                    if (from === "Manuscript") jump(n);
+                  }}
+                />,
+              )
+        }
+      >
+        {act ? "Add act after" : "Add after this…"}
+      </Item>
+      {!act && (
+        <>
+          <Item
+            icon={Copy}
+            run={() =>
+              addCard(
+                p.kind,
+                { after: place },
+                {
+                  ...p,
+                  id: id(),
+                  version: 0,
+                  title: p.title + " (copy)",
+                  parts: p.parts.map((b) => ({ ...b, id: id() })),
+                },
+              )
+            }
+          >
+            Duplicate
+          </Item>
+          <Item
+            icon={Repeat2}
+            run={() => repeat(place)}
+            tip="The same writing, shown twice. Editing one edits both."
+          >
+            Show again later
+          </Item>
+        </>
+      )}
+      <hr />
+      {act && has ? (
+        <>
+          <Item icon={Trash2} run={() => remove(place, true)}>
+            Remove act, keep its scenes
+          </Item>
+          <Item icon={Trash2} bad run={() => remove(place)}>
+            Remove act and its scenes
+          </Item>
+        </>
+      ) : (
+        <Item icon={Trash2} bad k="Delete" run={() => remove(place)}>
+          {again ? "Remove from here" : "Remove from story"}
+        </Item>
+      )}
+    </>,
+  );
+}
+function repeat(place: string) {
+  const { order } = store.book;
+  const o = order.find((x) => x.id === place)!;
+  const next = placement(o.page, o.parent);
+  const tree = children(order, place);
+  const before = order[order.indexOf(o) + tree.length]?.id;
+  store.edit("Placed a scene again", {
+    order: insert(order, [next], o.parent, before),
+  });
+  setUi({ place: next.id });
+}
+export function Manuscript() {
+  const { state, conflicts } = useStudio();
+  const { comment, draft, filter } = useUi();
+  const { book, findings, edition } = state!;
+  const { library, order, pages } = book;
+  const tones = useTones(library);
+  const sheet = useRef<HTMLDivElement>(null);
+  const shown = useMemo(
+    () =>
+      findings.filter(
+        (f) =>
+          order.some((o) => o.id === f.placement || o.page === f.page) &&
+          (live(f) || f.id === comment || (filter === "done" && !live(f))),
+      ),
+    [findings, order, comment, filter],
+  );
+  const chosen = findings.find((f) => f.id === comment);
+  const last = order.filter((o) => !o.parent).at(-1);
+  return (
+    <div
+      className="ms"
+      onClick={(e) => {
+        const el = (e.target as HTMLElement).closest<HTMLElement>(
+          "[data-place]",
+        );
+        if (el) {
+          const part = (e.target as HTMLElement).closest<HTMLElement>(
+            "[data-part]",
+          )?.dataset.part;
+          const hit =
+            part &&
+            shown.find(
+              (f) => f.part === part && f.placement === el.dataset.place,
+            );
+          setUi({
+            place: el.dataset.place!,
+            ...(hit ? { comment: hit.id } : comment ? { comment: "" } : {}),
+          });
+        }
+      }}
+    >
+      <div className="page" ref={sheet}>
+        {order.map((o) => {
+          const p = pages.find((x) => x.id === o.page);
+          if (!p) return null;
+          if (p.kind === "Sequence")
+            return (
+              <div
+                className="act"
+                key={o.id}
+                id={"scene-" + o.id}
+                data-page={p.id}
+              >
+                <Plain
+                  single
+                  value={p.title}
+                  label="Act title"
+                  readOnly={edition.frozen}
+                  change={(title) =>
+                    store.patch(
+                      p.id,
+                      (x) => ({ ...x, title }),
+                      "Renamed an act",
+                      p.id + "t",
+                    )
+                  }
+                />
+              </div>
+            );
+          const mine = shown.filter(
+            (f) => f.page === p.id && (!f.placement || f.placement === o.id),
+          );
+          return (
+            <Scene
+              key={o.id}
+              place={o}
+              {...{ p, book, library, tones, conflicts }}
+              findings={mine}
+              comment={chosen?.page === p.id ? chosen : undefined}
+              part={draft?.place === o.id ? draft.part || "" : ""}
+              readOnly={edition.frozen}
+            />
+          );
+        })}
+        {!edition.frozen && (
+          <div className="end">
+            <button
+              className="quiet"
+              onClick={(e) =>
+                pop(
+                  e.currentTarget,
+                  "Add to the story",
+                  <KindMenu
+                    choose={(k) =>
+                      jump(
+                        addCard(k, {
+                          parent:
+                            last && store.page(last.page)?.kind === "Sequence"
+                              ? last.id
+                              : "",
+                        }),
+                      )
+                    }
+                  />,
+                )
+              }
+            >
+              <Plus aria-hidden />
+              {order.length ? "Next scene" : "First scene"}
+            </button>
+          </div>
+        )}
+      </div>
+      <Margin findings={shown} sheet={sheet} />
+    </div>
+  );
+}

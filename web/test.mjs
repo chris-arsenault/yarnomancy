@@ -6,7 +6,10 @@ const child = spawn("target/debug/yarnomancy", [], {
   env: {
     PORT: "0",
     DATABASE_URL:
-      "postgres://postgres@127.0.0.1:" + process.env.PG_TEST_PORT + "/postgres",
+      "postgres://postgres@127.0.0.1:" +
+      process.env.PG_TEST_PORT +
+      "/" +
+      (process.argv[2] || "postgres"),
     BIND_ADDR: process.env.TEST_BIND_ADDR || "127.0.0.1",
   },
   stdio: ["ignore", "pipe", "inherit"],
@@ -44,9 +47,21 @@ async function editorial() {
       .order.items.properties.page.type,
     "string",
   );
-  let { edition, head: expected } = await tool("start_product", {
+  let {
+    edition,
+    product,
+    head: expected,
+  } = await tool("start_product", {
     title: "Harbor",
     context: ["genre=adventure", "place=coast"],
+  });
+  const reach = await tool("write_reference", {
+    page: { title: "Reach", kind: "Place", scopes: ["product=" + product] },
+  });
+  await call("/api/promote_reference", {
+    id: reach.id,
+    reference_version: reach.version,
+    versions: (await tool("review_canon", { id: reach.id })).versions,
   });
   const context = () => ({ edition, expected });
   const character = await tool("write_reference", {
@@ -331,145 +346,200 @@ async function editorial() {
 }
 async function ui() {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
-  const p = await browser.newPage({
-    viewport: { width: 1366, height: 800 },
-    hasTouch: true,
-  });
+  let p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   p.setDefaultTimeout(6000);
   const $ = (s) => p.locator(s);
-  const click = (name) => p.getByRole("button", { name, exact: true }).click();
-  const ready = () =>
-    p.waitForSelector("dialog, main > .composer", { state: "detached" });
+  const click = (name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const tab = (name) =>
+    $("header nav button").filter({ hasText: name }).click();
+  const outline = (name) => $(".rail button").filter({ hasText: name }).click();
+  const choose = (name) =>
+    $(".pop button").filter({ hasText: name }).first().click();
+  const field = (name) => p.getByRole("textbox", { name, exact: true });
+  const saved = () =>
+    p.waitForFunction(
+      () => document.querySelector("footer .state")?.textContent === "Saved",
+    );
+  const scene = (name) => $(`section[aria-label="${name}"]`);
+  const fits = async (what) => {
+    const wide = await p.evaluate(() => {
+      const main = document.querySelector("main");
+      return [document.documentElement, main]
+        .filter((x) => x.scrollWidth > x.clientWidth + 1)
+        .map((x) => x.tagName + " " + x.scrollWidth + ">" + x.clientWidth);
+    });
+    assert.deepEqual(wide, [], what + " scrolls sideways");
+  };
+  const story = async () => {
+    const { editions } = await tool("studio");
+    const { edition, book } = await call("/api/read_edition", {
+      edition: editions.find((e) => e.title === "The Last Light" && !e.frozen)
+        .id,
+    });
+    return { ...book, id: edition.id, head: edition.head };
+  };
+  const card = async (title) =>
+    (await story()).pages.find((x) => x.title === title);
   try {
     await p.goto(base);
-    await $(".example").click();
-    await $(".card").first().waitFor();
-    assert.equal(await $(".card").count(), 6);
-    await p.screenshot({ path: "target/board.png" });
-    await click("Characters");
-    await p.screenshot({ path: "target/dossier.png" });
-    await $(".connection button")
-      .filter({ hasText: "Bellwater Sound" })
-      .click();
-    assert.equal(await $(".identity h1").innerText(), "Bellwater Sound");
-    await $("select[aria-label='Filter by kind']").selectOption("Lore");
-    assert.equal(await $(".identity h1").innerText(), "The linen signal");
-    await $(".appearance").click();
-    await $(".inspector .related button").filter({ hasText: "Eda" }).click();
-    await click("Dialogue · 3");
-    await p.screenshot({ path: "target/lines.png" });
-    await $("input[type=search][aria-label='Search dialogue']").fill("bag");
-    await click("Review line");
-    await $(".inspector blockquote").filter({ hasText: "bag" }).waitFor();
-    await click("Revise exchange");
-    await $(".exchangeEdit textarea").fill("I packed three myself.");
-    await click("Include previous");
-    await $(".exchangeEdit textarea")
-      .first()
-      .fill("They watch five more flashes.");
-    await click("Save exchange");
-    await $(".exchangeEdit").waitFor({ state: "detached" });
-    await ready();
-    await click("Compare exchange");
-    await $("dialog .compare section")
-      .first()
-      .filter({ hasText: "bag" })
-      .waitFor();
-    await $("dialog .compare section")
-      .last()
-      .filter({ hasText: "packed three" })
-      .waitFor();
-    assert.match(
-      await $("dialog .compare section").last().innerText(),
-      /five more flashes/,
-    );
-    await click("Close");
-    await $("input[aria-label='Search dialogue']").fill("");
-    await $(".spoken").filter({ hasText: "packed three" }).waitFor();
-    await click("Overview");
-    await $("textarea[placeholder='Comment on this entry']").fill(
-      "Keep the pilot’s voice.",
-    );
-    await click("Comment");
-    await $(".reply").waitFor();
-    await click("Edit");
-    const title = $("input[aria-label=Title]");
-    await title.fill("Captain Eda");
-    await title.press("End");
-    await title.press("x");
-    await title.press("Control+z");
-    assert.equal(await title.inputValue(), "Captain Eda");
-    await click("Save");
-    await ready();
-    await $(".thread button").filter({ hasText: "Original" }).click();
-    assert.equal(await $("dialog h1").innerText(), "Eda");
-    await p.keyboard.press("Escape");
-    await ready();
-    await p.reload();
-    assert.equal(await $(".identity h1").innerText(), "Captain Eda");
-    await click("Storyboard");
-    await click("Read The keeper’s signal");
-    await $(".passage.line").first().click();
-    await $('textarea[placeholder="Comment on selection"]').fill(
-      "Let her hesitate.",
-    );
-    await click("Comment");
-    await $(".reply").waitFor();
-    await p.screenshot({ path: "target/manuscript.png" });
-    await $('textarea[aria-label="Passage 3"]').fill("Did we miss anyone?");
-    await click("Save");
-    await ready();
-    await p.waitForFunction(
-      () =>
-        document.querySelector(".composeBar .primary")?.disabled &&
-        !document
-          .querySelector(".composeBar small")
-          ?.textContent.includes("Draft"),
-    );
-    await $('select[aria-label="Filter dialogue"]').selectOption({
-      label: "Finn",
+    await $(".sample").click();
+    await $(".k").first().waitFor();
+    assert.equal(await $(".k").count(), 6);
+    for (const v of ["Storyboard", "Manuscript", "Cast", "World", "Threads"]) {
+      await tab(v);
+      await $("main .page, main .ct, main .th, main .bd").first().waitFor();
+      await fits(v);
+      await p.screenshot({ path: `target/${v.toLowerCase()}.png` });
+    }
+
+    // Writing saves itself, and one undo takes a run of typing back.
+    await tab("Manuscript");
+    const finn = scene("The keeper’s signal").getByRole("textbox", {
+      name: "Finn says",
     });
-    assert.equal(await $(".passage:not(.line)").count(), 0);
-    await click("Storyboard");
-    await click("Options for Six minutes");
-    await click("Move up");
-    await ready();
-    assert.equal(await $(".card h3").nth(1).innerText(), "Six minutes");
-    await click("Read");
-    await click("Next");
-    await $(".panel img").first().waitFor();
-    assert.equal(await p.getByText("Ask editor").count(), 0);
-    const { editions } = await tool("studio");
-    const edition = editions[0].id;
-    const board = await tool("read_storyboard", { edition });
-    const comic = board.pages.find((x) => x.kind === "Comic");
-    const placement = board.order.find((o) => o.page === comic.id).id;
-    const reading = await tool("read_experience", { edition, placement });
-    assert.deepEqual(
-      reading,
-      await tool("read_experience", { edition, placement }),
+    await finn.first().fill("Did we miss anyone?");
+    await saved();
+    assert.equal(
+      (await card("The keeper’s signal")).parts[2].body,
+      "Did we miss anyone?",
     );
+    await p.keyboard.press("Control+z");
+    assert.equal(
+      await finn.first().inputValue(),
+      "Did you leave anybody up there?",
+    );
+    await p.keyboard.press("Control+Shift+z");
+    assert.equal(await finn.first().inputValue(), "Did we miss anyone?");
+    await saved();
+
+    // Enter carries a conversation on, taking turns.
+    await finn.last().press("End");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Then why did it stop?");
+    await saved();
+    let parts = (await card("The keeper’s signal")).parts;
+    assert.equal(parts.at(-1).body, "Then why did it stop?");
+    assert.equal(parts.at(-1).kind, "line");
+    assert.notEqual(parts.at(-1).speaker, parts.at(-2).speaker);
+
+    // An agent and the writer change different lines of one scene.
+    let now = await story();
+    const signal = now.pages.find((x) => x.title === "The keeper’s signal");
+    const revise = async (part, body) => {
+      const { id: edition, head: expected } = await story();
+      return tool("revise_passage", {
+        edition,
+        expected,
+        page_id: signal.id,
+        part: { ...part, body },
+      });
+    };
+    await revise(signal.parts[1], "Eda swings the ferry wide.");
+    await finn.first().fill("Is anyone still up there?");
+    await saved();
+    parts = (await card("The keeper’s signal")).parts;
+    assert.equal(parts[1].body, "Eda swings the ferry wide.");
+    assert.equal(parts[2].body, "Is anyone still up there?");
+    // The same line changed twice asks which one to keep.
+    await revise(parts[2], "Anyone left?");
+    await finn.first().fill("Anybody home?");
+    await $(".clash").waitFor();
+    await p.screenshot({ path: "target/conflict.png" });
+    await $(".clash button").filter({ hasText: "Use theirs" }).click();
+    await $(".clash").waitFor({ state: "detached" });
+    await saved();
+    assert.equal(
+      (await card("The keeper’s signal")).parts[2].body,
+      "Anyone left?",
+    );
+
+    // Comments sit beside the line and move through the outline filter.
+    const line = $(".p")
+      .filter({ has: p.locator("textarea") })
+      .nth(2);
+    await line.hover();
+    await line.getByRole("button", { name: "Comment", exact: true }).click();
+    await p
+      .getByRole("textbox", { name: "Comment", exact: true })
+      .fill("Let her hesitate.");
+    await p.keyboard.press("Enter");
+    const thread = $(".c").filter({ hasText: "Let her hesitate." });
+    await thread.waitFor();
+    await p.screenshot({ path: "target/comments.png" });
+    await p.locator('.chips button[aria-label="1 open comments"]').click();
+    await $(".note").filter({ hasText: "Let her hesitate." }).click();
+    await thread.getByRole("button", { name: "Resolve", exact: true }).click();
+    await $(".note").waitFor({ state: "detached" });
+    await click("0 open comments");
+
+    // Comic lettering
+    await outline("Six minutes");
+    const panel = $(".pn").first();
+    await panel.hover();
+    await panel.getByRole("button", { name: "Add speech" }).click();
+    await panel.locator(".bl textarea").fill("Turn back.");
+    await saved();
+    await p.screenshot({ path: "target/comic.png" });
+    assert.equal(
+      (await card("Six minutes")).parts[0].balloons[0].body,
+      "Turn back.",
+    );
+
+    // A mission grows its own parts, with both endings side by side.
+    const mission = $(".mi").first();
+    await mission.getByRole("button", { name: "Add", exact: true }).click();
+    await choose("If it succeeds");
+    await p.keyboard.type("They tie up at the steps.");
+    await mission.getByRole("button", { name: "Write this" }).click();
+    await p.keyboard.type("The tide takes the pier.");
+    await saved();
+    await p.screenshot({ path: "target/mission.png" });
+
+    // Storyboard
+    await tab("Storyboard");
+    const six = $(".k").filter({ hasText: "Six minutes" });
+    await six.hover();
+    await six.getByRole("button", { name: "Card actions" }).click();
+    await choose("Move earlier");
+    assert.match(await $(".k").nth(1).innerText(), /Six minutes/);
+    await saved();
+    now = await story();
+    const comic = now.pages.find((x) => x.title === "Six minutes");
+    const edition = now.id;
+    const placement = now.order.find((o) => o.page === comic.id).id;
+    const reading = await tool("read_experience", { edition, placement });
     const panels = reading.at(-1).passages;
     assert.equal(panels.length, 4);
-    for (const panel of panels) {
+    for (const x of panels) {
       const art = await rpc("tools/call", {
         name: "read_art",
-        arguments: { id: panel.art, crop: [0, 0, 50, 50] },
+        arguments: { id: x.art, crop: [0, 0, 50, 50] },
       });
-      assert.equal(art.content[0].type, "image");
       assert.equal(art.content[0].mimeType, "image/jpeg");
     }
+    assert.equal(panels[0].balloons[0].text, "Turn back.");
     assert.doesNotMatch(
       JSON.stringify(reading),
       /Which channel|minute hand catches|Let her hesitate/,
     );
-    await $('textarea[placeholder="Comment on this card"]').fill(
-      "Show the bell in panel four.",
+
+    // The audience never sees titles or the road not taken.
+    await click("Read as the audience");
+    assert.doesNotMatch(await $(".rs").innerText(), /keeper’s signal/);
+    await click("Next");
+    await $(".rs .pn img").first().waitFor();
+    await p.screenshot({ path: "target/read.png" });
+    await click("Comment here");
+    await p
+      .getByRole("textbox", { name: "Comment", exact: true })
+      .fill("Show the bell in panel four.");
+    await click("Post");
+    await p.waitForFunction(() =>
+      document.querySelector("footer .said").textContent.includes("Comment"),
     );
-    await click("Comment");
-    await $(".reply").waitFor();
     assert(
       (await tool("read_review_findings", { edition })).some(
         (f) =>
@@ -477,245 +547,179 @@ async function ui() {
           f.replies[0].body === "Show the bell in panel four.",
       ),
     );
-    for (let i = 0; i < 3; i++) await click("Next");
+    await click("Next");
+    await click("Next");
+    assert.doesNotMatch(await $(".rs").innerText(), /tie up|takes the pier/);
+    await click("Play as if it succeeds");
+    assert.match(await $(".rs").innerText(), /tie up/);
+    await p.screenshot({ path: "target/mission-read.png" });
+    await click("Next");
+    assert(await p.getByRole("button", { name: "Choose first" }).isDisabled());
     await click("Follow the buoys");
     await click("Next");
-    assert.match(await $(".experience .sheet").innerText(), /last buoy/);
-    assert.doesNotMatch(
-      await $(".experience .sheet").innerText(),
-      /weathervane/,
-    );
-    await click("Exit");
-    await click("Story");
-    await $(".rail").getByText("Reading the flashes").click();
-    await $(".beat .tiptap").first().waitFor();
-    await p.screenshot({ path: "target/story.png" });
-    await click("Preview");
-    assert.match(await $(".beatPreview").first().innerText(), /Eda sees/);
-    await click("Experiences");
-    await click("Play through");
-    await $(".sequencePreview").getByText("Next").click();
-    await $(".sequencePreview .panel img").first().waitFor();
-    await click("Read");
-    await $(".sequencePreview").getByText("Next").click();
-    await $(".sequencePreview .panel img").first().waitFor();
-    assert.doesNotMatch(
-      await $(".sequencePreview").innerText(),
-      /minute hand catches|Under the bell/,
-    );
-    await click("Exit");
-    await click("Read Six minutes");
-    await $(".composer .panel").first().click();
-    await click("Speech balloon");
-    await p.getByLabel("Balloon text").fill("Turn back.");
-    await p.getByLabel("Balloon speaker").selectOption({ label: "Finn" });
-    await p.screenshot({ path: "target/comic.png" });
-    await click("Save");
-    await p.waitForFunction(
-      () =>
-        document.querySelector(".composeBar .primary")?.disabled &&
-        !document
-          .querySelector(".composeBar small")
-          ?.textContent.includes("Draft"),
-    );
-    const lettered = (await tool("read_experience", { edition, placement })).at(
-      -1,
-    ).passages[0];
-    assert.equal(lettered.balloons[0].speaker, "Finn");
-    assert.equal(lettered.balloons[0].text, "Turn back.");
-    await click("Versions");
-    await $('select[aria-label="Create version"]').selectOption(
-      "freeze_milestone",
-    );
-    await $('input[placeholder="Version name"]').fill("Table read");
-    await click("Create");
-    await p.getByText("Frozen", { exact: true }).waitFor();
-    assert.equal(
-      await $(".inspector")
-        .getByRole("button", { name: "Edit", exact: true })
-        .count(),
-      0,
-    );
-    await p.setViewportSize({ width: 390, height: 770 });
-    await p.getByRole("button", { name: "Toggle outline" }).tap();
-    await $(".rail").getByText("Six minutes").tap();
-    await p.getByRole("button", { name: "Review", exact: true }).tap();
-    assert.equal(await $(".inspector").isVisible(), true);
-    assert(
-      await p.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    );
-    await $(".inspector button.compact").tap();
-    await click("New product");
-    await $('input[placeholder="Untitled story"]').fill("New story");
-    await click("Create product");
-    await ready();
-    await click("Add card");
-    await click("Prose");
-    await $('input[aria-label="Title"]').fill("First page");
-    const para = $('[contenteditable][aria-label="Passage 1"]');
-    await para.fill("The first sentence.");
-    await para.press("Control+a");
-    await click("Bold");
-    await para.press("End");
-    await para.press("Control+Enter");
-    await $('[contenteditable][aria-label="Passage 2"]').fill(
-      "The second sentence.",
-    );
-    await click("Save");
-    await ready();
-    await p.reload();
-    await click("Read First page");
-    assert.match(await $(".sheet").innerText(), /second sentence/);
-    await $(".composer .tiptap strong").first().waitFor();
-    await click("Storyboard");
-    await click("Add card");
-    await click("Dialogue");
-    await $('input[aria-label="Title"]').fill("Words");
-    await $('select[aria-label="Speaker"]').selectOption("!new");
-    await $('input[placeholder="Character name"]').fill("Greta");
-    await click("Add to library");
-    await $('select[aria-label="Speaker"] option:checked')
-      .filter({ hasText: "Greta" })
-      .waitFor({ state: "attached" });
-    await $('textarea[aria-label="Passage 1"]').fill("Where is the boat?");
-    await click("Save");
-    await ready();
-    await click("Read Words");
-    assert.equal(
-      await $(".selected.sheet .cue option:checked").first().innerText(),
-      "Greta",
-    );
-    await click("Characters");
-    assert.match(await $(".sheet").innerText(), /Words/);
-    await click("Reader entries");
-    await click("Add dossier");
-    await $(".metadata select").nth(1).selectOption({ label: "Words" });
-    await $("[contenteditable][aria-label='Passage 1']").fill(
-      "Greta runs the ferry.",
-    );
-    await click("Save");
-    await ready();
-    await click("Read");
-    await click("Journal");
-    assert.match(await $("dialog").innerText(), /No dossiers/);
-    await click("Close");
-    await ready();
-    await click("Next");
-    await click("Next");
-    await click("Journal");
-    assert.match(await $("dialog").innerText(), /Greta runs the ferry/);
-    await click("Close");
-    await ready();
-    await click("Characters");
-    await click("New character");
-    await $(".composer input[aria-label=Title]").fill(
-      "Captain of the Eastern Reach and the Sunken Lands of Bellwater",
-    );
-    await p.getByLabel("Role", { exact: true }).fill("Navigator");
+    assert.match(await $(".rs").innerText(), /last buoy/);
+    assert.doesNotMatch(await $(".rs").innerText(), /weathervane/);
+    await p.keyboard.press("Escape");
+    await $(".k").first().waitFor();
+
+    // What changed, then an earlier version
+    await $(".ed").click();
+    await choose("See what changed");
+    await $("ins").first().waitFor();
+    await p.screenshot({ path: "target/compare.png" });
+    await p.keyboard.press("Escape");
+
+    // Cast: a line edited here is the line in the scene.
+    await tab("Cast");
+    await outline("Eda");
     await p
-      .getByLabel("Voice", { exact: true })
-      .fill("Speaks in short sentences.");
-    await click("Save");
-    await ready();
-    await p.screenshot({ path: "target/mobile.png" });
-    assert(
-      await p.evaluate(() =>
-        [document.documentElement, document.querySelector("main")].every(
-          (x) => x.scrollWidth <= x.clientWidth,
-        ),
-      ),
+      .getByRole("textbox", { name: "Voice", exact: true })
+      .fill("Answers with a number.");
+    await p
+      .getByRole("textbox", { name: "Line in Above the rooftops" })
+      .last()
+      .fill("I packed three myself.");
+    await saved();
+    assert.match(
+      JSON.stringify(await card("Above the rooftops")),
+      /packed three myself/,
     );
-    await p.getByRole("button", { name: "Browse entries" }).tap();
-    await $(".rail").getByText("Greta").tap();
-    assert.equal(await $(".refTabs .active").innerText(), "Reader entries");
-    await click("Overview");
-    assert.equal(await $(".identity h1").innerText(), "Greta");
-    await click("World & lore");
-    await click("New entry");
-    await click("Place");
-    await $(".composer input[aria-label=Title]").fill("Reach");
-    await $("[contenteditable][aria-label='Passage 1']").fill("A safe harbor.");
-    await click("Save");
-    await ready();
-    assert.equal(await $(".identity h1").innerText(), "Reach");
-    await p.setViewportSize({ width: 1280, height: 760 });
-    await click("Review for shared canon");
-    await click("Share 1 entry with all products");
-    await ready();
-    await $(".scopeLine").filter({ hasText: "all products" }).waitFor();
-    await click("Storyboard");
-    await click("Read Words");
-    const firstLine = $('.composer textarea[aria-label="Passage 1"]');
-    await firstLine.press("End");
-    await firstLine.press("Enter");
-    await p.keyboard.type("Still tied to the pier.");
-    assert.equal(
-      await $('.composer textarea[aria-label="Passage 2"]').inputValue(),
-      "Still tied to the pier.",
-    );
-    await click("Save");
-    await p.waitForFunction(
-      () =>
-        !document
-          .querySelector(".composeBar small")
-          ?.textContent.includes("Draft"),
-    );
-    await click("Storyboard");
-    await click("Add card");
-    await click("Mission");
-    const titleControl = $(".composer input[aria-label=Title]");
-    await titleControl.fill("Find the ferry");
-    await $('.composer textarea[aria-label="Passage 1"]').fill("At the pier");
-    await $(".composer .tiptap").fill("The boat is missing.");
-    const insert = $("select[aria-label='Add passage']");
-    const picker = $("select[aria-label='Source card']");
-    await insert.selectOption("slot");
-    await picker.selectOption({ index: 2 });
-    await insert.selectOption("success");
-    await $(".composer .success .tiptap").fill("Ferry recovered.");
-    await click("Play through");
-    assert.match(await $(".sequencePreview").innerText(), /Still tied/);
-    assert.doesNotMatch(await $(".sequencePreview").innerText(), /recovered/);
-    await $(".sequencePreview input").fill("result=success");
-    assert.match(await $(".sequencePreview").innerText(), /Ferry recovered/);
-    await click("Save");
-    await ready();
-    await click("Experiences");
-    await click("New experience");
-    await titleControl.fill("Player arrival");
-    await $('.composer textarea[aria-label="Passage 1"]').fill("At launch");
-    await click("Choose source");
-    await picker.selectOption({ index: 1 });
-    await insert.selectOption("slot");
-    await picker.selectOption({ index: 2 });
-    await click("Save");
-    await ready();
-    await click("Read");
-    assert.match(await $(".sequencePreview").innerText(), /first sentence/i);
-    assert.match(await $(".sequencePreview").innerText(), /Still tied/);
-    await click("Exit");
-    await click("Story");
-    await click("New arc");
-    await titleControl.fill("Leaving port");
-    await $(".composer .beat .tiptap").fill("Greta decides to turn back.");
-    await picker.selectOption({ index: 2 });
-    await click("Save");
-    await ready();
-    await click("Preview");
-    assert.match(await $(".beatPreview").innerText(), /Still tied/);
-    await click("Storyboard");
-    await click("Read Words");
-    await $('.composer textarea[aria-label="Passage 2"]').click();
-    await click("Split here");
-    await click("Save & split");
-    await $(".rail").getByText("Words · continued").waitFor();
-    await click("Experiences");
-    await click("Read");
-    assert.match(await $(".sequencePreview").innerText(), /Still tied/);
+    await tab("World");
+    await outline("The linen signal");
+    assert.equal(await field("Name").inputValue(), "The linen signal");
+
+    // Threads
+    await tab("Threads");
+    await $(".bt").filter({ hasText: "Eda turns" }).click();
+    assert.match(await $(".det").innerText(), /Six minutes/);
+    await click("Add a beat to Reading the flashes in Which channel?");
+    await p.keyboard.type("They argue about the route.");
+    await saved();
+    await fits("Threads");
+    await p.screenshot({ path: "target/threads.png" });
+    await tab("Storyboard");
+    await click("The crossing · player view");
+    await p.screenshot({ path: "target/audience.png" });
+    await click("Read in this order");
+    await click("Next");
+    await p.keyboard.press("Escape");
+
+    // Find anything
+    await p.keyboard.press("Control+k");
+    await p.keyboard.type("packed three");
+    await $(".pop .i").filter({ hasText: "packed three" }).first().waitFor();
+    await p.screenshot({ path: "target/find.png" });
+    await p.keyboard.press("Enter");
+    await scene("Above the rooftops").waitFor();
+
+    // A frozen copy cannot be typed into.
+    await $(".ed").click();
+    await choose("Freeze a copy");
+    await $(".pop input").fill("Table read");
+    await p.keyboard.press("Enter");
+    await $("footer").filter({ hasText: "read only" }).waitFor();
+    await tab("Manuscript");
+    assert.equal(await $(".page textarea:not([readonly])").count(), 0);
+    assert.equal(await p.getByLabel("Add to this scene").count(), 0);
+    await $(".ed").click();
+    await choose("Draft");
+    await $("footer").filter({ hasText: "Saved" }).waitFor();
+
+    // Phone
+    const desk = p;
+    p = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.setDefaultTimeout(6000);
+    await p.goto(base);
+    await $(".k").first().waitFor();
+    for (const v of ["Storyboard", "Manuscript", "Cast", "World", "Threads"]) {
+      await tab(v);
+      await fits("Phone " + v);
+      await p.screenshot({ path: `target/phone-${v.toLowerCase()}.png` });
+    }
+    await tab("Manuscript");
+    await p.getByRole("button", { name: "Outline", exact: true }).tap();
+    await p.screenshot({ path: "target/phone-outline.png" });
+    await $(".rail button").filter({ hasText: "Six minutes" }).tap();
+    assert.equal(await $(".rail").isVisible(), false);
+    await click("Read as the audience");
+    await fits("Phone reading");
+    await p.screenshot({ path: "target/phone-read.png" });
+    await p.keyboard.press("Escape");
+    await p.close();
+    p = desk;
+    await p.setViewportSize({ width: 1280, height: 720 });
+
+    // A new story, from nothing
+    await $(".ed").click();
+    await choose("New story");
+    await $(".pop .big").fill("New story");
+    await click("Start");
+    await p.locator(".blank").waitFor();
+    await p.screenshot({ path: "target/empty.png" });
+    await $(".start button").filter({ hasText: "Prose" }).click();
+    await p.keyboard.type("First page");
+    assert.equal(await field("Scene title").inputValue(), "First page");
+    const para = $('[aria-label="Paragraph"]').first();
+    await para.click();
+    await p.keyboard.type("The first sentence.");
+    await p.keyboard.press("Control+a");
+    await click("Bold");
+    await p.keyboard.press("End");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("The second sentence.");
+    await saved();
+    await p.reload();
+    await tab("Manuscript");
+    await $(".page strong").first().waitFor();
+    assert.match(await $(".page").innerText(), /second sentence/);
+    await click("Next scene");
+    await choose("Dialogue");
+    await p.keyboard.type("Words");
+    await saved();
+    // A pasted script becomes lines, and "@Name:" adds someone to the cast.
+    await scene("Words").locator(".p textarea").first().focus();
+    await p.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "@Odo: Where is the boat?\n\nNobody answers.");
+      document.activeElement.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await saved();
+    assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
+    assert.match(await scene("Words").innerText(), /Nobody answers/);
+
+    // Cast and world
+    await tab("Cast");
+    await click("Add a character");
+    await $(".pop input").fill("Greta");
+    await p.keyboard.press("Enter");
+    await field("Role").fill("Navigator");
+    await saved();
+    await tab("World");
+    await click("Add to the world");
+    await choose("Place");
+    await $(".pop input").fill("Reach");
+    await p.keyboard.press("Enter");
+    await saved();
+    assert.equal(await field("Name").inputValue(), "Reach");
+    await click("This story");
+    await p.screenshot({ path: "target/share.png" });
+    await choose("Every story");
+    await $(".pop .go").click();
+    await p.getByRole("button", { name: "Every story", exact: true }).waitFor();
+    await fits("World");
     assert.deepEqual(errors, []);
-    console.log("Browser workflows passed at desktop and mobile widths");
+    console.log("Browser workflows passed at desktop and phone widths");
   } catch (err) {
     console.log((await $("body").innerText()).slice(-1200), errors);
     await p.screenshot({ path: "target/browser-failure.png" });
@@ -770,10 +774,14 @@ try {
     }),
   ]);
   base = line.toString().trim().split(" ").at(-1);
-  await ui();
-  await editorial();
-  await composition();
-  await hostedLogin();
+  // Each part has its own server and database, so they can run side by side.
+  if (process.argv[2] === "browser") {
+    await ui();
+    await hostedLogin();
+  } else {
+    await editorial();
+    await composition();
+  }
 } finally {
   if (browser) await browser.close();
   child.kill();
