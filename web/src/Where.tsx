@@ -113,7 +113,7 @@ async function restoreManuscript(x: Edition) {
   }
 }
 export function newManuscript(at: Element) {
-  const world = useStudio.getState().state!.edition.world;
+  const world = useStudio.getState().state!.selection.world;
   pop(
     at,
     "New manuscript",
@@ -124,7 +124,7 @@ export function newManuscript(at: Element) {
     />,
   );
 }
-async function removeWorld(e: Edition) {
+async function removeWorld(e: Pick<Edition, "world" | "world_title">) {
   const world = { id: e.world, title: e.world_title };
   if (!(await change("update_world", { world: e.world, removed: true }, "")))
     return;
@@ -181,7 +181,7 @@ export function Begin() {
 function useWhere() {
   // Agents can add worlds and manuscripts while this window is open.
   const { data } = useQuery({ ...catalogQuery, refetchOnMount: "always" });
-  return { cat: data!, e: useStudio().state!.edition };
+  return { cat: data!, e: useStudio().state!.selection };
 }
 function WorldMenu({ at }: { at: Element }) {
   const { cat, e } = useWhere();
@@ -481,7 +481,7 @@ function VersionMenu({ at }: { at: Element }) {
             <Item
               key={x.id}
               icon={x.frozen ? Lock : GitBranch}
-              on={x.id === e.id}
+              on={!!e.product && x.id === e.id}
               run={() => open(x.id)}
             >
               {x.name}
@@ -490,7 +490,7 @@ function VersionMenu({ at }: { at: Element }) {
           ))}
       </div>
       <hr />
-      <Item icon={Diff} run={() => go("Compare", { since: 0 })}>
+      <Item icon={Diff} run={() => go("Compare")}>
         See what changed
       </Item>
       <Item
@@ -551,7 +551,7 @@ function VersionMenu({ at }: { at: Element }) {
 }
 // World, then the manuscript in it, then the version of that manuscript.
 export function Where() {
-  const e = useStudio().state!.edition;
+  const e = useStudio().state!.selection;
   const general = e.world === "general";
   return (
     <div className="where">

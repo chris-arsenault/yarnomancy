@@ -136,6 +136,7 @@ function SceneBody({
   const cast = speakers(p);
   return (
     <section
+      data-format={p.kind}
       className={"scene" + (depth(book.order, place) > 1 ? " deep" : "")}
       id={"scene-" + place.id}
       data-page={p.id}
@@ -155,7 +156,7 @@ function SceneBody({
               if (e.key !== "Enter" || readOnly) return;
               e.preventDefault();
               if (!focusAfter(e.currentTarget, ".scene", 0) && !p.parts.length)
-                add(p.id, "", fresh("action", p, ""));
+                addMenu(e.currentTarget, p);
             }}
             change={(title) =>
               store.patch(
@@ -195,7 +196,28 @@ function SceneBody({
           run={(el) => cardMenu(el, place.id, readOnly, "Manuscript")}
         />
       </div>
-      {p.kind === "Mission" ? (
+      {p.kind === "Mission briefing" ? (
+        <div className="mi">
+          {runs(p.parts, (b) => b.kind).map((group) => (
+            <div className="stg" key={group[0].id}>
+              <b>
+                {
+                  {
+                    heading: "Location",
+                    briefing: "Situation",
+                    objective: "Objectives",
+                    instruction: "Instructions",
+                    optional: "Optional goals",
+                    image: "Map",
+                    note: "Notes",
+                  }[group[0].kind]
+                }
+              </b>
+              <div>{group.map((b) => row(b, false))}</div>
+            </div>
+          ))}
+        </div>
+      ) : p.kind === "Mission" ? (
         <Mission {...{ p, row, readOnly }} />
       ) : (
         runs(p.parts, (b) => b.kind === "panel").map((g) =>
@@ -495,6 +517,7 @@ export function cardMenu(
               at,
               "Change what this is",
               <KindMenu
+                current={p}
                 choose={(kind) =>
                   store.patch(
                     p.id,
@@ -638,7 +661,7 @@ function repeat(place: string) {
 export function Manuscript() {
   const { state, conflicts } = useStudio();
   const { comment, draft, filter, open, place } = useUi();
-  const { book, findings, edition } = state!;
+  const { book, findings, selection: edition } = state!;
   const { library, order, pages } = book;
   const tones = useTones(library);
   const sheet = useRef<HTMLDivElement>(null);
@@ -724,7 +747,7 @@ export function Manuscript() {
                 value={act.title}
                 label="Act title"
                 owner={"title-" + at.id}
-                readOnly={edition.frozen}
+                readOnly={!!edition.frozen}
                 change={(title) =>
                   store.patch(
                     act.id,
@@ -771,7 +794,7 @@ export function Manuscript() {
               findings={mine}
               comment={chosen?.page === p.id ? chosen : undefined}
               part={draft?.place === o.id ? draft.part || "" : ""}
-              readOnly={edition.frozen}
+              readOnly={!!edition.frozen}
             />
           );
         })}

@@ -249,7 +249,7 @@ const find = () =>
 function Rail() {
   const { state } = useStudio();
   const u = useUi();
-  const { book, findings, edition } = state!;
+  const { book, findings, selection: edition } = state!;
   const tones = useTones(book.library);
   const [fold, setFold] = useState<string[]>([]);
   const toggle = (k: string) =>
@@ -260,7 +260,7 @@ function Rail() {
       .querySelector('.rail [aria-current="true"]')
       ?.scrollIntoView({ block: "nearest" });
   }, [u.place]);
-  const readOnly = edition.frozen;
+  const readOnly = !!edition.frozen;
   const is = {
     open: (s: string) => s === "open",
     ready: (s: string) => s === "ready",
@@ -607,9 +607,11 @@ function Credits() {
   );
 }
 function Status() {
-  const { dirty, error, said, offer, undo, redo, state } = useStudio();
+  const { dirty, error, said, offer, past, future, state } = useStudio();
+  const undo = past.at(-1)?.label,
+    redo = future.at(-1)?.label;
   const saving = useIsMutating({ mutationKey: ["save"] }) > 0;
-  const { findings, edition } = state!;
+  const { findings, selection: edition } = state!;
   const open = findings.filter((f) => f.status === "open").length;
   const ready = findings.filter((f) => f.status === "ready").length;
   const word = edition.frozen
@@ -680,7 +682,7 @@ function age(ms: number) {
 function Reload() {
   const { checked, state } = useStudio();
   const edition = useQuery({
-    ...editionQuery(state!.edition.id),
+    ...editionQuery(state!.key),
     enabled: false,
   });
   const catalog = useQuery({ ...catalogQuery, enabled: false });
@@ -718,12 +720,12 @@ function Reload() {
 function Studio() {
   const { state } = useStudio();
   const u = useUi();
-  const e = state!.edition;
+  const e = state!.selection;
   const full = ["Read", "Compare", "Overview"].includes(u.view);
   // Pick up work saved by agents and other writers. Hidden tabs wait, and catch
   // up when they are next looked at.
   const { data: fresh, dataUpdatedAt } = useQuery({
-    ...editionQuery(e.id),
+    ...editionQuery(state!.key),
     refetchInterval: POLL,
   });
   useQuery({ ...catalogQuery, refetchInterval: POLL });
@@ -852,7 +854,7 @@ function App() {
   const { state, loading, error } = useStudio();
   const cat = useCatalog();
   const [auth, setAuth] = useState(false);
-  const e = state?.edition.id;
+  const e = state?.key;
   const start = async () => {
     try {
       if (await connect()) await store.open();

@@ -11,7 +11,7 @@ pub fn valid_id(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
-#[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Balloon {
     pub speaker: String,
@@ -19,36 +19,187 @@ pub struct Balloon {
     pub x: i32,
     pub y: i32,
 }
-#[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Part {
-    pub destination: String,
-    pub passages: Vec<String>,
-    pub event: String,
-    pub span: i32,
-    pub height: i32,
-    #[sqlx(skip)]
-    pub balloons: Vec<Balloon>,
+    #[serde(default)]
     pub id: String,
-    pub kind: String,
+    #[serde(default)]
     pub body: String,
-    pub speaker: String,
-    pub direction: String,
-    pub art: String,
-    pub crop: Vec<i32>,
-    pub caption: String,
-    pub cue: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guard: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
+    /// An authored trigger, outcome assignment or beat time.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cue: String,
+    #[serde(flatten)]
+    pub content: Content,
 }
-#[derive(Debug, Clone, Deserialize, Serialize, sqlx::FromRow)]
+
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Content {
+    Line {
+        speaker: String,
+        #[serde(default)]
+        direction: String,
+    },
+    Panel {
+        #[serde(default)]
+        art: String,
+        #[serde(default)]
+        crop: Vec<i32>,
+        #[serde(default)]
+        caption: String,
+        #[serde(default)]
+        span: i32,
+        #[serde(default)]
+        height: i32,
+        #[serde(default)]
+        balloons: Vec<Balloon>,
+    },
+    Image {
+        #[serde(default)]
+        art: String,
+        #[serde(default)]
+        crop: Vec<i32>,
+        #[serde(default)]
+        caption: String,
+    },
+    Option {
+        #[serde(default)]
+        caption: String,
+    },
+    Optional {
+        #[serde(default)]
+        caption: String,
+    },
+    Slot {
+        destination: String,
+        #[serde(default)]
+        passages: Vec<String>,
+    },
+    Beat {
+        #[serde(default)]
+        destination: String,
+        #[serde(default)]
+        passages: Vec<String>,
+        #[serde(default)]
+        event: String,
+    },
+    Screen {},
+    Success {},
+    Failure {},
+    Paragraph {},
+    Heading {},
+    Action {},
+    Briefing {},
+    Objective {},
+    Instruction {},
+    Interface {},
+    Aftermath {},
+    Outcome {},
+    Transition {},
+    Note {},
+}
+impl Part {
+    pub fn kind(&self) -> &'static str {
+        match self.content {
+            Content::Beat { .. } => "beat",
+            Content::Screen { .. } => "screen",
+            Content::Slot { .. } => "slot",
+            Content::Success { .. } => "success",
+            Content::Failure { .. } => "failure",
+            Content::Paragraph { .. } => "paragraph",
+            Content::Heading { .. } => "heading",
+            Content::Action { .. } => "action",
+            Content::Line { .. } => "line",
+            Content::Panel { .. } => "panel",
+            Content::Image { .. } => "image",
+            Content::Briefing { .. } => "briefing",
+            Content::Objective { .. } => "objective",
+            Content::Instruction { .. } => "instruction",
+            Content::Interface { .. } => "interface",
+            Content::Aftermath { .. } => "aftermath",
+            Content::Option { .. } => "option",
+            Content::Optional { .. } => "optional",
+            Content::Outcome { .. } => "outcome",
+            Content::Transition { .. } => "transition",
+            Content::Note { .. } => "note",
+        }
+    }
+    pub fn speaker(&self) -> &str {
+        match &self.content {
+            Content::Line { speaker, .. } => speaker,
+            _ => "",
+        }
+    }
+    pub fn direction(&self) -> &str {
+        match &self.content {
+            Content::Line { direction, .. } => direction,
+            _ => "",
+        }
+    }
+    pub fn caption(&self) -> &str {
+        match &self.content {
+            Content::Image { caption, .. }
+            | Content::Panel { caption, .. }
+            | Content::Option { caption }
+            | Content::Optional { caption } => caption,
+            _ => "",
+        }
+    }
+    pub fn art(&self) -> &str {
+        match &self.content {
+            Content::Image { art, .. } | Content::Panel { art, .. } => art,
+            _ => "",
+        }
+    }
+    pub fn crop(&self) -> &[i32] {
+        match &self.content {
+            Content::Image { crop, .. } | Content::Panel { crop, .. } => crop,
+            _ => &[],
+        }
+    }
+    pub fn balloons(&self) -> &[Balloon] {
+        match &self.content {
+            Content::Panel { balloons, .. } => balloons,
+            _ => &[],
+        }
+    }
+    pub fn dimensions(&self) -> (i32, i32) {
+        match &self.content {
+            Content::Panel { span, height, .. } => (*span, *height),
+            _ => (0, 0),
+        }
+    }
+    pub fn event(&self) -> &str {
+        match &self.content {
+            Content::Beat { event, .. } => event,
+            _ => "",
+        }
+    }
+    pub fn destination(&self) -> &str {
+        match &self.content {
+            Content::Slot { destination, .. } | Content::Beat { destination, .. } => destination,
+            _ => "",
+        }
+    }
+    pub fn passages(&self) -> &[String] {
+        match &self.content {
+            Content::Slot { passages, .. } | Content::Beat { passages, .. } => passages,
+            _ => &[],
+        }
+    }
+}
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Link {
     pub verb: String,
     pub target: String,
     #[serde(default)]
     pub detail: String,
 }
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     pub aliases: String,
@@ -56,7 +207,7 @@ pub struct Profile {
     pub voice: String,
     pub era: String,
 }
-#[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Page {
     pub id: String,
@@ -69,15 +220,12 @@ pub struct Page {
     pub subject: String,
     /// A deleted library entry. Lines that name it keep the name.
     pub removed: bool,
-    #[sqlx(skip)]
     pub profile: Option<Profile>,
     pub scopes: Vec<String>,
-    #[sqlx(skip)]
     pub parts: Vec<Part>,
-    #[sqlx(skip)]
     pub links: Vec<Link>,
 }
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Place {
     pub id: String,
@@ -92,44 +240,188 @@ pub struct Book {
     pub library: Vec<Page>,
 }
 pub const PLANS: &[&str] = &["Arc", "Thread", "Event", "Experience"];
-pub const TYPES: &[&str] = &[
-    "Sequence",
-    "Scene",
-    "Dialogue",
-    "Prose",
-    "Mission",
-    "Tutorial",
-    "Comic",
-    "Illustration",
-    "Choice",
-    "Dossier",
-    "Lore",
-    "Interface",
-    "Outline",
+#[derive(Serialize)]
+pub struct Format {
+    pub kind: &'static str,
+    pub layout: &'static str,
+    pub parts: &'static [&'static str],
+}
+const fn format(
+    kind: &'static str,
+    layout: &'static str,
+    parts: &'static [&'static str],
+) -> Format {
+    Format {
+        kind,
+        layout,
+        parts,
+    }
+}
+pub const FORMATS: &[Format] = &[
+    format(
+        "Scene",
+        "Screenplay with headings, action and speech",
+        &[
+            "line",
+            "action",
+            "heading",
+            "transition",
+            "paragraph",
+            "image",
+            "option",
+            "outcome",
+            "note",
+        ],
+    ),
+    format(
+        "Dialogue",
+        "Conversation with speakers and delivery directions",
+        &[
+            "line",
+            "action",
+            "heading",
+            "transition",
+            "option",
+            "outcome",
+            "note",
+        ],
+    ),
+    format(
+        "Interlude",
+        "Illustrated break with a location heading, narration and dialogue",
+        &[
+            "heading",
+            "image",
+            "paragraph",
+            "action",
+            "line",
+            "transition",
+            "outcome",
+            "note",
+        ],
+    ),
+    format(
+        "Comic",
+        "Panel grid with artwork, captions and movable speech balloons",
+        &["panel", "note"],
+    ),
+    format(
+        "Mission briefing",
+        "Location, situation, objectives and player instructions before play",
+        &[
+            "heading",
+            "briefing",
+            "objective",
+            "optional",
+            "instruction",
+            "image",
+            "note",
+        ],
+    ),
+    format(
+        "Mission",
+        "Stages of play, linked scenes, radio lines, goals and alternate endings",
+        &[
+            "briefing",
+            "objective",
+            "optional",
+            "line",
+            "action",
+            "instruction",
+            "interface",
+            "success",
+            "failure",
+            "aftermath",
+            "option",
+            "outcome",
+            "slot",
+            "screen",
+            "note",
+        ],
+    ),
+    format(
+        "Choice",
+        "Decision with selectable answers and their consequences",
+        &["option", "paragraph", "line", "action", "outcome", "note"],
+    ),
+    format(
+        "Prose",
+        "Formatted prose with illustrations",
+        &["paragraph", "heading", "line", "action", "image", "note"],
+    ),
+    format(
+        "Tutorial",
+        "Player instructions and interface prompts",
+        &[
+            "instruction",
+            "heading",
+            "paragraph",
+            "image",
+            "interface",
+            "note",
+        ],
+    ),
+    format(
+        "Interface",
+        "Title screen, menu and in-game text",
+        &["interface", "heading", "paragraph", "image", "note"],
+    ),
+    format(
+        "Illustration",
+        "Picture with an art brief and audience caption",
+        &["image", "heading", "paragraph", "note"],
+    ),
+    format(
+        "Outline",
+        "Section headings and planning text",
+        &["heading", "paragraph", "note"],
+    ),
+    format(
+        "Dossier",
+        "Character journal reveal, with subject set to a character ID",
+        &["heading", "paragraph", "image", "line", "action", "note"],
+    ),
+    format(
+        "Lore",
+        "World journal reveal, with subject set to a library ID",
+        &["heading", "paragraph", "image", "line", "action", "note"],
+    ),
+    format("Sequence", "Section containing nested placements", &[]),
 ];
-pub const BLOCKS: &[&str] = &[
-    "beat",
-    "screen",
-    "slot",
-    "success",
-    "failure",
-    "paragraph",
-    "heading",
-    "action",
-    "line",
-    "panel",
-    "image",
-    "briefing",
-    "objective",
-    "instruction",
-    "interface",
-    "aftermath",
-    "option",
-    "optional",
-    "outcome",
-    "transition",
-    "note",
-];
+pub fn card_kinds() -> Vec<&'static str> {
+    FORMATS.iter().map(|f| f.kind).collect()
+}
+pub fn page_kinds(kind: &str) -> Result<serde_json::Value> {
+    use serde_json::json;
+    if kind.is_empty() {
+        return Ok(json!(FORMATS));
+    }
+    let form = FORMATS
+        .iter()
+        .find(|f| f.kind == kind)
+        .ok_or_else(|| anyhow::anyhow!("Choose one of: {}", card_kinds().join(", ")))?;
+    if form.parts.is_empty() {
+        return Ok(
+            json!({"format":form,"page_fields":"Use kind and title. Nest placements under this sequence using parent."}),
+        );
+    }
+    let settings =
+        schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
+    let mut schema = json!(settings.into_generator().subschema_for::<Part>());
+    let options = schema["oneOf"]
+        .as_array_mut()
+        .expect("tagged passage schema");
+    options.retain(|v| {
+        v["properties"]["kind"]["const"]
+            .as_str()
+            .is_some_and(|s| form.parts.contains(&s))
+    });
+    Ok(
+        json!({"format":form,"page_fields":"kind, title, synopsis, notes, cover, links, parts. Keep id and version on edits. Dossier and Lore use subject.",
+ "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue.",
+ "variants":schema}),
+    )
+}
 /// Passages whose cue sets a key=value outcome: a choice the reader makes, a side
 /// goal the player may finish, and a result worked out from earlier outcomes.
 pub const SETTERS: &[&str] = &["option", "optional", "outcome"];
@@ -262,7 +554,7 @@ impl Page {
         let title = self.title.clone();
         let mut ids = HashSet::new();
         for (i, p) in self.parts.iter_mut().enumerate() {
-            let at = format!("Passage {} ({}) in {title}", i + 1, p.kind);
+            let at = format!("Passage {} ({}) in {title}", i + 1, p.kind());
             if p.id.is_empty() {
                 p.id = uid()
             }
@@ -272,31 +564,22 @@ impl Page {
                 p.id
             );
             ensure!(
-                BLOCKS.contains(&p.kind.as_str()),
-                "{at} has an unknown kind. Use one of: {}",
-                BLOCKS.join(", ")
-            );
-            ensure!(
-                rect(&p.crop),
+                rect(p.crop()),
                 "{at} has the crop {:?}. Use [left, top, width, height] in percent within the picture.",
-                p.crop
+                p.crop()
             );
             check_guard(&p.guard, &at)?;
             ensure!(
-                (0..=6).contains(&p.span) && (0..=4).contains(&p.height),
+                (0..=6).contains(&p.dimensions().0) && (0..=4).contains(&p.dimensions().1),
                 "{at} needs a span from 1 to 6 and a height from 1 to 4"
             );
             ensure!(
-                p.kind == "panel" || p.balloons.is_empty(),
-                "{at} cannot hold balloons. Only a panel can."
-            );
-            ensure!(
-                p.balloons.iter().all(|l| !l.body.trim().is_empty()
+                p.balloons().iter().all(|l| !l.body.trim().is_empty()
                     && (0..=100).contains(&l.x)
                     && (0..=100).contains(&l.y)),
                 "{at} needs text in each balloon, and x and y from 0 to 100"
             );
-            if SETTERS.contains(&p.kind.as_str()) {
+            if SETTERS.contains(&p.kind()) {
                 ensure!(
                     !p.body.trim().is_empty()
                         && condition(&p.cue)
@@ -305,24 +588,14 @@ impl Page {
                     "{at} needs a label in body and one key=value outcome in cue"
                 );
             }
-            if p.kind == "line" {
+            if p.kind() == "line" {
                 ensure!(
-                    !p.speaker.is_empty(),
+                    !p.speaker().is_empty(),
                     "{at} needs a speaker, the ID of a character"
                 );
             }
         }
         Ok(())
-    }
-    pub fn applies(&self, product: &str, context: &[String]) -> bool {
-        self.scopes.iter().any(|g| {
-            g == "*"
-                || (!g.trim().is_empty()
-                    && g.split_whitespace().all(|v| {
-                        v.strip_prefix("product=")
-                            .map_or_else(|| context.iter().any(|x| x == v), |id| id == product)
-                    }))
-        })
     }
     /// Whether an entry holds every word of a search.
     pub fn matches(&self, query: &str) -> bool {
@@ -339,7 +612,7 @@ impl Page {
         ];
         text.extend(self.links.iter().map(|l| l.detail.as_str()));
         for p in &self.parts {
-            text.extend([p.body.as_str(), &p.caption]);
+            text.extend([p.body.as_str(), p.caption()]);
         }
         let held = words(&text.join(" "));
         self.id == query.trim() || words(query).iter().all(|w| held.contains(w))
@@ -350,15 +623,15 @@ impl Page {
             return format!("the link \"{}\" in {}", l.verb, self.title);
         }
         let part = self.parts.iter().position(|p| {
-            p.speaker == id
+            p.speaker() == id
                 || p.refs.iter().any(|r| r == id)
-                || p.balloons.iter().any(|l| l.speaker == id)
+                || p.balloons().iter().any(|l| l.speaker == id)
         });
         match part {
             Some(i) => format!(
                 "passage {} ({}) in {}",
                 i + 1,
-                self.parts[i].kind,
+                self.parts[i].kind(),
                 self.title
             ),
             None => format!("the subject of {}", self.title),
@@ -374,12 +647,12 @@ impl Page {
                     .iter()
                     .map(String::as_str)
                     .chain(
-                        p.balloons
+                        p.balloons()
                             .iter()
                             .filter(|l| !l.speaker.is_empty())
                             .map(|l| l.speaker.as_str()),
                     )
-                    .chain((!p.speaker.is_empty()).then_some(p.speaker.as_str()))
+                    .chain((!p.speaker().is_empty()).then_some(p.speaker()))
             }))
     }
 }
@@ -428,11 +701,11 @@ impl Book {
             shown.insert(&place.id);
             let mut stage = true;
             for p in self.page(&place.page).map_or(&[][..], |p| &p.parts) {
-                if p.kind == "screen" {
+                if p.kind() == "screen" {
                     stage = active(&p.guard, &known);
                 }
                 let key = p.cue.split_inclusive('=').next().unwrap_or_default();
-                if p.kind == "outcome"
+                if p.kind() == "outcome"
                     && stage
                     && active(&p.guard, &known)
                     && !known.iter().any(|t| t.starts_with(key))
@@ -453,13 +726,8 @@ impl Book {
             .collect();
         for p in self.pages.iter().filter(|p| touched.contains(&p.id)) {
             for (i, b) in p.parts.iter().enumerate() {
-                let at = format!("Passage {} ({}) in {}", i + 1, b.kind, p.title);
+                let at = format!("Passage {} ({}) in {}", i + 1, b.kind(), p.title);
                 found.extend(unmet(&set, &b.guard, &at));
-                if !b.caption.trim().is_empty()
-                    && !matches!(b.kind.as_str(), "panel" | "image" | "option" | "optional")
-                {
-                    found.push(format!("{at} has a caption, which readers only see on pictures, options and optional goals."));
-                }
             }
         }
         found
@@ -481,28 +749,6 @@ impl Book {
             .map(String::from)
             .collect();
         self.library.retain(|p| !p.removed || used.contains(&p.id));
-    }
-    pub fn scope(&mut self, product: &str, context: &[String]) {
-        let mut keep: HashSet<&str> = self
-            .library
-            .iter()
-            .filter(|p| p.applies(product, context))
-            .map(|p| p.id.as_str())
-            .chain(self.pages.iter().flat_map(Page::references))
-            .collect();
-        loop {
-            let n = keep.len();
-            for p in &self.library {
-                if keep.contains(p.id.as_str()) {
-                    keep.extend(p.references());
-                }
-            }
-            if keep.len() == n {
-                break;
-            }
-        }
-        let keep: HashSet<String> = keep.into_iter().map(String::from).collect();
-        self.library.retain(|p| keep.contains(&p.id));
     }
     // Require depth-first order so a sequence always moves as a complete subtree.
     pub fn validate(&self) -> Result<()> {
@@ -532,11 +778,11 @@ impl Book {
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
             ensure!(
-                p.plan() || TYPES.contains(&p.kind.as_str()),
+                p.plan() || FORMATS.iter().any(|f| f.kind == p.kind),
                 "{} has the unknown card kind \"{}\". Use one of: {}, {}",
                 p.title,
                 p.kind,
-                TYPES.join(", "),
+                card_kinds().join(", "),
                 PLANS.join(", ")
             );
             ensure!(
@@ -565,17 +811,17 @@ impl Book {
             self.check_composition(p)?;
             for b in &p.parts {
                 ensure!(
-                    b.balloons.iter().all(
+                    b.balloons().iter().all(
                         |l| l.speaker.is_empty() || lib[l.speaker.as_str()].kind == "Character"
                     ),
                     "A balloon in {} is spoken by an entry that is not a character",
                     p.title
                 );
-                if !b.speaker.is_empty() {
+                if !b.speaker().is_empty() {
                     ensure!(
-                        lib[b.speaker.as_str()].kind == "Character",
+                        lib[b.speaker()].kind == "Character",
                         "{} in {} is not a character, so cannot speak",
-                        lib[b.speaker.as_str()].title,
+                        lib[b.speaker()].title,
                         p.title
                     );
                 }
@@ -584,47 +830,52 @@ impl Book {
         Ok(())
     }
     fn check_composition(&self, page: &Page) -> Result<()> {
+        let format = FORMATS.iter().find(|f| f.kind == page.kind);
         let mut screen = false;
         for b in &page.parts {
             let ok = match page.kind.as_str() {
-                "Experience" => b.kind == "screen" || (screen && b.kind == "slot"),
-                "Event" | "Thread" | "Arc" => b.kind == "beat",
-                "Mission" => b.kind != "beat",
-                _ => !matches!(b.kind.as_str(), "screen" | "beat" | "slot"),
+                "Experience" => b.kind() == "screen" || (screen && b.kind() == "slot"),
+                "Event" | "Thread" | "Arc" => b.kind() == "beat",
+                _ => format.is_some_and(|f| f.parts.contains(&b.kind())),
             };
             ensure!(
                 ok,
-                "Check {} in {}. Start each experience with a screen.",
-                b.kind,
-                page.title
+                "Check {} in {}. {}",
+                b.kind(),
+                page.title,
+                format
+                    .map(|f| format!("{} accepts: {}", f.kind, f.parts.join(", ")))
+                    .unwrap_or_else(|| {
+                        "Start each experience with a screen. Story plans use beats.".into()
+                    })
             );
-            screen |= b.kind == "screen";
+            screen |= b.kind() == "screen";
             ensure!(
-                b.event.is_empty()
-                    || (b.kind == "beat"
+                b.event().is_empty()
+                    || (b.kind() == "beat"
                         && self
                             .pages
                             .iter()
-                            .any(|p| p.kind == "Event" && p.id == b.event && p.id != page.id)),
+                            .any(|p| p.kind == "Event" && p.id == b.event() && p.id != page.id)),
                 "Choose an event in this edition"
             );
-            if b.destination.is_empty() {
+            if b.destination().is_empty() {
                 ensure!(
-                    b.kind != "slot" && b.passages.is_empty(),
+                    b.kind() != "slot" && b.passages().is_empty(),
                     "Choose a source in {}",
                     page.title
                 );
                 continue;
             }
             ensure!(
-                matches!(b.kind.as_str(), "beat" | "slot"),
+                matches!(b.kind(), "beat" | "slot"),
                 "Link a beat or a screen source"
             );
-            let Some(place) = self.order.iter().find(|p| p.id == b.destination) else {
+            let Some(place) = self.order.iter().find(|p| p.id == b.destination()) else {
                 bail!(
                     "Relink {}: {} is not a placement on this storyboard",
                     page.title,
-                    b.destination
+                    b.destination()
                 )
             };
             let source = self.page(&place.page)?;
@@ -633,7 +884,7 @@ impl Book {
                 "A mission can include scenes and passages from other cards"
             );
             ensure!(
-                b.passages
+                b.passages()
                     .iter()
                     .all(|id| source.parts.iter().any(|p| &p.id == id)),
                 "Relink the selected passages in {} before removing them",
@@ -657,10 +908,10 @@ impl Book {
     fn set(&self) -> BTreeSet<String> {
         let mut known = BTreeSet::new();
         for b in self.pages.iter().flat_map(|p| &p.parts) {
-            if SETTERS.contains(&b.kind.as_str()) {
+            if SETTERS.contains(&b.kind()) {
                 known.insert(b.cue.clone());
             }
-            if matches!(b.kind.as_str(), "success" | "failure") {
+            if matches!(b.kind(), "success" | "failure") {
                 known.extend(["result=failure".into(), "result=success".into()]);
             }
         }
@@ -760,7 +1011,14 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let mut part = Part::default();
+        let mut part = Part {
+            id: String::new(),
+            guard: String::new(),
+            refs: vec![],
+            cue: String::new(),
+            body: String::new(),
+            content: Content::Action {},
+        };
         if let Some(s) = row.strip_prefix('@') {
             let Some((cue, line)) = s.split_once(':') else {
                 bail!("Use @Character (direction): speech")
@@ -795,15 +1053,15 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            part.speaker = found[0].id.clone();
-            part.direction = direction.trim().into();
+            part.content = Content::Line {
+                speaker: found[0].id.clone(),
+                direction: direction.trim().into(),
+            };
             part.body = line.trim().into();
-            part.kind = "line".into();
         } else if let Some(title) = row.strip_prefix("# ") {
-            part.kind = "heading".into();
+            part.content = Content::Heading {};
             part.body = title.into();
         } else {
-            part.kind = "action".into();
             part.body = row.into();
         }
         parts.push(part);
@@ -838,25 +1096,6 @@ mod tests {
         assert_eq!(b.visible(&["sea=high".into()]).len(), 4);
     }
     #[test]
-    fn library_closure_retains_linked_only_entries_and_terminates_on_cycles() {
-        let entry = |id: &str, other: &str| Page {
-            id: id.into(),
-            links: vec![Link {
-                verb: "knows".into(),
-                target: other.into(),
-                detail: String::new(),
-            }],
-            ..Page::default()
-        };
-        let mut b = Book {
-            pages: vec![entry("prologue", "a")],
-            library: vec![entry("a", "b"), entry("b", "a"), entry("c", "a")],
-            ..Book::default()
-        };
-        b.scope("novel", &[]);
-        assert_eq!(b.library.len(), 2);
-    }
-    #[test]
     fn a_script_without_a_cast_says_so() {
         let error = script("@Pip: Hm.", &[]).unwrap_err().to_string();
         assert!(error.contains("no characters yet"), "{error}");
@@ -886,10 +1125,12 @@ mod tests {
     #[test]
     fn outcomes_follow_from_the_route_in_story_order() {
         let outcome = |cue: &str, guard: &str| Part {
-            kind: "outcome".into(),
+            content: Content::Outcome {},
+            id: String::new(),
+            body: String::new(),
+            refs: vec![],
             cue: cue.into(),
             guard: guard.into(),
-            ..Part::default()
         };
         let b = Book {
             pages: vec![Page {
@@ -915,10 +1156,7 @@ mod tests {
     fn search_finds_whole_words() {
         let entry = |body: &str| Page {
             title: "Sela".into(),
-            parts: vec![Part {
-                body: body.into(),
-                ..Part::default()
-            }],
+            parts: script(body, &[]).unwrap(),
             ..Page::default()
         };
         assert!(entry("Calls her Pip.").matches("sela pip"));

@@ -94,18 +94,15 @@ async fn update_manuscript(db: &mut Db, a: &Value) -> Result<Value> {
 }
 // Knowledge that belongs to a world as a whole, or to everything for "general".
 async fn knowledge(db: &mut Db, id: &str) -> Result<Book> {
-    let context = if id == "general" {
-        vec![]
-    } else {
+    let mut scopes = vec!["*".to_string()];
+    if id != "general" {
         find(db, id).await?;
-        vec![format!("world={id}")]
-    };
-    let mut b = Book {
-        library: library(db).await?,
+        scopes.push(format!("world={id}"))
+    }
+    Ok(Book {
+        library: scoped(db, &scopes, &[]).await?,
         ..Default::default()
-    };
-    b.scope("", &context);
-    Ok(b)
+    })
 }
 /// Library entries that match a request, whole or as summaries.
 pub fn entries(library: &[Page], a: &Value) -> Value {
@@ -139,6 +136,20 @@ async fn read(db: &mut Db, a: &Value) -> Result<Value> {
     .await?;
     Ok(json!({"world":world,"manuscripts":manuscripts,"library":entries(&book.library, a)}))
 }
+pub fn guide_scope(p: &Page, product: &str, world: &str) -> Option<(u8, &'static str)> {
+    if p.kind != GUIDE || p.removed {
+        return None;
+    }
+    if p.scopes.iter().any(|g| g == "*") {
+        Some((2, "general"))
+    } else if p.scopes.contains(&format!("product={product}")) {
+        Some((0, "manuscript"))
+    } else if p.scopes.contains(&format!("world={world}")) {
+        Some((1, "world"))
+    } else {
+        None
+    }
+}
 // Writers author guides as library entries. The nearest advice comes first, so a
 // manuscript's own guide is read before the general one it refines.
 async fn guides(db: &mut Db, a: &Value) -> Result<Value> {
@@ -147,42 +158,32 @@ async fn guides(db: &mut Db, a: &Value) -> Result<Value> {
         (knowledge(db, id).await?, String::new(), id.to_string())
     } else {
         let e = edition(db, s(a, "edition")).await?;
-        (book(db, &e, 0).await?, e.product, e.world)
-    };
-    let level = |p: &Page| {
-        if p.scopes.iter().any(|g| g == "*") {
-            (2, "general")
-        } else if p.applies(&product, &[]) {
-            (0, "manuscript")
-        } else if p.applies("", &[format!("world={world}")]) {
-            (1, "world")
-        } else {
-            (2, "shared")
-        }
+        (book(db, &e).await?, e.product, e.world)
     };
     let mut found: Vec<_> = b
         .library
         .iter()
-        .filter(|p| p.kind == GUIDE && !p.removed && p.matches(s(a, "query")))
-        .map(|p| {
+        .filter_map(|p| guide_scope(p, &product, &world).map(|scope| (p, scope)))
+        .filter(|(p, _)| p.matches(s(a, "query")))
+        .map(|(p, scope)| {
             let text = p
                 .parts
                 .iter()
-                .filter(|x| x.kind != "note" && !x.body.trim().is_empty())
-                .map(|x| match x.kind.as_str() {
+                .filter(|x| x.kind() != "note" && !x.body.trim().is_empty())
+                .map(|x| match x.kind() {
                     "heading" => format!("## {}", x.body),
                     _ => x.body.clone(),
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            (p, text)
+            (p, scope, text)
         })
         .collect();
-    found.sort_by_key(|(p, _)| (level(p).0, p.title.to_lowercase()));
+    found.sort_by_key(|(p, scope, _)| (scope.0, p.title.to_lowercase()));
     Ok(json!(
         found
             .iter()
-            .map(|(p, text)| json!({"id":p.id,"version":p.version,"title":p.title,"use_when":p.synopsis,"applies_to":level(p).1,"text":text}))
+            .map(|(p,scope, text)| json!({"id":p.id,"version":p.version,"title":p.title,"use_when":p.synopsis,"applies_to":scope.1,"text":text}))
             .collect::<Vec<_>>()
     ))
 }

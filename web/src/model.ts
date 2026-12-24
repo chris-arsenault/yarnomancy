@@ -45,7 +45,7 @@ export type Edition = {
   head: number;
   product: string;
   title: string;
-  context: string[];
+
   name: string;
   frozen: boolean;
   world: string;
@@ -56,8 +56,7 @@ export type World = { id: string; title: string; removed: boolean };
 export type Catalog = {
   worlds: World[];
   editions: Edition[];
-  cards: string[];
-  blocks: string[];
+  formats: { kind: string; layout: string; parts: string[] }[];
   kinds: string[];
   relations: { name: string; source: string | null; target: string | null }[];
 };
@@ -70,7 +69,7 @@ export type Finding = {
   through: string;
   quote: string;
   round: string;
-  revision: number;
+
   reference_version?: number;
   status: string;
   region: number[];
@@ -78,39 +77,41 @@ export type Finding = {
     id: number;
     author: string;
     body: string;
-    addressed: number | null;
   }[];
 };
+export type Selection =
+  | Edition
+  | {
+      world: string;
+      world_title: string;
+      product?: never;
+      title?: never;
+      name?: never;
+      frozen?: never;
+    };
 export type State = {
-  edition: Edition;
+  key: string;
+  selection: Selection;
   book: Book;
-  at: number;
   findings: Finding[];
 };
-export type Revision = {
-  id: number;
-  basis: number | null;
-  author: string;
-  summary: string;
-  created: string;
-};
 export type Args = Record<string, unknown>;
-export type Command = (name: string, args: Args) => Promise<boolean>;
+
 // getRandomValues also works over HTTP on a private LAN.
 export const id = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
     n.toString(16).padStart(2, "0"),
   ).join("");
-export const block = (kind: string, body = ""): Block => ({
-  id: id(),
+const emptyBlock: Block = {
+  id: "",
   destination: "",
   passages: [],
   event: "",
   span: 0,
   height: 0,
   balloons: [],
-  kind,
-  body,
+  kind: "",
+  body: "",
   speaker: "",
   direction: "",
   caption: "",
@@ -119,6 +120,30 @@ export const block = (kind: string, body = ""): Block => ({
   art: "",
   crop: [],
   refs: [],
+};
+export const block = (kind: string, body = ""): Block => ({
+  ...emptyBlock,
+  id: id(),
+  kind,
+  body,
+});
+// Only the editing controls need defaults for fields absent from this variant.
+export const fromWire = (p: Page): Page => ({
+  ...p,
+  parts: p.parts.map((b) => ({ ...emptyBlock, ...b })),
+});
+export const toWire = (p: Page) => ({
+  ...p,
+  parts: p.parts.map((b) =>
+    Object.fromEntries(
+      Object.entries(b).filter(
+        ([k, v]) =>
+          k === "id" ||
+          k === "kind" ||
+          (v !== "" && v !== 0 && (!Array.isArray(v) || v.length)),
+      ),
+    ),
+  ),
 });
 export const GUIDE = "Writing guide";
 export const page = (kind: string, title = ""): Page => ({
@@ -129,7 +154,7 @@ export const page = (kind: string, title = ""): Page => ({
   notes: "",
   synopsis: "",
   cover: "",
-  scopes: ["*"],
+  scopes: [],
   links: [],
   parts: [],
   removed: false,
@@ -231,10 +256,7 @@ export async function api<T>(name: string, args: Args = {}): Promise<T> {
   const response = await request("/api/" + name, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...args,
-      author: localStorage.getItem("author") || "Writer",
-    }),
+    body: JSON.stringify(args),
   });
   if (response.status === 401) {
     throw Error("Sign in to open this studio.");

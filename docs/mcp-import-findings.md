@@ -5,6 +5,10 @@ using only the MCP endpoint on the dev server (port 26004). No Yarnomancy source
 Severity: **high** changes what can be represented, **medium** costs time or risks mistakes,
 **low** is wording.
 
+## Changes since the import
+
+This log records the original import. The current studio edits drafts in place, compares named editions and uses explicit scopes on `write_reference` for sharing. See [the authoring guide](../AUTHORING.md) for the current tools and page layouts.
+
 ## Fixes
 
 Findings 2 to 20 were fixed on the same day. Finding 1 needs no change: call the HTTP endpoint directly. Homeomorph was then saved again without the workarounds the log

@@ -18,7 +18,7 @@ A writing studio for illustrated and interactive stories. A manuscript takes pla
 | --- | --- |
 | `src/main.rs` | Startup, HTTP routes, account check, operation dispatch |
 | `src/tools.rs` | MCP tool catalog and JSON-RPC |
-| `src/model.rs` · `src/store.rs` | Records, validation, revisions and queries |
+| `src/model.rs` · `src/store.rs` | Page layouts, validation, editions and queries |
 | `src/composition.rs` · `src/reference.rs` · `src/review.rs` · `src/world.rs` | Story structure, library, comments and art, worlds and guides |
 | `web/src/query.ts` · `web/src/merge.ts` | Server data and merging of concurrent edits |
 | `web/src/store.ts` · `web/src/studio.tsx` · `web/src/ui.tsx` | Editor state, workbench and shared controls |
@@ -31,9 +31,9 @@ A writing studio for illustrated and interactive stories. A manuscript takes pla
 - **Hosting:** CloudFront and S3 serve `web/dist`. The shared ALB validates tokens and forwards `/api/*`, `/assets/*` and `/mcp` to one Rust Lambda. PostgreSQL is the shared RDS, over TLS verified against `certs/`.
 - **One set of operations:** `/api/<operation>` and MCP tools both go through `run` in `src/main.rs`, so the workbench and agents cannot drift apart.
 - **Axum on Lambda:** the guide prefers plain `lambda_http`. This project keeps Axum because the same router is also the long-running LAN server, and the tests exercise it there.
-- **Revisions:** each save writes a new revision with its author. Frozen editions never change. Deletes are marked, not erased.
+- **Editions** store current pages in place. Only an explicit branch or freeze creates a version. Frozen editions pin their library.
 - **Art:** private S3 with short-lived signed URLs when hosted, PostgreSQL locally.
-- **Queries:** SQL through sqlx, in a transaction per operation. Writes take one advisory lock.
+- **Queries:** SQL through sqlx, in a transaction per operation. Independent edition edits lock their edition row. Shared library and catalog changes take the studio lock exclusively.
 
 ## Commands
 

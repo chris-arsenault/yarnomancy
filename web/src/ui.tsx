@@ -46,6 +46,8 @@ const glyphs: Record<string, LucideIcon> = {
   Dialogue: MessagesSquare,
   Sequence: FolderOpen,
   Comic: PanelsTopLeft,
+  Interlude: BookOpen,
+  "Mission briefing": ListChecks,
   Mission: ListChecks,
   Choice: Signpost,
   Prose: BookOpen,

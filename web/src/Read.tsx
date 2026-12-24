@@ -95,7 +95,8 @@ export function Read() {
   const [route, setRoute] = useState<string[]>([]);
   const [at, setAt] = useState(0);
   const top = useRef<HTMLDivElement>(null);
-  const { id: edition, head } = state!.edition;
+  const edition = state!.key;
+  const head = "head" in state!.selection ? state!.selection.head : 0;
   const reading = useQuery(
     readingQuery(edition, head, plan?.id || "", route, store.flush),
   );

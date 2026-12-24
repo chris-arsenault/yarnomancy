@@ -10,6 +10,7 @@ import {
   joinWays,
   move,
   page,
+  planKinds,
   placement,
   setters,
   splitLinks,
@@ -23,7 +24,7 @@ import {
   type Place,
   type Way,
 } from "./model";
-import { store, useStudio, line } from "./store";
+import { catalogNow, store, useStudio, line } from "./store";
 import { cardName, Icon, Item, Pick, pop } from "./ui";
 import { focusOn } from "./Text";
 
@@ -61,7 +62,7 @@ type Ui = {
   draft?: Draft;
   filter: "" | "open" | "ready" | "done";
   drawer: boolean;
-  since: number;
+
   back: View;
 };
 export const useUi = create<Ui>()(() => ({
@@ -78,14 +79,14 @@ export const useUi = create<Ui>()(() => ({
   comment: "",
   filter: "",
   drawer: false,
-  since: 0,
+
   back: "Storyboard",
 }));
 export const getUi = useUi.getState;
 export function setUi(change: Partial<Ui>) {
   useUi.setState(change);
   const ui = getUi();
-  const e = useStudio.getState().state?.edition.id;
+  const e = useStudio.getState().state?.key;
   if (e && ui.view !== "Compare")
     localStorage.setItem(
       "where/" + e,
@@ -107,7 +108,7 @@ export function restore(edition: string) {
     // An unreadable position only means starting at the storyboard.
   }
   scrolls.clear();
-  const at = useStudio.getState().state?.edition;
+  const at = useStudio.getState().state?.selection;
   setUi({
     // Without a manuscript there is only knowledge to show.
     view: at?.product ? "Storyboard" : "World",
@@ -124,7 +125,7 @@ export function restore(edition: string) {
     draft: undefined,
     filter: "",
     drawer: false,
-    since: 0,
+
     ...was,
     // A world opens on its own page, with its manuscripts.
     ...(at && !at.product && at.world !== "general"
@@ -210,7 +211,7 @@ export const shelfOf = (p: Page): Shelf =>
 export type Level = "manuscript" | "world" | "general";
 // Entries can also arrive because something here refers to them.
 export function levelOf(p: Page): Level | "linked" {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   if (p.scopes.includes("*")) return "general";
   if (e.product && p.scopes.includes("product=" + e.product))
     return "manuscript";
@@ -219,7 +220,7 @@ export function levelOf(p: Page): Level | "linked" {
 }
 // The levels that apply here, from the nearest out.
 export function levels(): Level[] {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   return [
     ...(e.product ? (["manuscript"] as const) : []),
     ...(e.world === "general" ? [] : (["world"] as const)),
@@ -227,9 +228,9 @@ export function levels(): Level[] {
   ];
 }
 export function levelName(level: Level) {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   return {
-    manuscript: e.title,
+    manuscript: e.title || "",
     world: "All of " + e.world_title,
     general: "Everywhere",
   }[level];
@@ -250,12 +251,12 @@ export const onShelf = (b: Book, shelf: Shelf, level?: Level | "linked") =>
 // Cast belongs to the manuscript and the rest to its world, unless someone
 // adds to another level.
 export function levelFor(kind: string): Level {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   if (e.world === "general") return "general";
   return kind === "Character" && e.product ? "manuscript" : "world";
 }
 export function scopeAt(level: Level): string {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   return level === "general"
     ? "*"
     : level === "manuscript"
@@ -277,10 +278,9 @@ export function openFinding(f: Finding) {
     b.order.find((o) => o.id === f.placement) ||
     b.order.find((o) => o.page === f.page);
   if (at) jump(at.id, f.part, f.id, true);
-  else go("Compare", { since: f.revision, comment: f.id });
+  else setUi({ comment: f.id });
 }
-export const isPlan = (p: Page) =>
-  ["Arc", "Thread", "Event", "Experience"].includes(p.kind);
+export const isPlan = (p: Page) => planKinds.includes(p.kind);
 export const live = (f: Finding) => f.status === "open" || f.status === "ready";
 
 /* People */
@@ -448,15 +448,15 @@ export function pickScene(
     </>,
   );
 }
-export const cardKinds = [
-  "Scene",
-  "Dialogue",
-  "Comic",
-  "Mission",
-  "Choice",
-  "Prose",
-];
-export const moreKinds = ["Tutorial", "Interface", "Illustration", "Outline"];
+export function cardKinds(current?: Page) {
+  return catalogNow()
+    .formats.filter(
+      (f) =>
+        !["Sequence", "Dossier", "Lore"].includes(f.kind) &&
+        (!current || current.parts.every((b) => f.parts.includes(b.kind))),
+    )
+    .map((f) => f.kind);
+}
 export const optionCue = () => {
   const n = id().slice(0, 8);
   return "choice-" + n + "=" + n;
@@ -475,6 +475,15 @@ export function starter(kind: string): Block[] {
       return [block("heading"), block("action")];
     case "Dialogue":
       return [who ? line(who) : block("action")];
+    case "Interlude":
+      return [block("heading"), block("image"), block("paragraph")];
+    case "Mission briefing":
+      return [
+        block("heading"),
+        block("briefing"),
+        block("objective"),
+        block("instruction"),
+      ];
     case "Comic":
       return [4, 2, 2, 4].map(panel);
     case "Mission":
@@ -537,9 +546,11 @@ export function rename(place: string) {
 }
 export function KindMenu({
   choose,
+  current,
   act,
 }: {
   choose: (kind: string) => void;
+  current?: Page;
   act?: boolean;
 }) {
   const row = (k: string) => (
@@ -549,9 +560,7 @@ export function KindMenu({
   );
   return (
     <>
-      {cardKinds.map(row)}
-      <hr />
-      {moreKinds.map(row)}
+      {cardKinds(current).map(row)}
       {act && (
         <>
           <hr />

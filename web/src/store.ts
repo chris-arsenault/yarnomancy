@@ -4,6 +4,9 @@ import {
   api,
   block,
   insert,
+  fromWire,
+  toWire,
+  planKinds as plans,
   type Block,
   type Book,
   type Catalog,
@@ -12,7 +15,7 @@ import {
   type State,
 } from "./model";
 import { catalogQuery, client, editionQuery, load, worldKey } from "./query";
-import { clean, mergeOrder, mergePage, plans, same, unlink } from "./merge";
+import { clean, mergeOrder, mergePage, same, unlink } from "./merge";
 
 // One undoable step. Pages missing from `before` were created by the step.
 type Step = {
@@ -30,7 +33,18 @@ export type Change = {
   order?: Place[];
   drop?: string[];
 };
+// Only edited pages need merge bases. Keep the save tokens of entries
+// moved to another scope so Undo can bring them back.
+const newDraft = () => ({
+  touched: new Map<string, Page | undefined>(),
+  orderBase: undefined as Place[] | undefined,
+  dropped: new Set<string>(),
+  versions: new Map<string, number>(),
+});
 export type Snap = {
+  draft: ReturnType<typeof newDraft>;
+  past: Step[];
+  future: Step[];
   state?: State;
   loading: boolean;
   // When the server was last asked for other people’s work. Saving is not asking.
@@ -40,8 +54,6 @@ export type Snap = {
   said: string;
   // A way back, shown beside what was said.
   offer?: { said: string; label: string; run: () => void };
-  undo: string;
-  redo: string;
   conflicts: Record<string, Block>;
 };
 export function whereToOpen(cat: Catalog, key?: string | null): string {
@@ -61,33 +73,32 @@ export const useStudio = create<Snap>()(() => ({
   dirty: false,
   error: "",
   said: "",
-  undo: "",
-  redo: "",
+  draft: newDraft(),
+  past: [],
+  future: [],
   conflicts: {},
 }));
 const snap = useStudio.getState;
-// The last version the server is known to have. Edits are merged against it.
-let server: State | undefined;
-const touched = new Set<string>();
-let orderTouched = false;
-const dropped = new Set<string>();
-let past: Step[] = [];
-let future: Step[] = [];
+function confirmed() {
+  const key = snap().state?.key;
+  return key ? client.getQueryData(editionQuery(key).queryKey) : undefined;
+}
+function touch(id: string) {
+  const { touched } = snap().draft;
+  if (!touched.has(id)) touched.set(id, known(id));
+}
 let timer = 0;
 let stash = 0;
 let active: Promise<void> | undefined;
-// Entries moved out of this world or manuscript leave the library, but undo
-// can still bring them back.
-const versions = new Map<string, number>();
-
 const book = () => snap().state!.book;
-const pending = () => !!touched.size || orderTouched || !!dropped.size;
+function pending() {
+  const { touched, orderBase, dropped } = snap().draft;
+  return !!touched.size || !!orderBase || !!dropped.size;
+}
 function set(change: Partial<Snap>) {
   useStudio.setState({
     ...change,
     dirty: pending(),
-    undo: past.at(-1)?.label || "",
-    redo: future.at(-1)?.label || "",
   });
 }
 function page(id: string) {
@@ -115,7 +126,7 @@ function clearError() {
 }
 
 async function open(id?: string) {
-  if (server) await flush();
+  if (snap().state) await flush();
   if (pending()) return;
   set({ loading: true, error: "" });
   try {
@@ -127,12 +138,12 @@ async function open(id?: string) {
       : undefined;
     if (state) {
       localStorage.setItem("edition", at);
-      localStorage.setItem("last/" + state.edition.world, at);
+      localStorage.setItem("last/" + state.selection.world, at);
     }
-    server = state;
-    past = [];
-    future = [];
     set({
+      draft: newDraft(),
+      past: [],
+      future: [],
       state,
       loading: false,
       checked: Date.now(),
@@ -150,7 +161,9 @@ const catalog = () => client.fetchQuery({ ...catalogQuery, staleTime: 0 });
 
 function edit(label: string, change: Change, key = "") {
   const s = snap().state;
-  if (!s || s.edition.frozen) return;
+  if (!s || s.selection.frozen) return;
+  const { past, draft } = snap();
+  const { dropped, touched } = draft;
   const last = past.at(-1);
   const now = Date.now();
   const join = !!key && last?.key === key && now - last.time < 1200;
@@ -190,7 +203,7 @@ function edit(label: string, change: Change, key = "") {
       );
     step.after.set(p.id, p);
     if (lib.includes(p)) step.library.add(p.id);
-    touched.add(p.id);
+    touch(p.id);
     dropped.delete(p.id);
   }
   for (const p of s.book.pages)
@@ -205,15 +218,18 @@ function edit(label: string, change: Change, key = "") {
       before: step.order?.before || s.book.order,
       after: change.order,
     };
-    orderTouched = true;
+    draft.orderBase ??= s.book.order;
   }
-  if (!join) past = [...past.slice(-199), step];
-  future = [];
-  set({ state: { ...s, book: next }, said: key ? "" : label });
+  set({
+    past: join ? past : [...past.slice(-199), step],
+    future: [],
+    state: { ...s, book: next },
+    said: key ? "" : label,
+  });
   later();
 }
 function known(id: string) {
-  const b = server?.book;
+  const b = confirmed()?.book;
   return (
     b?.pages.find((p) => p.id === id) || b?.library.find((p) => p.id === id)
   );
@@ -297,15 +313,17 @@ function travel(from: Step[], to: Step[], back: boolean) {
   from.pop();
   to.push(step);
   edit(step.label, { pages, library, drop, order: step.order && order });
-  past = back ? from : to;
-  future = back ? to : from;
-  set({ said: (back ? "Undid: " : "Redid: ") + step.label });
+  set({
+    past: back ? from : to,
+    future: back ? to : from,
+    said: (back ? "Undid: " : "Redid: ") + step.label,
+  });
 }
-const undo = () => travel([...past], [...future], true);
-const redo = () => travel([...future], [...past], false);
+const undo = () => travel([...snap().past], [...snap().future], true);
+const redo = () => travel([...snap().future], [...snap().past], false);
 
 function draftKey() {
-  return "unsaved/" + server?.edition.id;
+  return "unsaved/" + snap().state?.key;
 }
 function later() {
   clearTimeout(timer);
@@ -315,19 +333,21 @@ function later() {
 }
 // Keep unsent writing on this computer until the server has it.
 const keep = () => {
-  if (!server || !snap().state) return;
+  if (!snap().state) return;
   if (!pending()) return localStorage.removeItem(draftKey());
-  const pairs = [...touched].flatMap((id) => {
+  const { touched, dropped, orderBase } = snap().draft;
+  const pairs = [...touched].flatMap(([id, base]) => {
     const mine = page(id);
-    return mine ? [{ base: known(id), mine }] : [];
+    return mine ? [{ base, mine }] : [];
   });
   try {
     localStorage.setItem(
       draftKey(),
       JSON.stringify({
         pairs,
-        order: orderTouched && {
-          base: server.book.order,
+        drop: [...dropped],
+        order: orderBase && {
+          base: orderBase,
           mine: book().order,
         },
       }),
@@ -339,11 +359,12 @@ const keep = () => {
 function recover() {
   const text = localStorage.getItem(draftKey());
   const { state } = snap();
-  if (!text || !state || state.edition.frozen) return;
+  if (!text || !state || state.selection.frozen) return;
   try {
     const draft = JSON.parse(text) as {
       pairs: { base?: Page; mine: Page }[];
-      order: false | { base: Place[]; mine: Place[] };
+      drop?: string[];
+      order?: { base: Place[]; mine: Place[] };
     };
     const b = book();
     const order = draft.order
@@ -358,7 +379,12 @@ function recover() {
         library.push(value);
       else pages.push(value);
     }
-    edit("Recovered unsaved writing", { pages, library, order });
+    edit("Recovered unsaved writing", {
+      pages,
+      library,
+      order,
+      drop: draft.drop,
+    });
   } catch {
     localStorage.removeItem(draftKey());
   }
@@ -367,7 +393,7 @@ function recover() {
 async function flush() {
   clearTimeout(timer);
   while (active) await active;
-  if (!pending() || !server) return;
+  if (!pending() || !snap().state) return;
   active = send().finally(() => {
     active = undefined;
   });
@@ -393,7 +419,7 @@ const saver = new MutationObserver(client, {
 // The cache holds what the server has, so a poll only reports news. A poll that
 // began before this would bring back older writing, so drop it.
 async function remember(state: State, updatedAt: number) {
-  const { queryKey } = editionQuery(state.edition.id);
+  const { queryKey } = editionQuery(state.key);
   await client.cancelQueries({ queryKey });
   return client.setQueryData(queryKey, state, { updatedAt })!;
 }
@@ -401,7 +427,6 @@ async function send() {
   set({ error: "" });
   try {
     await saver.mutate();
-    server = await remember(server!, snap().checked);
   } catch (x) {
     fail(x);
     // Connection failures heal by themselves. Refusals need an edit first.
@@ -409,133 +434,121 @@ async function send() {
       timer = window.setTimeout(() => void flush(), 8000);
   }
 }
+type Receipt = { id: string; version: number };
 async function push() {
-  const edition = server!.edition.id;
-  const stamp = (p: Page) => ({
-    ...clean(p),
-    version: known(p.id)?.version || versions.get(p.id) || 0,
-  });
-  const settle = (sent: Page, version: number) => {
-    const now = page(sent.id);
-    if (now === sent) touched.delete(sent.id);
-    versions.set(sent.id, version);
-    const kept = { ...sent, version };
-    const put = (list: Page[]) =>
-      list.some((p) => p.id === sent.id)
-        ? list.map((p) => (p.id === sent.id ? kept : p))
-        : [...list, kept];
-    const lib = book().library.some((p) => p.id === sent.id);
-    const b = server!.book;
-    server = {
-      ...server!,
-      book: lib
-        ? { ...b, library: put(b.library) }
-        : { ...b, pages: put(b.pages) },
-    };
-  };
-  const sending = [...touched].flatMap((id) => page(id) || []);
-  for (const p of sending.filter((p) => book().library.includes(p))) {
-    const saved = await api<Page>("write_reference", { page: stamp(p) });
-    settle(p, saved.version);
-  }
-  const pages = sending.filter(
-    (p) => book().pages.some((x) => x.id === p.id) && !dropped.has(p.id),
-  );
-  const order = orderTouched ? book().order : undefined;
-  if (pages.length || order) {
-    const saved = await api<{ head: number; order: Place[] }>(
-      "arrange_storyboard",
-      {
-        edition,
-        expected: server!.edition.head,
-        pages: pages.map(stamp),
-        order,
-        summary: pages.length
-          ? pages
-              .slice(0, 3)
-              .map((p) => p.title || "Untitled")
-              .join(", ")
-          : past.at(-1)?.label || "Arranged the storyboard",
-      },
-    );
-    for (const p of pages) settle(p, saved.head);
-    if (order === book().order) orderTouched = false;
-    advance(saved.head, saved.order);
-  }
-  for (const id of dropped) {
-    const saved = await api<{ head: number; order: Place[] }>("remove_plan", {
-      edition,
-      expected: server!.edition.head,
-      page_id: id,
-    }).catch((x) => {
-      if (/Select a story/.test(String(x))) return undefined;
-      throw x;
+  const draft = snap().draft;
+  const { touched, dropped, versions } = draft;
+  const base = confirmed()!;
+  const local = snap().state!;
+  const sending = [...touched.keys()].flatMap((id) => page(id) ?? []);
+  const cards = sending.filter((p) => local.book.pages.includes(p));
+  const library = sending.filter((p) => local.book.library.includes(p));
+  const order = draft.orderBase ? local.book.order : undefined;
+  const drop = [...dropped];
+  const stamp = (p: Page) =>
+    toWire({
+      ...clean(p),
+      version:
+        touched.get(p.id)?.version ??
+        (library.includes(p) ? versions.get(p.id) : 0) ??
+        0,
     });
-    if (saved) advance(saved.head, saved.order);
-    dropped.delete(id);
-  }
-  // Adopt saved versions, but leave anything typed during the save alone.
-  const s = snap().state!;
-  const adopt = (p: Page) => (touched.has(p.id) ? p : known(p.id) || p);
-  set({
-    state: {
-      ...s,
-      edition: server!.edition,
-      book: {
-        ...s.book,
-        pages: s.book.pages.map(adopt),
-        library: s.book.library.map(adopt),
-      },
-    },
-  });
-  const missing = server!.book.order.some(
-    (o) => !server!.book.pages.some((p) => p.id === o.page),
-  );
-  if (missing) await pull();
-}
-function advance(head: number, order: Place[]) {
-  const v = server!;
-  server = {
-    ...v,
-    at: head,
-    edition: { ...v.edition, head },
-    book: {
-      ...v.book,
+  const references = library.map(stamp);
+  let selection = base.selection,
+    placements = base.book.order;
+  let pages: Page[] = [],
+    entries: Receipt[] = [];
+  if (cards.length || order || drop.length) {
+    if (!("head" in local.selection)) throw Error("Select a manuscript.");
+    const saved = await api<{
+      head: number;
+      order: Place[];
+      pages: Page[];
+      references?: Receipt[];
+    }>("arrange_storyboard", {
+      edition: base.key,
+      expected: local.selection.head,
+      pages: cards.map(stamp),
       order,
-      pages: v.book.pages.filter(
-        (p) =>
-          (plans.includes(p.kind) && !dropped.has(p.id)) ||
-          order.some((o) => o.page === p.id),
-      ),
+      remove_plans: drop,
+      references: references.length ? references : undefined,
+    });
+    selection = { ...local.selection, head: saved.head };
+    placements = saved.order;
+    pages = saved.pages.map(fromWire);
+    entries = saved.references ?? [];
+  } else if (references.length) {
+    entries = (
+      await api<{ entries: Receipt[] }>("write_reference", {
+        pages: references,
+      })
+    ).entries;
+  }
+  const savedLibrary = library.map((p) => {
+    const version = entries.find((e) => e.id === p.id)!.version;
+    versions.set(p.id, version);
+    return { ...clean(p), version };
+  });
+  const fresh = await remember(
+    {
+      ...base,
+      selection,
+      book: replace(base.book, pages, savedLibrary, placements, drop),
     },
-  };
+    snap().checked,
+  );
+  // A keystroke or undo during this request belongs to the next save.
+  for (const p of sending) {
+    if (page(p.id) === p) touched.delete(p.id);
+    else if (page(p.id)) touched.set(p.id, known(p.id));
+    else if (plans.includes(p.kind)) dropped.add(p.id);
+  }
+  for (const id of drop) {
+    dropped.delete(id);
+    if (touched.has(id)) touched.set(id, undefined);
+  }
+  if (order === book().order) draft.orderBase = undefined;
+  else if (draft.orderBase) draft.orderBase = placements;
+  absorb(fresh);
+  if (
+    placements.some((o) => !fresh.book.pages.some((p) => p.id === o.page)) ||
+    library.some(
+      (p) =>
+        !same(p.scopes, base.book.library.find((x) => x.id === p.id)?.scopes),
+    )
+  )
+    await pull();
 }
 async function pull() {
   const checked = Date.now();
-  absorb(await remember(await load(server!.edition.id), checked));
+  absorb(await remember(await load(snap().state!.key), checked));
   set({ checked });
 }
 function absorb(fresh: State) {
-  const was = server!,
-    local = snap().state!;
+  const draft = snap().draft;
+  const { touched, dropped, orderBase } = draft;
+  const local = snap().state!;
   const conflicts = { ...snap().conflicts };
-  const combine = (theirs: Page[], old: Page[], mine: Page[]) => {
+  const combine = (theirs: Page[], mine: Page[]) => {
     const out = theirs.map((t) => {
       const m = mine.find((p) => p.id === t.id);
-      if (!m) return t;
-      if (!touched.has(t.id)) return m.version === t.version ? m : t;
-      const base = old.find((p) => p.id === t.id);
+      if (!m || !touched.has(t.id)) return t;
+      const base = touched.get(t.id);
       if (!base || base.version === t.version) return m;
+      touched.set(t.id, t);
       return mergePage(base, m, t, (id, other) => (conflicts[id] = other));
     });
     for (const m of mine)
-      if (touched.has(m.id) && !theirs.some((t) => t.id === m.id)) out.push(m);
+      if (touched.has(m.id) && !theirs.some((t) => t.id === m.id)) {
+        if (mine === local.book.pages) touched.set(m.id, undefined);
+        out.push(m);
+      }
     return out;
   };
-  let order = orderTouched
-    ? mergeOrder(was.book.order, local.book.order, fresh.book.order)
+  let order = orderBase
+    ? mergeOrder(orderBase, local.book.order, fresh.book.order)
     : fresh.book.order;
-  const pages = combine(fresh.book.pages, was.book.pages, local.book.pages);
+  const pages = combine(fresh.book.pages, local.book.pages);
   // Someone removed a card that has unsent writing here. Put it back.
   for (const p of pages)
     if (!plans.includes(p.kind) && !order.some((o) => o.page === p.id)) {
@@ -543,7 +556,7 @@ function absorb(fresh: State) {
       if (!old || !touched.has(p.id)) continue;
       const parent = order.some((o) => o.id === old.parent) ? old.parent : "";
       order = insert(order, [old], parent);
-      orderTouched = true;
+      draft.orderBase = fresh.book.order;
     }
   let book: Book = {
     order,
@@ -552,25 +565,25 @@ function absorb(fresh: State) {
         !dropped.has(p.id) &&
         (plans.includes(p.kind) || order.some((o) => o.page === p.id)),
     ),
-    library: combine(fresh.book.library, was.book.library, local.book.library),
+    library: combine(fresh.book.library, local.book.library),
   };
-  server = fresh;
+  if (orderBase) draft.orderBase = fresh.book.order;
   if (pending()) {
     const fixed = unlink(book);
-    fixed.forEach((p) => touched.add(p.id));
+    fixed.forEach((p) => touch(p.id));
     book = replace(book, fixed, [], order);
   }
   set({ state: { ...fresh, book }, conflicts });
 }
 // Take in what a poll found. A save in progress reads the server itself.
 function receive(fresh: State, checked: number) {
-  if (active || fresh.edition.id !== server?.edition.id) return;
-  if (fresh !== server) absorb(fresh);
+  if (active || fresh.key !== snap().state?.key) return;
+  if (fresh !== snap().state) absorb(fresh);
   set({ checked });
 }
 // Show something that was just changed outside the autosave.
 async function refresh() {
-  if (server) await pull();
+  if (snap().state) await pull();
 }
 function settleConflict(page: string, id: string, theirs: boolean) {
   const other = snap().conflicts[id];
@@ -583,12 +596,15 @@ function settleConflict(page: string, id: string, theirs: boolean) {
 async function call<T>(op: string, args: Record<string, unknown> = {}) {
   await flush();
   if (pending()) throw Error("Save your writing first.");
-  const ask = () =>
-    api<T>(op, {
-      edition: server!.edition.id,
-      expected: server!.edition.head,
-      ...args,
-    });
+  const ask = () => {
+    const selection = snap().state?.selection;
+    return api<T>(
+      op,
+      selection && "head" in selection
+        ? { edition: selection.id, expected: selection.head, ...args }
+        : args,
+    );
+  };
   try {
     return await ask().catch(async (x) => {
       // Someone saved since the last poll. Show their version and try again.
@@ -602,7 +618,10 @@ async function call<T>(op: string, args: Record<string, unknown> = {}) {
   }
 }
 async function discuss(op: string, args: Record<string, unknown>) {
-  const out = await call<{ finding: string; last: number }>(op, args);
+  const out = await call<{ finding: string; last: number }>(op, {
+    ...args,
+    author: localStorage.getItem("author") || "Writer",
+  });
   await pull();
   return out;
 }

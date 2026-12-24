@@ -7,7 +7,10 @@ import {
   api,
   type Catalog,
   type Page,
-  type Revision,
+  fromWire,
+  type Edition,
+  type Book,
+  type Finding,
   type Screen,
   type State,
   type World,
@@ -29,32 +32,34 @@ export const client = new QueryClient({
   },
 });
 
-// A world can be open without a manuscript. It behaves like an edition that has
-// knowledge but no scenes, under the ID "world/ID".
 export const worldKey = (id: string) => "world/" + id;
-export async function load(id: string): Promise<State> {
-  if (!id.startsWith(worldKey("")))
-    return api<State>("read_edition", { edition: id });
-  const world = id.slice(worldKey("").length);
-  const found = await api<{ world: World; library: Page[] }>("read_world", {
-    world,
-  });
+export async function load(key: string): Promise<State> {
+  if (key.startsWith(worldKey(""))) {
+    const { world, library } = await api<{ world: World; library: Page[] }>(
+      "read_world",
+      { world: key.slice(worldKey("").length) },
+    );
+    return {
+      key,
+      selection: { world: world.id, world_title: world.title },
+      book: { pages: [], order: [], library: library.map(fromWire) },
+      findings: [],
+    };
+  }
+  const { edition, book, findings } = await api<{
+    edition: Edition;
+    book: Book;
+    findings: Finding[];
+  }>("read_edition", { edition: key });
   return {
-    edition: {
-      id,
-      head: 0,
-      product: "",
-      title: "",
-      name: "",
-      context: [],
-      frozen: false,
-      removed: false,
-      world,
-      world_title: found.world.title,
+    key,
+    selection: edition,
+    book: {
+      order: book.order,
+      pages: book.pages.map(fromWire),
+      library: book.library.map(fromWire),
     },
-    book: { order: [], pages: [], library: found.library },
-    at: 0,
-    findings: [],
+    findings,
   };
 }
 
@@ -64,16 +69,6 @@ export const catalogQuery = queryOptions({
 });
 export const editionQuery = (id: string) =>
   queryOptions({ queryKey: ["edition", id], queryFn: () => load(id) });
-export const historyQuery = (edition: string, head: number) =>
-  queryOptions({
-    queryKey: ["history", edition, head],
-    queryFn: () => api<Revision[]>("read_history", { edition }),
-  });
-export const revisionQuery = (edition: string, at: number) =>
-  queryOptions({
-    queryKey: ["revision", edition, at],
-    queryFn: () => api<State>("read_edition", { edition, at }),
-  });
 export const readingQuery = (
   edition: string,
   head: number,
@@ -92,6 +87,6 @@ export const readingQuery = (
   });
 export const libraryQuery = queryOptions({
   queryKey: ["library"],
-  queryFn: () => api<Page[]>("read_library"),
+  queryFn: async () => (await api<Page[]>("read_library")).map(fromWire),
   staleTime: 0,
 });

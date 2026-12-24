@@ -1,6 +1,6 @@
 # Writing over MCP
 
-This guide is also the `read_manual` tool, whole or one section at a time with `topic`. Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manuscripts, editions, library vocabulary, card kinds and passage types. Use the IDs returned by your studio in place of the placeholders below.
+This guide is also the `read_manual` tool, whole or one section at a time with `topic`. Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manuscripts, editions, library vocabulary and card layouts. Use the IDs returned by your studio in place of the placeholders below.
 
 ## Choose the world and manuscript
 
@@ -16,13 +16,13 @@ Every library entry says where it applies in `scopes`:
 
 Reading with an `edition` returns only what applies to it, plus anything it refers to. Use `read_world` for what a whole world shares. A save warns when an entry links to one in another world, unless the link is `inspired by`.
 
-Empty fields are left out of every response. Send back only the fields you use.
+Story responses omit empty fields. Send back only the fields you use.
 
 ## Choose IDs and save things together
 
-IDs may use letters, digits, dots, dashes and underscores, up to 100 characters. Choose your own for anything new, or leave them out to have them assigned. Your own let new things refer to each other in one save, and make an import repeatable. A new item has no `version`. A revision sends back the version you read.
+IDs may use letters, digits, dots, dashes and underscores, up to 100 characters. Choose your own for anything new, or leave them out to have them assigned. Your own let new things refer to each other in one save, and make an import repeatable. A new item has no `version`. For an edit, send back the version you read.
 
-`arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and the complete `order`, all or nothing. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
+`arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and optionally a replacement `order` and plan IDs in remove_plans, all or nothing. Omit order when only the writing changes. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
 
 A save returns the new `head`, the card it saved, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy. A save of several cards lists only their IDs and versions. Read one with `prepare_scene` for its passage IDs.
 
@@ -43,6 +43,17 @@ Every tool that works on a story takes a manuscript ID as `manuscript`, meaning 
 Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
 Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides and review findings. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
+
+## Choose a page layout
+
+Call `read_page_kinds` to list layouts. Supply the exact kind to see the available passage fields for one layout. Each page has a title and kind. Each passage in parts has its own kind. Keep their IDs when editing. The workbench uses the same choices.
+
+- Dialogue pairs lines with speakers and delivery directions, with action between them.
+- Interlude lays out an illustrated break with a heading, image and narrative paragraphs.
+- Mission briefing separates location, briefing, objectives, optional goals and instructions. Mission covers the play itself, including triggered dialogue, outcomes and endings.
+- Comic lays out panels with art, captions, crops and balloons.
+- Choice holds the prompt, answers, consequences and hidden results.
+- Dossier and Lore reveal journal material. Interface and Tutorial hold player-facing labels and instructions.
 
 ## Write a complete scene
 
@@ -102,9 +113,9 @@ Reading tools take a `route`, a list with one term for each choice made, each op
 
 Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. It includes everything before that point. Use `within` for one act alone. For a blind reading, give a fresh chat client the edition, stopping placement ID and route. Have it use only `read_experience` and `read_art` with each panel's crop. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
 
-The chat client can submit a review with `comment_on_story`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
+The chat client can submit a review with `comment_on_story`. For comments on a library entry, include its current version as `reference_version`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
 
-Retrieve comments with `read_review_findings`. Supply `manuscript`, or leave it out for every manuscript, and set `status` to `open` for those still to address. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, how you dealt with it in `body`, status `resolved` and the saved revision as `addressed`. Do not repeat the new wording. Use `rejected` for a comment that will not be done, and `ready` only when someone asked to check it themselves. Anyone can reopen it.
+Retrieve comments with `read_review_findings`. Supply `manuscript`, or leave it out for every manuscript, and set `status` to `open` for those still to address. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, how you dealt with it in `body`, status `resolved`. Do not repeat the new wording. Use `rejected` for a comment that will not be done, and `ready` only when someone asked to check it themselves. Anyone can reopen it.
 
 ## Characters, world and lore
 
@@ -130,7 +141,7 @@ Create named objects with `write_reference`. A character’s page ID survives ch
 
 Call `read_character` with `edition` and `id` to read that character’s exchanges in order. Use the returned head, placement’s page ID and a complete dialogue part with `revise_passage`. For a world entry, use `read_world_entry` to inspect its links in both directions and where the manuscript uses it. World entries accept `profile.era` and `profile.aliases`. Link a Lore article to its subject with the relationship `about`. Use `define_kind` and `define_relationship` for setting-specific vocabulary.
 
-For a reader-facing entry use `write_card` with kind `Dossier` and the character ID in `subject`, or kind `Lore` with a world entry ID in `subject`. Place the card at the reveal. Use `read_journal` with the same edition, route and stopping placement as `read_experience` to check what the reader knows. A reference comment uses `page_id` and `reference_version` with `comment_on_story`. Retrieve the reviewed text via `reference_revision` with `id` and `reference_version`.
+For a reader-facing entry use `write_card` with kind `Dossier` and the character ID in `subject`, or kind `Lore` with a world entry ID in `subject`. Place the card at the reveal. Use `read_journal` with the same edition, route and stopping placement as `read_experience` to check what the reader knows. A reference comment uses `page_id` and `reference_version` with `comment_on_story`.
 
 To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. PUT the exact bytes to the returned URL within five minutes using only the signed URL. Pass the returned stage ID to `upload_art` as `stage` to validate and store the image. A hosted `read_art` can return a smaller JPEG for review.
 
@@ -164,8 +175,14 @@ Give a fresh review client only the edition ID, Experience ID, stopping screen I
 
 For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body.
 
-## Review a revision
+## Name a version
 
-Use `compare_exchange` with `edition`, `page_id`, `part_id`, optional `through` and the earlier edition revision in `at`. The response includes the selected range in both versions, the cast and neighboring passages. Replace the complete page in one `write_card` call when revising several lines together.
+Autosave updates the open draft in place. The numbers in `head` and `version` guard against conflicting edits. Keep the latest ones for the next save.
 
-Set `scopes` to `["product=MANUSCRIPT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. To share an entry with every manuscript in its world, inspect `review_canon` with the entry ID and the `world`, then call `promote_reference` with the same world, the entry's version as `reference_version` and the returned `versions`. That also shares what it links to. Leave out `world` to share it with every world.
+Use `freeze_milestone` with edition, expected and name to preserve the text, storyboard, plans and library exactly as they are. Use `branch_edition` with the same fields to create an independent working copy that uses live shared knowledge. Choose either source from `studio`. When there are several working editions, name the one to edit by its edition ID.
+
+Compare a passage or range with `compare_exchange` using edition, other (the other edition ID), page_id, part_id and optionally through.
+
+## Share knowledge
+
+Use `write_reference` with the entry, its version and its complete scopes list. Include each world or manuscript that should share it. Use ["*"] alone for everywhere. An entry linked from another one keeps its own scope and appears as linked material. To share several entries directly, send them together in pages.

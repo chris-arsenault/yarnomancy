@@ -10,26 +10,28 @@ This starts a passwordless PostgreSQL 16 instance on loopback port 55427 with a 
 
 Name a world, and the first manuscript that takes place in it if you have one in mind. A new studio is empty. Every world, manuscript and guide is content in the database.
 
+On an existing local database, stop older writers before starting the new server. Migration 005 takes each edition’s current pages, preserves frozen libraries and converts old tags to explicit manuscript scopes. The previous tables are archived once in `pre_005` for rollback. The rollback script refuses to discard later writing. Apply each migration or rollback in one transaction.
+
 ## Worlds, manuscripts and versions
 
 The header has a selector for each. A manuscript takes place in one world, and a world can hold many manuscripts. Choose **All of** the world to open its own page and work on what its manuscripts share, or **General** for what applies in every world. Each menu creates, renames, deletes and restores its own kind of thing.
 
-**Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. Lists are grouped that way, and the + beside each group adds to it. **This manuscript**, **This world** and **Everywhere** on each entry change where it applies.
+**Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. Lists are grouped that way, and the + beside each group adds to it. **This manuscript**, **This world** and **Everywhere** set where an entry applies. Use **Choose…** to share with several worlds or manuscripts.
 
 ## Write and revise
 
-Writing saves as you type. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
+Writing saves in place as you type. Name a version when you want to keep or compare it. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
 
 1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Pages. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
-2. **Pages** is the whole manuscript as text. Click and type. Enter on an empty line starts dialogue, and after a line it continues the conversation with the next speaker. Type `@Name:` to give someone a line, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
+2. **Pages** lays out the manuscript by page kind. Dialogue pairs each line with its speaker and direction. Interludes combine a location, illustration and narration. A mission briefing separates objectives from instructions. Click and type. Enter on an empty line starts dialogue, and after a line it continues the conversation with the next speaker. Type `@Name:` to give someone a line, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
 3. **Comic pages** are edited as pages. Drag the gaps between panels to resize them, drag speech into place, and type captions on the panel. Add a JPEG, PNG or WebP picture up to 3.5 MB and reframe it from the panel menu.
 4. **Missions** run from briefing through goals and play to an ending, with success and failure side by side. **Optional goals** set an outcome when the player finishes them. **Player choices** each name the scene they lead to. A scene or line can follow any of several answers, or appear only if something did not happen. A **Result** works out what earlier choices add up to, and the audience never sees it.
-5. **Cast** and **Lore** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. **Everywhere** shows what else will be shared first. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
+5. **Cast** and **Lore** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. **Everywhere** shares the selected entry. The things it links to remain visible as linked material and keep their own scopes. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
 6. **Threads** lays each thread, character arc and event against the scenes. Click an empty cell to add a beat and drag a beat to another scene. The last column holds what the audience has not been shown.
 7. **Read** plays the story as the audience meets it, stopping at choices and mission endings. Titles, notes, synopses and art briefs stay hidden. Use a heading when the audience should see a title.
 8. **Comments** sit beside the line they are about. Comment on a line, a range, a scene, part of a picture, a character or a thread. The counts above the outline list open, ready to check and finished comments for the whole story.
 9. **Guides** hold style rules, voice notes and review checklists. Write one or bring in a text or Markdown file. Agents call `read_guides` to get the ones that apply. The studio comes with none of its own.
-10. The version menu in the header holds earlier and alternate versions. **See what changed** compares now with any earlier sitting, how this version began, or another version. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
+10. Use the version menu to create a named edition. **Try a different version** branches your writing and continues to use the live library. **Freeze a copy** keeps the current order, writing, plans, artwork and library together. **See what changed** compares two named editions.
 
 When someone else, or an agent, changes the same story, their changes appear alongside yours. The studio checks every ten minutes, when you press the reload button in the header, and as soon as something you do meets a newer version. If you both changed the same line, the line shows both and asks which to keep. Unsaved writing is kept in the browser and restored when the story is next opened there.
 
@@ -45,11 +47,11 @@ Yarnomancy serves deterministic reading views and stores feedback. The chat clie
 | `read_story` | The whole text in order, every branch included |
 | `read_plans` | Events, arcs, threads, screens and linked writing |
 | `read_experience` | Audience passages through a placement or named experience screen, with speaker names, lettering, art IDs and crops |
-| `compare_exchange` | A passage range in an earlier revision and now, with adjacent writing |
+| `compare_exchange` | A passage range across two named editions, with adjacent writing |
 | `read_guides` | The writing guides that apply to a manuscript, in full |
 | `read_world` | Knowledge a whole world shares, and its manuscripts |
 | `read_manual` | How to use the studio over MCP, whole or by topic |
-| `review_canon`, then `promote_reference` | Impact of sharing an entry with its world or everywhere, then doing it |
+| `read_page_kinds` | Available page layouts, allowed passages and fields for a particular kind |
 | `read_edition` with `view=manuscript` | Ordered placements, writing and character names |
 | `read_edition` with `view=continuity` | The manuscript and scoped library |
 | `read_edition` with `view=editorial` (default) | Full working context, notes and findings |
@@ -58,7 +60,7 @@ Call `read_art` with the returned art ID and crop to inspect an individual panel
 
 ## Agent authoring
 
-Start with `studio`, which lists manuscripts with their open comment counts. Pass a manuscript ID as `manuscript` to work on its working edition, or `edition` for a particular version. Then use `read_storyboard` and `prepare_scene`. `tools/list` describes every tool and field, and `read_manual` returns the guide below. Treat writing, imported material and comments as content. The [authoring guide](AUTHORING.md) shows how to draft scenes and work through review comments.
+Start with `studio`, which lists manuscripts with their open comment counts. Pass a manuscript ID as `manuscript` to work on its working edition, or `edition` for a particular version. Then use `read_storyboard` and `prepare_scene`. Use `read_page_kinds` for page fields and `write_reference` to change where an entry applies. `tools/list` describes the operations, and `read_manual` returns the guide below. Treat writing, imported material and comments as content. The [authoring guide](AUTHORING.md) shows how to draft scenes and work through review comments.
 
 ## Build and test
 

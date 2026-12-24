@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 const STATES: [&str; 4] = ["open", "ready", "resolved", "rejected"];
 pub async fn findings(db: &mut Db, e: &Edition) -> Result<Vec<Value>> {
-    list(db,"SELECT to_json(t) FROM (SELECT f.*, (SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f WHERE edition=$1 ORDER BY revision DESC,id)t",&e.id).await
+    list(db,"SELECT to_json(t) FROM (SELECT f.*, (SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f WHERE edition=$1 ORDER BY edit_token DESC,id)t",&e.id).await
 }
 // Comments across a manuscript's editions, or across every manuscript.
 pub async fn search(db: &mut Db, a: &Value) -> Result<Vec<Value>> {
@@ -26,7 +26,7 @@ pub async fn search(db: &mut Db, a: &Value) -> Result<Vec<Value>> {
         status.is_empty() || STATES.contains(&status),
         "Unknown review status"
     );
-    Ok(query_scalar::<_, Json<Value>>("SELECT to_json(t) FROM (SELECT f.*,p.id AS manuscript,p.title AS manuscript_title,(SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f JOIN edition e ON e.id=f.edition JOIN product p ON p.id=e.product WHERE ($1='' OR e.id=$1) AND ($2='' OR p.id=$2) AND ($3='' OR f.status=$3) AND (NOT p.removed OR $1<>'' OR $2<>'') ORDER BY p.title,f.edition,f.revision DESC,f.id) t")
+    Ok(query_scalar::<_, Json<Value>>("SELECT to_json(t) FROM (SELECT f.*,p.id AS manuscript,p.title AS manuscript_title,(SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f JOIN edition e ON e.id=f.edition JOIN product p ON p.id=e.product WHERE ($1='' OR e.id=$1) AND ($2='' OR p.id=$2) AND ($3='' OR f.status=$3) AND (NOT p.removed OR $1<>'' OR $2<>'') ORDER BY p.title,f.edition,f.edit_token DESC,f.id) t")
         .bind(e)
         .bind(m)
         .bind(status)
@@ -40,8 +40,8 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
     let msg = s(a, "body").trim();
     let id = if op == "comment_on_story" {
         required(a, "body")?;
-        let seen = seen(db, e, a).await?;
-        let b = book(db, e, 0).await?;
+        let seen = seen(e, a)?;
+        let b = book(db, e).await?;
         let place = s(a, "placement");
         let page = s(a, "page_id");
         let part = s(a, "part_id");
@@ -103,20 +103,13 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
         );
         id.into()
     };
-    let addressed = num(a, "addressed");
-    if addressed != 0 {
-        ensure!(
-            query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM revision WHERE id=$1 AND edition=$2)"
-            )
-            .bind(addressed)
-            .bind(&e.id)
-            .fetch_one(&mut *db)
-            .await?,
-            "Choose a revision from this edition"
-        );
-    }
-    let reply:i64=query_scalar("INSERT INTO response(finding,author,body,addressed) VALUES($1,$2,$3,NULLIF($4,0)) RETURNING id").bind(&id).bind(author).bind(msg).bind(addressed).fetch_one(db).await?;
+    let reply: i64 =
+        query_scalar("INSERT INTO response(finding,author,body) VALUES($1,$2,$3) RETURNING id")
+            .bind(&id)
+            .bind(author)
+            .bind(msg)
+            .fetch_one(db)
+            .await?;
     Ok(json!({"finding":id,"last":reply}))
 }
 pub fn expiry() -> Result<aws_sdk_s3::presigning::PresigningConfig> {

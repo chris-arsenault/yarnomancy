@@ -68,7 +68,7 @@ export function addGuide(at: Element, level = levelFor(GUIDE)) {
 export function Guide() {
   const { state, conflicts } = useStudio();
   const u = useUi();
-  const { book, edition, findings } = state!;
+  const { book, selection: edition, findings } = state!;
   const tones = useTones(book.library);
   const all = onShelf(book, "Guides");
   const p =

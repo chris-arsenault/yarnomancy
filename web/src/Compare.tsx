@@ -1,22 +1,20 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { emphasis } from "./Text";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   GitBranch,
-  GitBranchPlus,
-  History,
   Lock,
   RotateCcw,
   X,
 } from "lucide-react";
-import { type Block, type Page, type Revision, type State } from "./model";
+import { type Block, type Page, type State } from "./model";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { same } from "./merge";
-import { historyQuery, revisionQuery } from "./query";
+import { editionQuery } from "./query";
 import { store, useCatalog, useStudio } from "./store";
-import { Art, Ask, cardName, Glyph, Icon, Item, pop } from "./ui";
+import { Art, cardName, Glyph, Icon, Item, pop } from "./ui";
 import { getUi, go, toneMap, useUi } from "./studio";
 import { kinds } from "./Passage";
 
@@ -69,42 +67,6 @@ function Words({ was, now }: { was?: string; now?: string }) {
     ),
   );
 }
-const moment = (when: string) =>
-  new Date(when).toLocaleString([], {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-// Saves close together by one person are one sitting.
-type Sitting = {
-  id: number;
-  author: string;
-  when: string;
-  about: string[];
-  agent: boolean;
-};
-function sittings(list: Revision[]): Sitting[] {
-  const out: Sitting[] = [];
-  let last = 0;
-  for (const r of [...list].reverse()) {
-    const author = r.author.split(" · ")[0];
-    const at = +new Date(r.created);
-    const now = out.at(-1);
-    if (now && now.author === author && at - last < 30 * 60e3) {
-      now.id = r.id;
-      now.when = r.created;
-      if (!now.about.includes(r.summary)) now.about.push(r.summary);
-    } else
-      out.push({
-        id: r.id,
-        author,
-        when: r.created,
-        about: [r.summary],
-        agent: /^agent|claude|codex|gpt/i.test(author),
-      });
-    last = at;
-  }
-  return out;
-}
 const text = (b?: Block) =>
   b
     ? [b.body, b.caption, ...b.balloons.map((l) => l.body)]
@@ -112,61 +74,24 @@ const text = (b?: Block) =>
         .join("\n")
     : "";
 const core = (p?: Page) => p && { ...p, version: 0 };
-const none: Revision[] = [];
+
 export function Compare() {
   const { state } = useStudio();
   const u = useUi();
-  const { edition, book } = state!;
-  const [pick, setPick] = useState(u.since);
-  const [other, setOther] = useState("");
+  const { selection: edition, book } = state!;
   const cat = useCatalog()!;
   const versions = cat.editions.filter(
-    (x) => x.product === edition.product && x.id !== edition.id,
+    (x) => x.product === edition.product && x.id !== state!.key,
   );
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => void store.flush(), []);
-  const past = useQuery({
-    ...historyQuery(edition.id, edition.head),
-    placeholderData: keepPreviousData,
-  });
-  const history = past.data || none;
-  const groups = useMemo(() => sittings(history), [history]);
-  // A comment points at an exact revision, which can sit inside a sitting.
-  const stops = useMemo(() => {
-    const list = groups.slice(0, -1);
-    // The first save is the version as it began, before anyone changed it.
-    const first = history.at(-1);
-    if (first && groups[0].id !== first.id)
-      list.push({
-        id: first.id,
-        author: first.author.split(" · ")[0],
-        when: first.created,
-        about: ["When this version began"],
-        agent: false,
-      });
-    if (u.since && !groups.some((g) => g.id === u.since)) {
-      const r = history.find((x) => x.id === u.since);
-      if (r)
-        list.push({
-          id: r.id,
-          author: r.author.split(" · ")[0],
-          when: r.created,
-          about: ["When the comment was made"],
-          agent: false,
-        });
-    }
-    return list.sort((a, b) => a.id - b.id);
-  }, [groups, history, u.since]);
-  const at = pick || stops.at(-1)?.id || 0;
-  const shown = stops.find((s) => s.id === at);
-  const then = useQuery({
-    ...revisionQuery(other || edition.id, other ? 0 : at),
-    enabled: !!(at || other),
+  const [other, setOther] = useState(versions[0]?.id || "");
+  const { data: old, error } = useQuery({
+    ...editionQuery(other),
+    enabled: !!other,
     staleTime: 0,
     placeholderData: keepPreviousData,
   });
-  const old = then.data;
-  const error = past.error || then.error;
   useEffect(() => {
     if (error) store.fail(error);
   }, [error]);
@@ -240,18 +165,13 @@ export function Compare() {
   return (
     <div className="ms cmp">
       <div className="page" ref={box}>
-        {!at && !other && history.length > 0 && (
+        {!versions.length && (
           <p className="same">
-            Nothing has been changed in this version yet.
-            {versions.length > 0 && " Choose another version to compare with."}
+            Freeze a copy or start a second version to compare your writing.
           </p>
         )}
         {old && !rows.length && !plans.length && !moved && (
-          <p className="same">
-            {other
-              ? "These two versions are the same."
-              : "Nothing has changed since then."}
-          </p>
+          <p className="same">These two versions are the same.</p>
         )}
         {moved && <p className="same">The scenes were in a different order.</p>}
         {rows.map(({ o, was, now }) => (
@@ -272,7 +192,7 @@ export function Compare() {
       </div>
       <div className="vb">
         <Glyph icon={X} tip="Close comparison  Esc" run={() => go(u.back)} />
-        {stops.length || versions.length ? (
+        {versions.length ? (
           <button
             className="quiet lead"
             onClick={(ev) =>
@@ -282,22 +202,6 @@ export function Compare() {
                 <>
                   <h4>Compare with</h4>
                   <div className="list">
-                    {[...stops].reverse().map((s) => (
-                      <Item
-                        key={s.id}
-                        icon={History}
-                        on={!other && s.id === at}
-                        run={() => {
-                          setOther("");
-                          setPick(s.id);
-                        }}
-                      >
-                        {s.about[0] === "When this version began"
-                          ? s.about[0]
-                          : s.author + ": " + s.about.slice(0, 2).join("; ")}
-                        <small>{moment(s.when)}</small>
-                      </Item>
-                    ))}
                     {versions.map((x) => (
                       <Item
                         key={x.id}
@@ -314,67 +218,15 @@ export function Compare() {
               )
             }
           >
-            Compared with{" "}
-            <b>
-              {versions.find((x) => x.id === other)?.name ||
-                (shown?.about[0] === "When this version began"
-                  ? "when this version began"
-                  : shown
-                    ? moment(shown.when)
-                    : "…")}
-            </b>
+            Compared with <b>{versions.find((x) => x.id === other)?.name}</b>
             <ChevronDown aria-hidden />
           </button>
         ) : (
           <span className="lead" />
         )}
-        <div className="tk">
-          {stops.map((s) => (
-            <button
-              key={s.id}
-              className={s.agent ? "ag" : ""}
-              aria-pressed={!other && s.id === at}
-              data-tip={
-                s.author +
-                ", " +
-                moment(s.when) +
-                ": " +
-                s.about.slice(0, 3).join("; ")
-              }
-              aria-label={s.author + ", " + new Date(s.when).toLocaleString()}
-              onClick={() => {
-                setOther("");
-                setPick(s.id);
-              }}
-            />
-          ))}
-        </div>
-        <span>Now</span>
+        <span>{edition.name}</span>
         <Glyph icon={ArrowUp} tip="Previous change" run={() => step(-1)} />
         <Glyph icon={ArrowDown} tip="Next change" run={() => step(1)} />
-        <Glyph
-          icon={GitBranchPlus}
-          tip="Start a version from this point"
-          disabled={!at || !!other}
-          run={(el) =>
-            pop(
-              el,
-              "Start a version from here",
-              <Ask
-                label="Version name"
-                go="Start"
-                done={(name) =>
-                  void store
-                    .call<{ edition: string }>("branch_edition", { name, at })
-                    .then(
-                      (x) => store.open(x.edition),
-                      () => {},
-                    )
-                }
-              />,
-            )
-          }
-        />
       </div>
     </div>
   );

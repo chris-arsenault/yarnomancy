@@ -34,6 +34,7 @@ import {
   Face,
   go,
   jump,
+  cardKinds,
   KindMenu,
   live,
   name,
@@ -67,7 +68,7 @@ const count = (p: Page) => {
     ? say(panels, "panel")
     : p.kind === "Choice"
       ? say(options, "choice")
-      : p.kind === "Mission"
+      : p.kind === "Mission" || p.kind === "Mission briefing"
         ? say(goals, "goal")
         : lines
           ? say(lines, "line")
@@ -103,7 +104,7 @@ function useDrop(drop: (id: string, target: string, after: boolean) => void) {
 export function Board() {
   const { state } = useStudio();
   const { plan } = useUi();
-  const { book, edition } = state!;
+  const { book, selection: edition } = state!;
   const plans = book.pages.filter((p) => p.kind === "Experience");
   const shown = plans.find((p) => p.id === plan);
   return (
@@ -144,10 +145,10 @@ export function Board() {
           key={shown.id}
           p={shown}
           book={book}
-          readOnly={edition.frozen}
+          readOnly={!!edition.frozen}
         />
       ) : (
-        <Story book={book} readOnly={edition.frozen} />
+        <Story book={book} readOnly={!!edition.frozen} />
       )}
     </div>
   );
@@ -194,12 +195,14 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         <p>Every scene you add shows up here in story order.</p>
         {!readOnly && (
           <div className="start">
-            {["Scene", "Dialogue", "Comic", "Mission", "Prose"].map((k) => (
-              <button key={k} onClick={() => jump(addCard(k, {}))}>
-                <Icon kind={k} />
-                {cardName(k)}
-              </button>
-            ))}
+            {cardKinds()
+              .slice(0, 8)
+              .map((k) => (
+                <button key={k} onClick={() => jump(addCard(k, {}))}>
+                  <Icon kind={k} />
+                  {cardName(k)}
+                </button>
+              ))}
           </div>
         )}
       </div>

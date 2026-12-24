@@ -48,9 +48,9 @@ import {
   type Page,
   type Place,
 } from "./model";
-import { line, store, useStudio } from "./store";
+import { catalogNow, line, store, useStudio } from "./store";
 import { Art, Ask, choosePicture, Glyph, Icon, Item, pop, Region } from "./ui";
-import { focusAfter, focusOn, Formatted, Plain, Rich, selection } from "./Text";
+import { focusAfter, focusOn, Plain, Rich, selection } from "./Text";
 import {
   addPart,
   alsoAfter,
@@ -107,37 +107,11 @@ const plain = [
   "outcome",
   "screen",
 ];
-const menus: Record<string, string[]> = {
-  Mission: [
-    "briefing",
-    "objective",
-    "optional",
-    "line",
-    "action",
-    "instruction",
-    "interface",
-    "success",
-    "failure",
-    "outcome",
-    "slot",
-    "screen",
-    "note",
-  ],
-  Choice: ["option", "paragraph", "line", "action", "outcome", "note"],
-  Prose: ["paragraph", "line", "image", "note"],
-  Entry: ["paragraph", "line", "image", "note"],
-};
-const screenplay = [
-  "line",
-  "action",
-  "heading",
-  "transition",
-  "paragraph",
-  "image",
-  "option",
-  "outcome",
-  "note",
-];
+function allowed(p: Page) {
+  return isEntry(p)
+    ? ["paragraph", "line", "action", "heading", "image", "note"]
+    : (catalogNow().formats.find((f) => f.kind === p.kind)?.parts ?? []);
+}
 const hints: Record<string, string> = {
   heading: "INT. PLACE, TIME",
   action: "What happens, or Enter for dialogue",
@@ -183,7 +157,6 @@ export function fresh(kind: string, p: Page, after: string): Block {
   if (kind === "panel") Object.assign(b, { span: 3, height: 2 });
   return b;
 }
-// Story cards can carry scopes too, so scopes do not tell them apart.
 const isEntry = (p: Page) => store.book.library.some((x) => x.id === p.id);
 export function KindList({
   p,
@@ -194,7 +167,7 @@ export function KindList({
   current?: string;
   choose: (k: string, el?: HTMLElement) => void;
 }) {
-  const list = isEntry(p) ? menus.Entry : menus[p.kind] || screenplay;
+  const list = allowed(p);
   return (
     <>
       {list.map((k) => {
@@ -256,10 +229,11 @@ function turnInto(p: string, b: Block, kind: string, el: Element) {
       p,
       b.id,
       {
+        ...next,
         kind,
-        speaker: "",
-        direction: "",
-        cue: next.cue,
+        id: b.id,
+        refs: b.refs,
+        body: b.body || next.body,
         guard: next.guard || (b.guard.startsWith("result=") ? "" : b.guard),
         ...extra,
       },
@@ -276,7 +250,13 @@ function turnInto(p: string, b: Block, kind: string, el: Element) {
       parts.findIndex((x) => x.id === b.id),
     );
   if (who) set({ speaker: who });
-  else setSpeaker(el, p, b, { kind: "line", cue: "" });
+  else
+    setSpeaker(el, p, b, {
+      ...block("line", b.body),
+      id: b.id,
+      guard: b.guard,
+      refs: b.refs,
+    });
 }
 export function setSpeaker(
   at: Element,
@@ -537,15 +517,26 @@ function onKey(e: KeyboardEvent<HTMLTextAreaElement>, p: string, b: Block) {
       !below.body
     )
       return focusOn(below.id);
-    if (b.kind === "heading" || b.kind === "transition")
-      next = block("action", rest);
-    else if (b.kind === "line")
+    if (b.kind === "heading" || b.kind === "transition") {
+      const menu = allowed(store.page(p)!);
+      next = block(
+        menu.includes("action")
+          ? "action"
+          : menu.includes("briefing")
+            ? "briefing"
+            : "paragraph",
+        rest,
+      );
+    } else if (b.kind === "line")
       next = {
         ...line(rest ? b.speaker : nextSpeaker(parts, i), rest),
         guard: b.guard,
       };
     else if (b.kind === "option") {
       next = fresh("option", store.page(p)!, b.id);
+      if (rest) next.body = rest;
+    } else if (setters.includes(b.kind)) {
+      next = fresh(b.kind, store.page(p)!, b.id);
       if (rest) next.body = rest;
     } else next = { ...block(b.kind, rest), guard: b.guard };
     return addPart(p, b.id, next, "Added a line", {
@@ -578,11 +569,13 @@ function onKey(e: KeyboardEvent<HTMLTextAreaElement>, p: string, b: Block) {
     return;
   }
   if (e.key === "Tab" && !e.shiftKey && !b.body) {
-    const ring = ["line", "action", "heading"];
+    const ring = ["line", "action", "heading"].filter((k) =>
+      allowed(store.page(p)!).includes(k),
+    );
     const n = ring.indexOf(b.kind);
     if (n >= 0) {
       e.preventDefault();
-      turnInto(p, b, ring[(n + 1) % 3], t);
+      turnInto(p, b, ring[(n + 1) % ring.length], t);
     }
     return;
   }
@@ -697,7 +690,12 @@ export const Passage = memo(function Passage({
     // Advice often looks like a script ("Note: ..."), so keep it as written.
     if (p.kind === GUIDE)
       return set([b.body.trim(), text.trim()].filter(Boolean).join("\n\n"));
-    const { parts, made } = parseScript(text, p.kind === "Prose" || isEntry(p));
+    const { parts, made } = parseScript(
+      text,
+      ["Prose", "Interlude"].includes(p.kind) || isEntry(p),
+    );
+    if (parts.some((x) => !allowed(p).includes(x.kind)))
+      return set([b.body.trim(), text.trim()].filter(Boolean).join("\n\n"));
     const page = store.page(p.id)!;
     const i = page.parts.findIndex((x) => x.id === b.id);
     const next = {
@@ -1225,7 +1223,4 @@ function renameCue(p: string, part: string, was: string, now: string) {
         : [{ ...x, parts }];
     }),
   });
-}
-export function ReadOnlyText({ b }: { b: Block }) {
-  return plain.includes(b.kind) ? <>{b.body}</> : <Formatted text={b.body} />;
 }

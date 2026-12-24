@@ -13,8 +13,8 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { api, block, page, type Page, GUIDE } from "./model";
-import { useQuery } from "@tanstack/react-query";
+import { api, toWire, block, page, type Page, GUIDE } from "./model";
+
 import { client, libraryQuery } from "./query";
 import { catalogNow, store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
@@ -151,7 +151,7 @@ export function removeEntry(at: Element, p: Page) {
   const used = story.filter((s) => uses(s.card, p.id)).length;
   const cat = catalogNow();
   const { state } = useStudio.getState();
-  const e = state!.edition;
+  const e = state!.selection;
   const level = levelOf(p);
   const others = manuscripts(cat, e.world).some((x) => x.product !== e.product);
   const shared =
@@ -222,7 +222,11 @@ export async function borrow(at: Element, shelf: Shelf, level: Level) {
       choose={async (p) => {
         try {
           await api("write_reference", {
-            page: { ...p, scopes: [...p.scopes, scopeAt(level)] },
+            page: toWire({
+              ...p,
+              scopes:
+                level === "general" ? ["*"] : [...p.scopes, scopeAt(level)],
+            }),
           });
           await store.refresh();
           openEntry(p.id);
@@ -233,80 +237,25 @@ export async function borrow(at: Element, shelf: Shelf, level: Level) {
     />,
   );
 }
-type Report = {
-  entry: Page;
-  products: { id: string; title: string }[];
-  dependencies: Page[];
-  similar: Page[];
-  versions: number[];
-};
-// Making an entry general also shares whatever the entry links to, so say so.
-function Share({ p }: { p: Page }) {
-  const { data: report, error } = useQuery({
-    queryKey: ["canon", p.id],
-    queryFn: async () => {
-      await store.flush();
-      return api<Report>("review_canon", { id: p.id });
-    },
-    staleTime: 0,
-    gcTime: 0,
-  });
-  useEffect(() => {
-    if (error) store.fail(error);
-  }, [error]);
-  const n = (report?.dependencies.length || 0) + 1;
-  return (
+function shareEverywhere(at: Element, p: Page) {
+  pop(
+    at,
+    "Use everywhere",
     <div className="card">
       <p>
-        {report?.products.length
-          ? p.title +
-            " will also apply to " +
-            report.products
-              .slice(0, 6)
-              .map((x) => x.title)
-              .join(", ") +
-            (report.products.length > 6
-              ? " and " + (report.products.length - 6) + " more"
-              : "") +
-            ", and to every future manuscript in any world."
-          : p.title +
-            " will apply to every future manuscript in any world."}{" "}
-        Frozen versions stay as they are.
+        {p.title} will apply to every manuscript. Linked entries keep their own
+        scope.
       </p>
-      {!!report?.dependencies.length && (
-        <p>
-          Also shared, because it links to them:{" "}
-          {report.dependencies.map((x) => x.title).join(", ")}.
-        </p>
-      )}
-      {!!report?.similar.length && (
-        <p className="warn">
-          Another {p.kind.toLowerCase()} is already called{" "}
-          {report.similar[0].title}.
-        </p>
-      )}
       <button
         className="go"
-        disabled={!report}
-        onClick={async (e) => {
-          e.currentTarget.disabled = true;
-          try {
-            await store.call("promote_reference", {
-              id: p.id,
-              reference_version: report!.entry.version,
-              versions: report!.versions,
-            });
-            await store.refresh();
-            store.say("Now applies everywhere");
-            shut();
-          } catch {
-            // The reason is shown in the status bar.
-          }
+        onClick={() => {
+          setScope(p, "*");
+          shut();
         }}
       >
-        Use {n === 1 ? "it" : "all " + n} everywhere
+        Use everywhere
       </button>
-    </div>
+    </div>,
   );
 }
 function scopeWord(p: Page) {
@@ -316,63 +265,79 @@ function scopeWord(p: Page) {
     const [k, v] = t.split("=");
     if (k === "product") {
       const e = cat.editions.find((x) => x.product === v);
-      return "Only " + (e?.title || "another manuscript");
+      return e?.title || "another manuscript";
     }
     if (k === "world")
       return (
         "All of " +
         (cat.worlds.find((x) => x.id === v)?.title ||
-          (v === state!.edition.world && state!.edition.world_title) ||
+          (v === state!.selection.world && state!.selection.world_title) ||
           "another world")
       );
-    return "Where " + k + " is " + v;
+    return t;
   };
   if (p.scopes.includes("*")) return "Everywhere";
-  return p.scopes.map((g) => g.split(/\s+/).map(name).join(", ")).join(" and ");
+  return p.scopes.map(name).join(" and ") || "Unassigned";
 }
-const setScope = (p: Page, scope: string) =>
+const setScope = (p: Page, ...scopes: string[]) =>
   store.patch(
     p.id,
-    (x) => ({ ...x, scopes: [scope] }),
+    (x) => ({ ...x, scopes }),
     "Changed where " + p.title + " applies",
   );
-// From a wider place, choose the one world or manuscript an entry belongs to.
-function narrow(at: Element, p: Page) {
+function Destinations({ p }: { p: Page }) {
   const cat = catalogNow();
-  const { state } = useStudio.getState();
-  const e = state!.edition;
-  const general = e.world === "general";
-  pop(
-    at,
-    "Where this applies",
-    <>
-      <h4>{p.title} applies only to</h4>
-      <div className="list">
-        {(general
-          ? cat.worlds
-              .filter((w) => !w.removed)
-              .map((w) => ["world=" + w.id, w.title])
-          : manuscripts(cat, e.world).map((x) => [
-              "product=" + x.product,
-              x.title,
-            ])
-        ).map(([scope, title]) => (
-          <Item
-            key={scope}
-            icon={general ? Globe : BookOpen}
-            run={() => setScope(p, scope)}
-          >
-            {title}
-          </Item>
+  const [chosen, setChosen] = useState(p.scopes.filter((s) => s !== "*"));
+  const options = new Map(
+    cat.worlds
+      .filter((w) => !w.removed)
+      .map((w) => ["world=" + w.id, "All of " + w.title]),
+  );
+  for (const m of manuscripts(cat))
+    options.set("product=" + m.product, m.title + " · " + m.world_title);
+  for (const scope of chosen)
+    if (!options.has(scope))
+      options.set(scope, scopeWord({ ...p, scopes: [scope] }));
+  return (
+    <div className="card">
+      <p>
+        Choose the worlds and manuscripts that share {p.title}. Linked entries
+        keep their own scopes.
+      </p>
+      <div className="list destinations">
+        {[...options].map(([scope, label]) => (
+          <label key={scope}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(scope)}
+              onChange={(e) =>
+                setChosen(
+                  e.target.checked
+                    ? [...chosen, scope]
+                    : chosen.filter((x) => x !== scope),
+                )
+              }
+            />
+            {label}
+          </label>
         ))}
       </div>
-    </>,
+      <button
+        className="go"
+        disabled={!chosen.length}
+        onClick={() => {
+          setScope(p, ...chosen);
+          shut();
+        }}
+      >
+        Apply
+      </button>
+    </div>
   );
 }
-// Where an entry applies, as one visible choice.
 export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
-  const e = useStudio().state!.edition;
-  const now = levelOf(p);
+  const e = useStudio().state!.selection;
+  const now = p.scopes.length > 1 ? "several" : levelOf(p);
   const step = (
     key: string,
     on: boolean,
@@ -393,16 +358,6 @@ export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
   const general = e.world === "general";
   return (
     <div className="seg" role="group" aria-label="Where this applies">
-      {now === "linked" &&
-        step("linked", true, scopeWord(p), "It belongs elsewhere", () => {})}
-      {!e.product &&
-        step(
-          "one",
-          false,
-          general ? "One world…" : "One manuscript…",
-          "Choose where it belongs",
-          (el) => narrow(el, p),
-        )}
       {e.product &&
         step(
           "manuscript",
@@ -424,13 +379,27 @@ export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
         now === "general",
         "Everywhere",
         "Every manuscript in every world",
-        (el) => pop(el, "Use everywhere", <Share p={p} />),
+        (el) => shareEverywhere(el, p),
       )}
+      <button
+        disabled={readOnly}
+        data-tip={scopeWord(p)}
+        aria-pressed={now === "several" || now === "linked"}
+        onClick={(e) =>
+          pop(e.currentTarget, "Where this applies", <Destinations p={p} />)
+        }
+      >
+        {now === "several"
+          ? p.scopes.length + " scopes…"
+          : now === "linked"
+            ? scopeWord(p) + "…"
+            : "Choose…"}
+      </button>
     </div>
   );
 }
 export function entryMenu(at: Element, p: Page, readOnly: boolean) {
-  const e = useStudio.getState().state!.edition;
+  const e = useStudio.getState().state!.selection;
   pop(
     at,
     "Entry actions",
@@ -463,7 +432,7 @@ export function entryMenu(at: Element, p: Page, readOnly: boolean) {
   );
 }
 function separate(p: Page) {
-  const { edition } = useStudio.getState().state!;
+  const { selection: edition } = useStudio.getState().state!;
   const copy = {
     ...p,
     id: page(p.kind).id,
@@ -479,7 +448,7 @@ function separate(p: Page) {
   openEntry(copy.id);
 }
 export function Deleted({ p, lines = 0 }: { p: Page; lines?: number }) {
-  const frozen = useStudio().state!.edition.frozen;
+  const frozen = useStudio().state!.selection.frozen;
   if (!p.removed) return null;
   return (
     <div className="clash" role="status">
@@ -686,7 +655,7 @@ function Notes({ id, readOnly }: { id: string; readOnly: boolean }) {
 export function Entry({ person }: { person: boolean }) {
   const { state, conflicts } = useStudio();
   const u = useUi();
-  const { book, edition, findings } = state!;
+  const { book, selection: edition, findings } = state!;
   const { library } = book;
   const tones = useTones(library);
   const [query, setQuery] = useState("");

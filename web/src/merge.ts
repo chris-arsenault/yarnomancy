@@ -7,7 +7,6 @@ import {
   type Place,
 } from "./model";
 
-export const plans = ["Arc", "Thread", "Event", "Experience"];
 export const same = (a: unknown, b: unknown) =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 

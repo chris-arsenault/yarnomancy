@@ -13,7 +13,7 @@ const shelves: [Shelf, string][] = [
 export function Overview() {
   const cat = useCatalog();
   const { state } = useStudio();
-  const { edition: e, book } = state!;
+  const { selection: e, book } = state!;
   const here = manuscripts(cat!, e.world);
   return (
     <div className="ct ov">

@@ -55,22 +55,17 @@ async function editorial() {
   } = await tool("start_manuscript", {
     title: "Harbor",
     world: (await tool("create_world", { title: "Harbor" })).world,
-    context: ["genre=adventure", "place=coast"],
   });
   const reach = await tool("write_reference", {
     page: { title: "Reach", kind: "Place", scopes: ["product=" + product] },
   });
-  await call("/api/promote_reference", {
-    id: reach.id,
-    reference_version: reach.version,
-    versions: (await tool("review_canon", { id: reach.id })).versions,
-  });
+  await tool("write_reference", { page: { ...reach, scopes: ["*"] } });
   const context = () => ({ edition, expected });
   const character = await tool("write_reference", {
     page: {
       title: "Sara",
       kind: "Character",
-      scopes: ["place=coast genre=adventure"],
+      scopes: ["product=" + product],
       notes: "secret identity",
     },
   });
@@ -78,7 +73,9 @@ async function editorial() {
     page: {
       title: "Secret region",
       kind: "Place",
-      scopes: ["place=coast genre=horror"],
+      scopes: [
+        "world=" + (await tool("create_world", { title: "Horror" })).world,
+      ],
     },
   });
   assert.deepEqual(
@@ -98,6 +95,10 @@ async function editorial() {
   const orderNow = async () =>
     (await tool("read_storyboard", { edition })).order;
   assert.equal(part.speaker, character.id);
+  const initial = await tool("freeze_milestone", {
+    ...context(),
+    name: "Opening",
+  });
   const change = await tool("write_card", {
     ...context(),
     page: {
@@ -107,7 +108,7 @@ async function editorial() {
     },
   });
   expected = change.head;
-  const old = await tool("read_edition", { edition, at: first.head });
+  const old = await tool("read_edition", { edition: initial.edition });
   assert.equal(old.book.pages.length, 1);
   const finding = await tool("comment_on_story", {
     ...context(),
@@ -133,13 +134,13 @@ async function editorial() {
     finding: finding.finding,
     last: finding.last,
     status: "ready",
-    addressed: expected,
+
     body: "Revised",
   };
   await tool("reply_to_finding", reply);
   assert.match(await tool("reply_to_finding", reply, true), /changed/);
   const scene = await tool("prepare_scene", { edition, placement });
-  assert.equal(scene.findings[0].replies[1].addressed, expected);
+  assert.equal(scene.findings[0].replies[1].body, "Revised");
   // Work on different cards never conflicts. The same card or order still does.
   const opened = expected;
   const early = await orderNow();
@@ -165,19 +166,19 @@ async function editorial() {
     ),
     /order changed/,
   );
-  const kept = await tool("arrange_storyboard", {
-    edition,
-    expected: opened,
-    order: early,
-  });
-  assert.equal(
-    (await orderNow()).length,
-    3,
-    "a stale unchanged order keeps new cards",
+  // A stale order can never replace an order edited by someone else.
+  assert.match(
+    await tool(
+      "arrange_storyboard",
+      { edition, expected: opened, order: early },
+      true,
+    ),
+    /order changed/,
   );
+  assert.equal((await orderNow()).length, 3);
   const restored = await tool("arrange_storyboard", {
     edition,
-    expected: kept.head,
+    expected: beside.head,
     pages: [{ ...beside.pages[0], parts: result.pages[0].parts }],
     order: (await orderNow()).slice(0, 2),
   });
@@ -205,7 +206,8 @@ async function editorial() {
   const branch = await tool("branch_edition", {
     ...context(),
     name: "Alternative",
-    at: first.head,
+    edition: initial.edition,
+    expected: initial.head,
   });
   assert.equal(
     (await tool("read_edition", { edition: branch.edition })).book.pages.length,
@@ -263,7 +265,7 @@ async function editorial() {
     page: {
       kind: "Place",
       title: "Harbor",
-      scopes: ["place=coast"],
+      scopes: ["product=" + product],
       profile: { era: "After the flood" },
     },
   });
@@ -285,11 +287,11 @@ async function editorial() {
   );
   assert.equal(
     (
-      await tool("reference_revision", {
+      await tool("read_character", {
+        edition: milestone.edition,
         id: updated.id,
-        reference_version: character.version,
       })
-    ).title,
+    ).entry.title,
     "Sara",
   );
   assert.match(
@@ -351,7 +353,7 @@ async function editorial() {
     "Harbor",
   );
   console.log(
-    "MCP, PostgreSQL revisions, scopes, concurrency, branching, snapshots, findings and review contexts passed",
+    "MCP, PostgreSQL working pages, scopes, concurrency, branching, snapshots, findings and review contexts passed",
   );
 }
 async function ui() {
@@ -425,6 +427,12 @@ async function ui() {
     // Only what people wrote is offered. The story below is a test fixture.
     assert.equal(await $(".welcome button").count(), 2);
     await lastLight(p, (name, args) => call("/api/" + name, args));
+    const start = await story();
+    await tool("freeze_milestone", {
+      edition: start.id,
+      expected: start.head,
+      name: "Initial",
+    });
     await p.reload();
     await $(".k").first().waitFor();
     assert.equal(await $(".k").count(), 6);
@@ -893,6 +901,14 @@ async function ui() {
     await click("Start");
     await p.locator(".blank").waitFor();
     await p.screenshot({ path: "target/empty.png" });
+    const blank = (await tool("studio")).editions.find(
+      (e) => e.title === "New story",
+    );
+    await tool("freeze_milestone", {
+      edition: blank.id,
+      expected: blank.head,
+      name: "Blank",
+    });
     await $(".start button").filter({ hasText: "Prose" }).click();
     await p.keyboard.type("First page");
     assert.equal(await field("Scene title").inputValue(), "First page");
@@ -995,7 +1011,7 @@ async function ui() {
       await scene("The boathouse").locator(".p.action em").innerText(),
       "tin",
     );
-    // The first sitting can be compared with how the version began.
+    // Compare to the explicitly named blank version.
     await $(".version").click();
     await choose("See what changed");
     await $("ins").filter({ hasText: "Shut" }).first().waitFor();
@@ -1017,6 +1033,17 @@ async function ui() {
     await saved();
     assert.equal(await field("Name").inputValue(), "Reach");
     await p.screenshot({ path: "target/share.png" });
+    await $(".seg").getByText("Choose…").click();
+    await $(".destinations label")
+      .filter({ hasText: "The Last Light" })
+      .click();
+    await $(".pop .go").click();
+    await saved();
+    await $(".seg").getByText("2 scopes…").waitFor();
+    const reach = (await tool("read_library", { query: "Reach" })).find(
+      (x) => x.title === "Reach",
+    );
+    assert.equal(reach.scopes.length, 2);
     await click("Everywhere");
     await $(".pop .go").click();
     await $('.seg [aria-pressed="true"]')
@@ -1140,7 +1167,7 @@ async function ui() {
     await tab("Lore");
     await outline("Reach");
 
-    // Deleting is a new version: undo, the Deleted list and old lines all work.
+    // Deleted references can be restored and their existing lines still resolve.
     await click("Entry actions");
     await choose("Delete Reach");
     await $(".pop .go").click();
@@ -1182,6 +1209,40 @@ async function ui() {
     assert.equal(
       (await tool("read_library")).some((x) => x.title === "Mistake"),
       false,
+    );
+    await tab("Pages");
+    await outline("Words");
+    await click("Add scene after this");
+    await choose("Interlude");
+    await p.keyboard.type("Across the water");
+    const interlude = scene("Across the water");
+    await interlude.locator(".p.image").waitFor();
+    await interlude.locator(".p.heading textarea").fill("Harbour");
+    await interlude.locator(".p.paragraph").waitFor();
+    await saved();
+    await click("Add scene after this");
+    await choose("Mission briefing");
+    await p.keyboard.type("Disembark");
+    const briefing = scene("Disembark");
+    await briefing.locator(".stg").first().waitFor();
+    assert.deepEqual(await briefing.locator(".stg > b").allTextContents(), [
+      "Location",
+      "Situation",
+      "Objectives",
+      "Instructions",
+    ]);
+    await briefing.locator(".objective textarea").fill("Find the ferry");
+    await click("Add to this scene");
+    assert.match(await $(".pop").innerText(), /Optional goal/);
+    assert.doesNotMatch(await $(".pop").innerText(), /Dialogue|Comic panel/);
+    await p.keyboard.press("Escape");
+    await saved();
+    await p.reload();
+    await tab("Pages");
+    await outline("Disembark");
+    assert.equal(
+      await briefing.locator(".objective textarea").inputValue(),
+      "Find the ferry",
     );
     assert.deepEqual(errors, []);
     console.log("Browser workflows passed at desktop and phone widths");
@@ -1248,6 +1309,7 @@ try {
     await composition();
     await worlds();
     await agents();
+    await formats();
   }
 } finally {
   if (browser) await browser.close();
@@ -1375,13 +1437,13 @@ async function agents() {
     { page: { kind: "Lore", title: "Lost", scopes: ["world=abc"] } },
     /no world with the ID abc/,
   );
-  await bad("read_library", { editon: edition }, /no argument editon/);
+  await bad("read_library", { editon: edition }, /unknown field .editon/);
   await bad(
     "write_card",
     { edition, expected: String(m.head), page: { kind: "Prose", title: "x" } },
-    /whole number/,
+    /expected i64/,
   );
-  await bad("write_card", { edition, page: {} }, /Supply expected/);
+  await bad("write_card", { edition, page: {} }, /missing field .expected/);
   await bad("define_kind", { name: "Lore" }, /already a kind/);
   await bad(
     "define_relationship",
@@ -1493,15 +1555,7 @@ async function agents() {
   );
 
   // An agent can make an existing entry apply everywhere.
-  await bad(
-    "write_reference",
-    { page: { ...place, scopes: ["*"] } },
-    /promote_reference/,
-  );
-  await tool("promote_reference", {
-    id: place.id,
-    reference_version: place.version,
-  });
+  await tool("write_reference", { page: { ...place, scopes: ["*"] } });
   assert(
     (await tool("read_library", { edition: n.edition })).some(
       (x) => x.id === place.id,
@@ -1565,7 +1619,7 @@ async function agents() {
   await tool("branch_edition", { ...at, name: "Alt" });
   await bad("read_storyboard", { manuscript }, /2 working editions.*Alt/);
   await capabilities();
-  console.log("Agent mistakes, branches, previews and promotion passed");
+  console.log("Agent mistakes, branches, previews and sharing passed");
 }
 // What an agent can say, and how it finds out.
 async function capabilities() {
@@ -1834,20 +1888,18 @@ async function capabilities() {
   assert.equal(written.cards.length, 3);
   assert.equal(written.cards[2].passages[1].sets, "medic=saved");
 
-  // Sharing with a world takes along what the entry links to, and no further.
-  const share = { id: "g-pip", world: vale };
-  const report = await tool("review_canon", share);
-  assert.deepEqual(
-    report.dependencies.map((x) => x.id),
-    ["g-town"],
-  );
-  await tool("promote_reference", {
-    ...share,
-    reference_version: report.entry.version,
-    versions: report.versions,
+  // Reachable entries are visible, and retain their own explicit scopes.
+  await tool("write_reference", {
+    page: {
+      ...pages[0],
+      version: entries[0].version,
+      scopes: ["world=" + vale],
+    },
   });
   const shared = (await tool("read_world", { world: vale })).library;
-  const local = shared.filter((x) => x.scopes[0] !== "*");
+  const local = shared
+    .filter((x) => ["g-pip", "g-town"].includes(x.id))
+    .sort((a, b) => a.title.localeCompare(b.title));
   assert.deepEqual(local.map((x) => x.title).sort(), ["Pip", "Town"]);
   assert.deepEqual(local[0].scopes, ["world=" + vale]);
   const third = (await tool("create_world", { title: "Apart" })).world;
@@ -1856,7 +1908,7 @@ async function capabilities() {
       (x) => x.title === "Pip",
     ),
   );
-  await bad("review_canon", share, /already applies/);
+  assert.deepEqual(local[1].scopes, scopes);
 }
 async function composition() {
   const draft = await tool("start_manuscript", {
@@ -2019,7 +2071,7 @@ async function composition() {
   const compare = await tool("compare_exchange", {
     edition,
     page_id: "intro",
-    at: saved.head,
+    other: locked.edition,
     part_id: "speech",
     through: "answer",
   });
@@ -2067,18 +2119,7 @@ async function composition() {
     page_id: "intro",
     part: { ...pages[0].parts[0], body: "Hold on." },
   });
-  const report = await tool("review_canon", { id: mara.id });
-  assert.deepEqual(report.versions, [location.version]);
-  assert(report.products.some((x) => x.id === other.manuscript));
-  assert.match(
-    await tool("promote_reference", { id: mara.id }, true),
-    /reference_version/,
-  );
-  await tool("promote_reference", {
-    id: mara.id,
-    reference_version: mara.version,
-    versions: report.versions,
-  });
+  await tool("write_reference", { page: { ...mara, scopes: ["*"] } });
   assert(
     (await tool("read_library", { edition: other.edition })).some(
       (x) => x.id === mara.id,
@@ -2090,6 +2131,73 @@ async function composition() {
     scopes,
   );
   console.log(
-    "Story links, composed screens, mission outcomes, frozen exchanges and canon promotion passed",
+    "Story links, composed screens, mission outcomes, frozen exchanges and explicit sharing passed",
   );
+}
+
+async function formats() {
+  const all = await tool("read_page_kinds");
+  for (const { kind, parts } of all) {
+    const { variants } = await tool("read_page_kinds", { kind });
+    assert.deepEqual(
+      (variants?.oneOf ?? []).map((v) => v.properties.kind.const).sort(),
+      parts.sort(),
+      kind,
+    );
+  }
+  const { edition, head, manuscript } = await tool("start_manuscript", {
+    title: "Briefings",
+    world: (await tool("create_world", { title: "At sea" })).world,
+  });
+  const made = await tool("write_card", {
+    edition,
+    expected: head,
+    page: { id: "plan", kind: "Arc", title: "Plan" },
+  });
+  const save = {
+    edition,
+    expected: made.head,
+    remove_plans: ["plan"],
+    references: [
+      {
+        kind: "Character",
+        id: "speaker",
+        title: "Ari",
+        scopes: ["product=" + manuscript],
+      },
+    ],
+    pages: [
+      {
+        kind: "Mission briefing",
+        id: "intro",
+        title: "Arrival",
+        parts: [{ kind: "objective", body: "Find the dock." }],
+      },
+      {
+        kind: "Interlude",
+        id: "rest",
+        title: "At sea",
+        parts: [{ kind: "line", speaker: "speaker", body: "I see it." }],
+      },
+    ],
+    order: [
+      { page: "intro", id: "before" },
+      { page: "rest", id: "after" },
+    ],
+  };
+  const wrong = structuredClone(save);
+  wrong.pages[0].parts = save.pages[1].parts;
+  assert.match(
+    await tool("arrange_storyboard", wrong, true),
+    /Mission briefing accepts/,
+  );
+  const before = await tool("read_edition", { edition });
+  assert.equal(before.edition.head, made.head);
+  assert.equal(before.book.pages[0].id, "plan");
+  assert(!before.book.library.some((p) => p.id === "speaker"));
+  const saved = await tool("arrange_storyboard", save);
+  assert.equal(saved.references[0].id, "speaker");
+  const after = await tool("read_edition", { edition });
+  assert.deepEqual(after.book.pages.map((p) => p.id).sort(), ["intro", "rest"]);
+  assert(after.book.library.some((p) => p.id === "speaker"));
 }

@@ -94,10 +94,11 @@ with (
             results[1]["headers"]["access-control-allow-origin"]
             == "https://yarnomancy.ahara.io"
         )
-        assert "Dialogue" in json.loads(body(results[1]))["cards"]
+        formats = {item["kind"]: item["parts"] for item in json.loads(body(results[1]))["formats"]}
+        assert "line" in formats["Dialogue"] and "objective" in formats["Mission briefing"]
         catalog = json.loads(body(results[2]))["result"]["tools"]
         names = {tool["name"] for tool in catalog}
-        assert {"read_experience", "read_edition", "comment_on_story"} <= names
+        assert {"read_experience", "read_edition", "read_page_kinds", "comment_on_story"} <= names
         assert "ask_editor" not in names
         print("Lambda bootstrap handled ALB API and MCP events with CORS")
     finally:

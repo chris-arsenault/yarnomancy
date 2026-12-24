@@ -15,7 +15,13 @@ import {
   Trash2,
   Waypoints,
 } from "lucide-react";
-import { block, page, type Block, type Page } from "./model";
+import {
+  block,
+  page,
+  storyKinds as tale,
+  type Block,
+  type Page,
+} from "./model";
 import { store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
@@ -31,7 +37,7 @@ const tones = [
   "#7b4c93",
   "#2b7a6b",
 ];
-const tale = ["Arc", "Thread", "Event"];
+
 const what: Record<string, string> = {
   Arc: "Character arc",
   Thread: "Thread",
@@ -41,8 +47,8 @@ let carried: { p: string; b: string } | undefined;
 export function Threads() {
   const { state } = useStudio();
   const u = useUi();
-  const { book, edition, findings } = state!;
-  const readOnly = edition.frozen;
+  const { book, selection: edition, findings } = state!;
+  const readOnly = !!edition.frozen;
   const story = scenes(book);
   const col = new Map(story.map((s, i) => [s.place.id, i]));
   const plans = book.pages

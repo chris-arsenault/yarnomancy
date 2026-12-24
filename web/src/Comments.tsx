@@ -12,7 +12,6 @@ import {
   Circle,
   CircleCheck,
   CircleDot,
-  Diff,
   Ellipsis,
   MessageSquare,
   Reply,
@@ -25,7 +24,7 @@ import { type Finding, type Page } from "./model";
 import { store, useStudio } from "./store";
 import { Glyph, Item, pop } from "./ui";
 import { Formatted } from "./Text";
-import { getUi, go, live, setUi, useUi } from "./studio";
+import { getUi, live, setUi, useUi } from "./studio";
 
 export const round = () => localStorage.getItem("round") || "Editorial";
 export async function setStatus(f: Finding, status: string, body = "") {
@@ -163,16 +162,6 @@ export function Thread({ f, on }: { f: Finding; on: boolean }) {
               el,
               "Comment actions",
               <>
-                {!f.reference_version && (
-                  <Item
-                    icon={Diff}
-                    run={() =>
-                      go("Compare", { since: f.revision, comment: f.id })
-                    }
-                  >
-                    See what changed since
-                  </Item>
-                )}
                 {f.status === "ready" && (
                   <Item icon={RotateCcw} run={() => void setStatus(f, "open")}>
                     Not fixed yet
