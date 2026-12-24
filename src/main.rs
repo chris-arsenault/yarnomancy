@@ -1,4 +1,5 @@
-use yarnomancer::model;
+use yarnomancy::model;
+mod composition;
 mod reference;
 mod review;
 mod store;
@@ -81,6 +82,9 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
     if matches!(
         name,
         "studio"
+            | "read_story"
+            | "compare_exchange"
+            | "review_canon"
             | "read_edition"
             | "read_library"
             | "read_character"
@@ -211,6 +215,9 @@ async fn main() -> Result<()> {
         sqlx::raw_sql(include_str!("../db/migrations/001_studio.sql"))
             .execute(&mut *tx)
             .await?;
+        sqlx::raw_sql(include_str!("../db/migrations/002_composition.sql"))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         pool
     };
@@ -258,7 +265,7 @@ async fn main() -> Result<()> {
             .unwrap_or_else(|_| "26004".into())
             .parse()?;
         let listener = tokio::net::TcpListener::bind((bind, port)).await?;
-        println!("Yarnomancer http://{}", listener.local_addr()?);
+        println!("Yarnomancy http://{}", listener.local_addr()?);
         axum::serve(listener, router.fallback_service(ServeDir::new("web/dist"))).await?;
     }
     Ok(())
@@ -269,6 +276,9 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         "studio" => catalog(db).await?,
         "start_product" | "branch_edition" | "freeze_milestone" => {
             create(db, a, author, name).await?
+        }
+        "review_canon" | "promote_reference" => {
+            reference::canon(db, a, author, name == "promote_reference").await?
         }
         "write_reference" => save_reference(db, a, author).await?,
         "reference_revision" => {
@@ -310,7 +320,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         _ => {
             let e = edition(db, required(a, "edition")?).await?;
             match name {
-                "write_card" | "arrange_storyboard" | "revise_passage" => {
+                "write_card" | "remove_plan" | "arrange_storyboard" | "revise_passage" => {
                     write(db, &e, a, author, name).await?
                 }
                 "read_character" | "read_world_entry" | "read_journal" => {
@@ -324,6 +334,8 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                         out
                     }
                 }
+                "compare_exchange" => composition::compare(db, &e, a).await?,
+                "read_story" => composition::story(&book(db, &e, num(a, "at")).await?, a)?,
                 "read_history" => json!(
                     list(
                         db,
@@ -348,9 +360,12 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
     let at = num(a, "at");
     let mut b = book(db, e, at).await?;
     Ok(match name {
+        "read_experience" if !s(a, "experience").is_empty() => {
+            json!(composition::experience(&b, a)?)
+        }
         "read_experience" => json!(review::reading(&b, a)?),
         "read_storyboard" => {
-            json!({"edition":e,"order":b.order,"pages":b.pages.iter().map(|p|json!({"title":p.title,"id":p.id,"version":p.version,"kind":p.kind,"synopsis":p.synopsis})).collect::<Vec<_>>()})
+            json!({"edition":e,"order":b.order,"pages":b.pages.iter().filter(|p|!p.plan()).map(|p|json!({"title":p.title,"id":p.id,"version":p.version,"kind":p.kind,"synopsis":p.synopsis})).collect::<Vec<_>>()})
         }
         "prepare_scene" => {
             let n = b
@@ -373,7 +388,12 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .into_iter()
                 .filter(|x| x["page"] == page.id)
                 .collect::<Vec<_>>();
-            json!({"edition":e,"page":page,"context":nearby,"references":refs,"findings":comments})
+            let uses = b
+                .pages
+                .iter()
+                .filter(|p| p.parts.iter().any(|part| part.destination == b.order[n].id))
+                .collect::<Vec<_>>();
+            json!({"edition":e,"page":page,"used_by":uses,"context":nearby,"references":refs,"findings":comments})
         }
         _ => {
             let view = s(a, "view");
@@ -382,6 +402,9 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 "Choose manuscript, continuity or editorial"
             );
             let editorial = matches!(view, "" | "editorial");
+            if view == "manuscript" {
+                b.pages.retain(|p| !p.plan());
+            }
             if !editorial {
                 for page in &mut b.pages {
                     page.notes.clear();

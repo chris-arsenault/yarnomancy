@@ -1,5 +1,6 @@
 import { connect, signIn, signOut, config } from "./session";
 import { Library, Journal, references } from "./Library";
+import { SequencePreview, StoryContext } from "./Composition";
 import { Storyboard } from "./Storyboard";
 import { createPortal } from "react-dom";
 import { useState, useEffect, useRef, type FormEvent } from "react";
@@ -16,7 +17,8 @@ import {
   History as Clock,
   Play,
   Lock,
-  PenLine,
+  Route,
+  Network,
   MoreHorizontal,
   ArrowLeft,
   ArrowRight,
@@ -31,6 +33,9 @@ import {
   ArrowDown,
 } from "lucide-react";
 import {
+  storyKinds,
+  planKinds,
+  projected,
   api,
   block,
   children,
@@ -41,7 +46,6 @@ import {
   placement,
   path,
   tokens,
-  active,
   type Place,
   type State,
   type Page,
@@ -58,9 +62,12 @@ import { History } from "./History";
 import "@fontsource-variable/source-sans-3";
 import "@fontsource-variable/source-serif-4";
 import "./style.css";
+import "./writing.css";
 const tabs = [
+  ["Story", Network],
   ["Storyboard", LayoutGrid],
   ["Manuscript", BookOpen],
+  ["Experiences", Route],
   ["Characters", Users],
   ["World & lore", Globe2],
   ["Reviews", MessagesSquare],
@@ -257,7 +264,7 @@ function App() {
         <main className="welcome">
           <div>
             <h2>Open your studio</h2>
-            <p>Use your Ahara account with access to Yarnomancer.</p>
+            <p>Use your Ahara account with access to Yarnomancy.</p>
             <button
               className="primary"
               onClick={() => void signIn().catch((x) => fail(String(x)))}
@@ -356,10 +363,39 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     lib = characters || tab === "World & lore",
     board = tab === "Storyboard",
     read = tab === reading;
+  const [focusPlan, setPlan] = useState<Record<string, string>>({});
+  const [subject, setSubject] = useState<{
+    entry: string;
+    page: string;
+    place?: string;
+    part?: string;
+  }>();
+  const planning = tab === "Story" || tab === "Experiences";
+  const types = tab === "Story" ? storyKinds : ["Experience"];
+  const plans = pages.filter((p) => types.includes(p.kind));
+  const plan = plans.find((p) => p.id === focusPlan[tab]) || plans[0];
+  const composing = popup === "edit" && !!editor;
+  function openPlan(p: Page, id = "") {
+    const t = p.kind === "Experience" ? "Experiences" : "Story";
+    setPlan({ ...focusPlan, [t]: p.id });
+    setPart(id);
+    setQuote("");
+    setTab(t);
+    setNav(false);
+    setSide(false);
+    setPopup("");
+    main.current?.scrollTo(0, 0);
+  }
   const byId = new Map(pages.map((p) => [p.id, p]));
   const lookup = (o: Place) => byId.get(o.page)!;
-  const routeOrder = path(order, route).filter((o) =>
-    lookup(o).parts.some((b) => b.kind !== "note" && active(b.guard, route)),
+  const [experienceId, setExperienceId] = useState("");
+  const experiences = pages.filter((p) => p.kind === "Experience");
+  const experience = read
+    ? experiences.find((p) => p.id === experienceId)
+    : undefined;
+  const [screen, setScreen] = useState("");
+  const routeOrder = path(order, route).filter(
+    (o) => projected(data.book, lookup(o), route).length > 0,
   );
   const current =
       order.find((o) => o.id === pick) ||
@@ -384,6 +420,13 @@ function Studio({ cat, data, save, fail, busy }: Props) {
         .includes(filter.toLowerCase()),
   );
   const entry = results.find((x) => x.id === selectedEntry[tab]) || results[0];
+  const anchor = entry?.id === subject?.entry ? subject : undefined;
+  const target = planning
+    ? plan
+    : anchor
+      ? byId.get(anchor.page) || (anchor.page === entry?.id ? entry : undefined)
+      : entry;
+  const targetPart = planning ? part : anchor?.part || "";
   const point = read
     ? routeOrder.find((o) => o === current) || routeOrder[0]
     : current;
@@ -430,6 +473,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setKind("");
   }
   function selectEntry(id: string, t = tab) {
+    setPopup("");
     const next = { ...selectedEntry, [t]: id };
     setSelectedEntry(next);
     localStorage.setItem("entries/" + e.id, JSON.stringify(next));
@@ -447,6 +491,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setSide(false);
   }
   function choose(o: Place, b?: Block) {
+    if (composing) setPopup("");
     setPick(o.id);
     localStorage.setItem(pref, o.id);
     setPart(b?.id || "");
@@ -460,14 +505,21 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setPart(b);
     setRegion(region);
     setTab("Manuscript");
-    requestAnimationFrame(() =>
-      (
+    requestAnimationFrame(() => {
+      const root = main.current;
+      const target =
         document
           .getElementById(o.id)
           ?.querySelector('[data-part="' + b + '"]') ||
-        document.getElementById(o.id)
-      )?.scrollIntoView({ block: b ? "center" : "start" }),
-    );
+        document.getElementById(o.id);
+      if (root && target)
+        root.scrollBy(
+          0,
+          target.getBoundingClientRect().top -
+            root.getBoundingClientRect().top -
+            (b ? root.clientHeight / 3 : 12),
+        );
+    });
   }
   function openHistory(n: number) {
     setAt(n);
@@ -478,18 +530,25 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     setEditingReference(reference);
     setEditor(x);
     setPopup("edit");
+    setNav(false);
+    setSide(false);
+    main.current?.scrollTo(0, 0);
   }
   function add(par: string) {
     setParent(par);
     setPopup("add");
   }
   function changeTab(t: string) {
+    setPopup("");
+    if (planning || t === "Story" || t === "Experiences") setPart("");
     if (t !== tab && (t === "Characters" || t === "World & lore")) clear();
     if (t === "Versions") setAt(0);
     setTab(t);
     setSide(false);
     setNav(false);
     if (t === reading) {
+      setExperienceId(tab === "Experiences" ? plan?.id || "" : "");
+      setScreen("");
       setPart("");
       setQuote("");
       if (routeOrder[0]) choose(routeOrder[0]);
@@ -559,17 +618,19 @@ function Studio({ cat, data, save, fail, busy }: Props) {
   return (
     <div className={"studio " + (read ? "reader" : "")}>
       <div className="toolbar">
-        <button
-          aria-label={lib ? "Browse entries" : "Toggle outline"}
-          title={lib ? "Browse entries" : "Toggle outline"}
-          className="compact"
-          onClick={() => {
-            setNav(!nav);
-            setSide(false);
-          }}
-        >
-          <Menu />
-        </button>
+        {(planning || lib || board || tab === "Manuscript") && (
+          <button
+            aria-label={lib ? "Browse entries" : "Toggle outline"}
+            title={lib ? "Browse entries" : "Toggle outline"}
+            className="compact"
+            onClick={() => {
+              setNav(!nav);
+              setSide(false);
+            }}
+          >
+            <Menu />
+          </button>
+        )}
         <nav>
           {tabs.map(([t, I]) => (
             <button
@@ -602,6 +663,43 @@ function Studio({ cat, data, save, fail, busy }: Props) {
         </button>
       </div>
       <div className="workspace">
+        {planning && (
+          <aside className={"rail " + (nav ? "open" : "")}>
+            <div className="row">
+              <small>{tab}</small>
+              <div className="spacer" />
+              <button
+                className="compact"
+                aria-label="Close outline"
+                onClick={() => setNav(false)}
+              >
+                <X />
+              </button>
+            </div>
+            {types.map((k) => (
+              <div key={k}>
+                <small>{k}s</small>
+                {plans
+                  .filter((p) => p.kind === k)
+                  .map((x) => (
+                    <button
+                      key={x.id}
+                      className={x === plan && !composing ? "active" : ""}
+                      onClick={() => openPlan(x)}
+                    >
+                      {x.title}
+                    </button>
+                  ))}
+                {editable && (
+                  <button className="link" onClick={() => edit(page(k), false)}>
+                    <Plus />
+                    New {k.toLowerCase()}
+                  </button>
+                )}
+              </div>
+            ))}
+          </aside>
+        )}
         {(board || tab === "Manuscript" || lib) && (
           <aside className={"rail " + (nav ? "open" : "")}>
             <div className="row">
@@ -742,8 +840,136 @@ function Studio({ cat, data, save, fail, busy }: Props) {
             )}
           </aside>
         )}
+        {composing && (
+          <>
+            <button
+              className="compact reviewToggle"
+              onClick={() => setSide(!side)}
+            >
+              Details
+            </button>
+            <aside
+              className={"inspector propertiesRail " + (side ? "open" : "")}
+            >
+              <button
+                className="compact"
+                aria-label="Close details"
+                onClick={() => setSide(false)}
+              >
+                <X />
+              </button>
+              <div id="selectionTools" />
+            </aside>
+          </>
+        )}
         <main ref={main}>
-          {board && (
+          {composing && (
+            <Editor
+              key={editor.id}
+              jump={jump}
+              open={openPlan}
+              {...{
+                data:
+                  (lib || editingReference) && showAll
+                    ? { ...data, book: { ...data.book, library: visibleLib } }
+                    : data,
+                cat,
+                initial: editor,
+                selected: current?.id,
+                lib: editingReference,
+                parent,
+                save,
+                fail,
+              }}
+              close={(saved) => {
+                setPopup("");
+                if (planning && saved) openPlan(editor);
+                if (editingReference && saved) {
+                  if (!editor.version) clear();
+                  selectEntry(editor.id);
+                }
+              }}
+            />
+          )}
+
+          {planning &&
+            !composing &&
+            (plan ? (
+              <div className="manuscript">
+                {editable ? (
+                  <Editor
+                    key={plan.id + plan.version}
+                    data={data}
+                    cat={cat}
+                    initial={plan}
+                    inline
+                    focus={part}
+                    select={(b) => setPart(b?.id || "")}
+                    jump={jump}
+                    open={openPlan}
+                    lib={false}
+                    selected=""
+                    parent=""
+                    save={save}
+                    fail={fail}
+                    close={() => {}}
+                  />
+                ) : (
+                  <article className="sheet">
+                    <h1>{plan.title}</h1>
+                    <p>{plan.synopsis}</p>
+                    {plan.kind === "Experience" ? (
+                      <SequencePreview
+                        p={plan}
+                        book={data.book}
+                        onScreen={setPart}
+                      />
+                    ) : (
+                      plan.parts.map((b) => (
+                        <section className="beatPreview" key={b.id}>
+                          <button
+                            className="link"
+                            onClick={() => setPart(b.id)}
+                          >
+                            {b.cue || "Beat"}
+                          </button>
+                          <p>{b.body}</p>
+                          <StoryContext
+                            book={data.book}
+                            b={b}
+                            p={plan}
+                            jump={jump}
+                            open={openPlan}
+                          />
+                        </section>
+                      ))
+                    )}
+                  </article>
+                )}
+              </div>
+            ) : (
+              <div className="empty">
+                <h2>
+                  {tab === "Story"
+                    ? "What happens?"
+                    : "What does the audience encounter?"}
+                </h2>
+                <p>
+                  {tab === "Story"
+                    ? "Start a thread, arc or event. Link each beat to the writing that reveals it."
+                    : "Group dialogue, objectives, interface text and images into screens in the order the audience sees them."}
+                </p>
+                {editable && (
+                  <button
+                    className="primary"
+                    onClick={() => edit(page(types.at(-1)!), false)}
+                  >
+                    Create {types.at(-1)?.toLowerCase()}
+                  </button>
+                )}
+              </div>
+            ))}
+          {board && !composing && (
             <Storyboard
               {...{
                 data,
@@ -763,7 +989,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
               }}
             />
           )}
-          {tab === "Manuscript" && (
+          {tab === "Manuscript" && !composing && (
             <div className="manuscript">
               <div className="row sticky">
                 <select
@@ -795,35 +1021,48 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                   return null;
                 return (
                   <div key={o.id} id={o.id}>
-                    <ManuscriptCard
-                      p={x}
-                      library={library}
-                      selected={current === o}
-                      part={part}
-                      select={(b) => choose(o, b)}
-                      region={region}
-                      speaker={speaker}
-                      extra={
-                        editable && (
-                          <button
-                            onClick={() => {
-                              choose(o);
-                              edit(x);
-                            }}
-                          >
-                            <PenLine />
-                            Edit
-                          </button>
-                        )
-                      }
-                    />
+                    {editable && current === o && !speaker ? (
+                      <Editor
+                        inline
+                        key={x.id + x.version}
+                        {...{
+                          data,
+                          cat,
+                          initial: x,
+                          lib: false,
+                          selected: o.id,
+                          parent: o.parent,
+                          save,
+                          fail,
+                          focus: part,
+                          region,
+                          jump,
+                          open: openPlan,
+                        }}
+                        close={() => {}}
+                        select={(b) => choose(o, b)}
+                      />
+                    ) : (
+                      <ManuscriptCard
+                        p={x}
+                        library={library}
+                        selected={current === o}
+                        part={part}
+                        select={(b) => choose(o, b)}
+                        region={region}
+                        speaker={speaker}
+                        extra={null}
+                      />
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
-          {lib && (
+          {lib && !composing && (
             <Library
+              subject={anchor}
+              setSubject={setSubject}
               key={entry?.id}
               write={(x) => {
                 setParent(current?.parent || "");
@@ -845,7 +1084,41 @@ function Studio({ cat, data, save, fail, busy }: Props) {
               }}
             />
           )}
+          {read && experiences.length > 0 && (
+            <div className="experience">
+              <select
+                aria-label="Read experience"
+                value={experienceId}
+                onChange={(e) => {
+                  setExperienceId(e.target.value);
+                  setScreen("");
+                  setRoute([]);
+                  if (order.length) choose(order[0]);
+                }}
+              >
+                <option value="">Manuscript order</option>
+                {experiences.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {experience && (
+            <div className="experience">
+              <article className="sheet">
+                <SequencePreview
+                  key={experience.id}
+                  book={data.book}
+                  p={experience}
+                  onScreen={setScreen}
+                />
+              </article>
+            </div>
+          )}
           {read &&
+            !experience &&
             (point ? (
               <div className="experience">
                 <div className="row">
@@ -876,7 +1149,7 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                 </div>
                 <article className="sheet">
                   <Writing
-                    p={p}
+                    p={{ ...p, parts: projected(data.book, p, route) }}
                     library={library}
                     route={route}
                     choose={(v) => {
@@ -955,6 +1228,10 @@ function Studio({ cat, data, save, fail, busy }: Props) {
                   save={save}
                   history={() => openHistory(f.revision)}
                   jump={() => {
+                    const plan = pages.find(
+                      (p) => p.id === f.page && planKinds.includes(p.kind),
+                    );
+                    if (plan) return openPlan(plan, f.part);
                     if (library.some((x) => x.id === f.page))
                       return navigate(f.page);
                     const o =
@@ -986,43 +1263,54 @@ function Studio({ cat, data, save, fail, busy }: Props) {
             <History key={at} start={at} {...{ data, cat, save }} />
           )}
         </main>
-        {lib && entry && library.some((x) => x.id === entry.id) && (
-          <>
-            <button
-              className="compact reviewToggle"
-              onClick={() => {
-                setNav(false);
-                setSide(true);
-              }}
-            >
-              <MessagesSquare />
-              Review
-            </button>
-            <aside className={"inspector " + (side ? "open" : "")}>
-              <div className="row">
-                <small>Review · {entry.title}</small>
-                <div className="spacer" />
-                <button
-                  aria-label="Close review"
-                  className="compact"
-                  onClick={() => setSide(false)}
-                >
-                  <X />
-                </button>
-              </div>
-              <Review
-                key={entry.id}
-                data={data}
-                p={entry}
-                part=""
-                quote=""
-                save={save}
-                history={openHistory}
-              />
-            </aside>
-          </>
-        )}
-        {p && (board || read || tab === "Manuscript") && (
+        {!composing &&
+          (planning || lib) &&
+          target &&
+          (planning || library.some((x) => x.id === entry?.id)) && (
+            <>
+              <button
+                className="compact reviewToggle"
+                onClick={() => {
+                  setNav(false);
+                  setSide(true);
+                }}
+              >
+                <MessagesSquare />
+                {planning && editable ? "Details" : "Review"}
+              </button>
+              <aside className={"inspector " + (side ? "open" : "")}>
+                <div className="row">
+                  <small>
+                    {planning ? "Selection" : "Review · " + target.title}
+                  </small>
+                  <div className="spacer" />
+                  <button
+                    aria-label="Close review"
+                    className="compact"
+                    onClick={() => setSide(false)}
+                  >
+                    <X />
+                  </button>
+                </div>
+                {planning && <div id="selectionTools" />}
+                <Review
+                  key={target.id + targetPart}
+                  data={data}
+                  place={
+                    planning
+                      ? undefined
+                      : order.find((o) => o.id === anchor?.place)
+                  }
+                  p={target}
+                  part={targetPart}
+                  quote=""
+                  save={save}
+                  history={openHistory}
+                />
+              </aside>
+            </>
+          )}
+        {experience && screen && (
           <>
             <button
               className="compact reviewToggle"
@@ -1032,67 +1320,118 @@ function Studio({ cat, data, save, fail, busy }: Props) {
               Review
             </button>
             <aside className={"inspector " + (side ? "open" : "")}>
-              <div className="row">
-                <small>
-                  {read ? (
-                    "Read-through"
-                  ) : (
-                    <>
-                      <Icon kind={p.kind} />
-                      {p.kind}
-                    </>
-                  )}
-                </small>
-                <div className="spacer" />
-                {!read && editable && (
-                  <button className="subtle" onClick={() => edit(p)}>
-                    <PenLine />
-                    Edit
-                  </button>
-                )}
-                {!read && (
-                  <button
-                    aria-label="Card options"
-                    onClick={() => setPopup("options")}
-                  >
-                    <MoreHorizontal />
-                  </button>
-                )}
-                <button className="compact" onClick={() => setSide(false)}>
-                  <X />
-                </button>
-              </div>
-              {!read && (
-                <>
-                  <h2>{p.title}</h2>
-                  <div className="row wrap related">
-                    {library
-                      .filter((x) => references(p, x.id))
-                      .map((x) => (
-                        <button key={x.id} onClick={() => navigate(x.id)}>
-                          {x.kind === "Character" ? <UserRound /> : <Globe2 />}
-                          {x.title}
-                        </button>
-                      ))}
-                  </div>
-                  {board && (
-                    <>
-                      <p>{p.synopsis}</p>
-                      <button className="link" onClick={() => jump(current)}>
-                        Open manuscript <ArrowRight />
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-              {review}
+              <button
+                aria-label="Close review"
+                className="compact"
+                onClick={() => setSide(false)}
+              >
+                <X />
+              </button>
+              <Review
+                key={screen}
+                data={data}
+                p={experience}
+                part={screen}
+                quote=""
+                save={save}
+                history={openHistory}
+                blind
+              />
             </aside>
           </>
         )}
+        {!experience &&
+          !composing &&
+          p &&
+          (board || read || tab === "Manuscript") && (
+            <>
+              <button
+                className="compact reviewToggle"
+                onClick={() => setSide(!side)}
+              >
+                <MessagesSquare />
+                {tab === "Manuscript" && editable && !speaker
+                  ? "Details"
+                  : "Review"}
+              </button>
+              <aside className={"inspector " + (side ? "open" : "")}>
+                <div className="row">
+                  <small>
+                    {read ? (
+                      "Read-through"
+                    ) : !board ? (
+                      "Selection"
+                    ) : (
+                      <>
+                        <Icon kind={p.kind} />
+                        {p.kind}
+                      </>
+                    )}
+                  </small>
+                  <div className="spacer" />
+                  {tab === "Manuscript" && (
+                    <button
+                      aria-label="Card options"
+                      onClick={() => setPopup("options")}
+                    >
+                      <MoreHorizontal />
+                    </button>
+                  )}
+                  <button className="compact" onClick={() => setSide(false)}>
+                    <X />
+                  </button>
+                </div>
+                {!read && (
+                  <>
+                    {board ? <h2>{p.title}</h2> : <div id="selectionTools" />}
+                    <div className="row wrap related">
+                      {library
+                        .filter((x) => references(p, x.id))
+                        .map((x) => (
+                          <button key={x.id} onClick={() => navigate(x.id)}>
+                            {x.kind === "Character" ? (
+                              <UserRound />
+                            ) : (
+                              <Globe2 />
+                            )}
+                            {x.title}
+                          </button>
+                        ))}
+                    </div>
+                    {pages
+                      .filter((x) =>
+                        x.parts.some((b) => b.destination === point.id),
+                      )
+                      .map((x) => (
+                        <button
+                          className="link"
+                          key={x.id}
+                          onClick={() => {
+                            if (planKinds.includes(x.kind)) openPlan(x);
+                            else jump(order.find((o) => o.page === x.id)!);
+                          }}
+                        >
+                          {x.kind} · {x.title}
+                        </button>
+                      ))}
+                    {board && (
+                      <>
+                        <p>{p.synopsis}</p>
+                        <button className="link" onClick={() => jump(current)}>
+                          Open manuscript <ArrowRight />
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+                {review}
+              </aside>
+            </>
+          )}
       </div>
       <footer className="status">
         <span>
-          {busy ? "Saving…" : e.frozen ? "Immutable milestone" : "Saved"} · v
+          {busy ? "Saving…" : e.frozen ? "Immutable milestone" : e.name} · v
           {e.head}
         </span>
         <div className="spacer" />
@@ -1121,30 +1460,6 @@ function Studio({ cat, data, save, fail, busy }: Props) {
             )}
           </div>
         </Modal>
-      )}
-      {popup === "edit" && editor && (
-        <Editor
-          {...{
-            data:
-              (lib || editingReference) && showAll
-                ? { ...data, book: { ...data.book, library: visibleLib } }
-                : data,
-            cat,
-            initial: editor,
-            selected: current?.id,
-            lib: editingReference,
-            parent,
-            save,
-            fail,
-          }}
-          close={(saved) => {
-            setPopup("");
-            if (editingReference && saved) {
-              if (!editor.version) clear();
-              selectEntry(editor.id);
-            }
-          }}
-        />
       )}
       {popup === "vocab" && (
         <Modal title="Library vocabulary" close={() => setPopup("")}>
@@ -1192,10 +1507,6 @@ function Studio({ cat, data, save, fail, busy }: Props) {
             {editable && (
               <>
                 <div className="row wrap">
-                  <button onClick={() => edit(card)}>
-                    <PenLine />
-                    Edit
-                  </button>
                   <button onClick={() => add(current.id)}>
                     <Plus />
                     Add child

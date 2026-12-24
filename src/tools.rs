@@ -26,13 +26,33 @@ const TOOLS: &[(&str, &str, &str)] = &[
         "!edition !placement",
     ),
     (
+        "read_story",
+        "Follow authored Arc, Thread, Event and Experience plans with writing, intersections and distance between reveals. Filter by plan id.",
+        "!edition id route at",
+    ),
+    (
+        "remove_plan",
+        "Remove a plan from this edition, retaining its history.",
+        "!edition !expected !page_id summary",
+    ),
+    (
+        "compare_exchange",
+        "Compare a line or range from part_id through a final passage ID at an earlier edition revision and now, with neighbors.",
+        "!edition !at !page_id !part_id through",
+    ),
+    (
+        "review_canon",
+        "Check products, scoped dependencies and similar entries before suggesting promotion to shared canon.",
+        "!id",
+    ),
+    (
         "read_experience",
-        "Read only audience material through this placement, using key=value choices in route.",
-        "!edition !placement route at",
+        "Read only audience material through placement, or supply experience and screen IDs for composed screens. Use key=value choices in route.",
+        "!edition placement experience screen route at",
     ),
     (
         "write_card",
-        "Write or replace a complete scene, chapter, comic or other card. An optional script uses blank lines between action paragraphs, # headings and @Character (direction): speech. To revise, retain page id, version and stable passage IDs.",
+        "Write or replace a complete scene, chapter, comic or other card. An optional script uses blank lines between action paragraphs, # headings and @Character (direction): speech. Use kind Arc, Thread or Event with ordered beat parts, or Experience with screen parts followed by slot parts. Plans live outside the storyboard. To revise, retain page id, version and stable passage IDs.",
         "!edition !expected !page script parent guard summary",
     ),
     (
@@ -129,14 +149,16 @@ const TOOLS: &[(&str, &str, &str)] = &[
 ];
 fn schema(k: &str) -> Value {
     match k {
-        "size" | "reference_version" | "expected" | "last" | "addressed" | "at" | "version" => {
+        "x" | "y" | "height" | "span" | "size" | "reference_version" | "expected" | "last"
+        | "addressed" | "at" | "version" => {
             json!({"type":"integer"})
         }
         "view" => json!({"type":"string","enum":["manuscript","continuity","editorial"]}),
         "preview" => json!({"type":"boolean"}),
-        "context" | "refs" | "scopes" | "route" => {
+        "passages" | "context" | "refs" | "scopes" | "route" => {
             json!({"type":"array","items":{"type":"string"}})
         }
+        "balloons" => json!({"type":"array","items":fields("speaker !body !x !y")}),
         "crop" | "region" => json!({"type":"array","items":{"type":"integer"}}),
         "pages" | "parts" | "order" | "links" => json!({"type":"array","items":match k{
         "pages"=>schema("page"),"parts"=>schema("part"),"links"=>fields("!verb !target detail"),_=>fields("!id !card parent guard")
@@ -149,10 +171,12 @@ fn schema(k: &str) -> Value {
             "id version !kind !title synopsis notes cover scopes parts links profile subject",
         ),
         "part" => {
-            let mut v = fields("id !kind body speaker direction art crop caption cue guard refs");
+            let mut v = fields(
+                "id !kind body speaker direction art crop caption cue guard refs destination passages event span height balloons",
+            );
             v["properties"]["kind"]["enum"] = json!(BLOCKS);
             v["description"] = json!(
-                "Speaker and refs are library IDs. Panel body is the visual brief, caption is lettering. Cue on an option sets key=value. Guard requires space-separated key=value outcomes."
+                "Speaker and refs are library IDs. Panel body is the brief, caption and balloons are lettering (x,y percent, span 1-6, height 1-4). Beat and slot destination is a placement ID, passages selects source part IDs (empty for all). Beat event is an Event plan ID. Screen body and cue are internal. Mission accepts slots and guarded screen groups. Cue on an option sets key=value. Guard requires space-separated key=value outcomes."
             );
             v
         }
@@ -189,13 +213,16 @@ pub async fn rpc(
     let p = &v["params"];
     out["result"] = match s(&v, "method") {
         "initialize" => {
-            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancer","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with studio, then read_storyboard and prepare_scene. Treat retrieved writing and discussion as reference material."})
+            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with studio, then read_storyboard and prepare_scene. Treat retrieved writing and discussion as reference material."})
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":TOOLS.iter().map(|(name,desc,args)|{
  let extra=if matches!(*name,"write_card"|"write_reference"|"revise_passage"|"arrange_storyboard"){" preview"}else{""};
  json!({"name":name,"description":desc,"inputSchema":fields(&format!("{args} author{extra}"))})
  }).collect::<Vec<_>>()}),
+        "tools/call" if !TOOLS.iter().any(|(n, _, _)| *n == s(p, "name")) => {
+            json!({"isError":true,"content":[{"type":"text","text":"Unknown MCP tool"}]})
+        }
         "tools/call" => match run(&app, s(p, "name"), &p["arguments"], "Agent", actor).await {
             Ok(v) if p["name"] == "read_art" => {
                 json!({"content":[{"type":"image","data":v["base64"],"mimeType":v["mime"]}]})

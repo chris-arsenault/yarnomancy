@@ -13,7 +13,22 @@ pub fn valid_id(s: &str) -> bool {
 }
 #[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
 #[serde(default, deny_unknown_fields)]
+pub struct Balloon {
+    pub speaker: String,
+    pub body: String,
+    pub x: i32,
+    pub y: i32,
+}
+#[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
+#[serde(default, deny_unknown_fields)]
 pub struct Part {
+    pub destination: String,
+    pub passages: Vec<String>,
+    pub event: String,
+    pub span: i32,
+    pub height: i32,
+    #[sqlx(skip)]
+    pub balloons: Vec<Balloon>,
     pub id: String,
     pub kind: String,
     pub body: String,
@@ -74,6 +89,7 @@ pub struct Book {
     pub order: Vec<Place>,
     pub library: Vec<Page>,
 }
+pub const PLANS: &[&str] = &["Arc", "Thread", "Event", "Experience"];
 pub const TYPES: &[&str] = &[
     "Sequence",
     "Scene",
@@ -90,6 +106,11 @@ pub const TYPES: &[&str] = &[
     "Outline",
 ];
 pub const BLOCKS: &[&str] = &[
+    "beat",
+    "screen",
+    "slot",
+    "success",
+    "failure",
     "paragraph",
     "heading",
     "action",
@@ -126,6 +147,9 @@ pub fn active(guard: &str, route: &[String]) -> bool {
         .all(|g| route.iter().any(|a| a == g))
 }
 impl Page {
+    pub fn plan(&self) -> bool {
+        PLANS.contains(&self.kind.as_str())
+    }
     pub fn prepare(&mut self) -> Result<()> {
         if self.id.is_empty() {
             self.id = uid()
@@ -151,6 +175,18 @@ impl Page {
             ensure!(
                 rect(&p.crop) && condition(&p.guard),
                 "Invalid crop or condition"
+            );
+            ensure!(
+                (0..=6).contains(&p.span)
+                    && (0..=4).contains(&p.height)
+                    && (p.kind == "panel" || p.balloons.is_empty()),
+                "Check panel size and lettering"
+            );
+            ensure!(
+                p.balloons.iter().all(|l| !l.body.trim().is_empty()
+                    && (0..=100).contains(&l.x)
+                    && (0..=100).contains(&l.y)),
+                "Give each balloon text and a position inside its panel"
             );
             if p.kind == "option" {
                 ensure!(
@@ -189,6 +225,12 @@ impl Page {
                 p.refs
                     .iter()
                     .map(String::as_str)
+                    .chain(
+                        p.balloons
+                            .iter()
+                            .filter(|l| !l.speaker.is_empty())
+                            .map(|l| l.speaker.as_str()),
+                    )
                     .chain((!p.speaker.is_empty()).then_some(p.speaker.as_str()))
             }))
     }
@@ -251,7 +293,7 @@ impl Book {
                 "Invalid placement ID or condition"
             );
             ensure!(
-                self.pages.iter().any(|x| x.id == p.page),
+                self.pages.iter().any(|x| x.id == p.page && !x.plan()),
                 "Missing card {}",
                 p.page
             );
@@ -267,7 +309,7 @@ impl Book {
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
             ensure!(
-                TYPES.contains(&p.kind.as_str()) && !lib.contains_key(p.id.as_str()),
+                (p.plan() || TYPES.contains(&p.kind.as_str())) && !lib.contains_key(p.id.as_str()),
                 "Invalid card kind or ID"
             );
             for id in p.references() {
@@ -282,7 +324,14 @@ impl Book {
                     "Choose a character for a dossier or a world entry for lore"
                 );
             }
+            self.check_composition(p)?;
             for b in &p.parts {
+                ensure!(
+                    b.balloons.iter().all(
+                        |l| l.speaker.is_empty() || lib[l.speaker.as_str()].kind == "Character"
+                    ),
+                    "Select a character for speech"
+                );
                 if !b.speaker.is_empty() {
                     ensure!(
                         lib[b.speaker.as_str()].kind == "Character",
@@ -290,6 +339,61 @@ impl Book {
                     );
                 }
             }
+        }
+        Ok(())
+    }
+    fn check_composition(&self, page: &Page) -> Result<()> {
+        let mut screen = false;
+        for b in &page.parts {
+            let ok = match page.kind.as_str() {
+                "Experience" => b.kind == "screen" || (screen && b.kind == "slot"),
+                "Event" | "Thread" | "Arc" => b.kind == "beat",
+                "Mission" => b.kind != "beat",
+                _ => !matches!(b.kind.as_str(), "screen" | "beat" | "slot"),
+            };
+            ensure!(
+                ok,
+                "Check {} in {}. Start each experience with a screen.",
+                b.kind,
+                page.title
+            );
+            screen |= b.kind == "screen";
+            ensure!(
+                b.event.is_empty()
+                    || (b.kind == "beat"
+                        && self
+                            .pages
+                            .iter()
+                            .any(|p| p.kind == "Event" && p.id == b.event && p.id != page.id)),
+                "Choose an event in this edition"
+            );
+            if b.destination.is_empty() {
+                ensure!(
+                    b.kind != "slot" && b.passages.is_empty(),
+                    "Choose a source in {}",
+                    page.title
+                );
+                continue;
+            }
+            ensure!(
+                matches!(b.kind.as_str(), "beat" | "slot"),
+                "Link a beat or a screen source"
+            );
+            let Some(place) = self.order.iter().find(|p| p.id == b.destination) else {
+                bail!("Relink {} before removing its source", page.title)
+            };
+            let source = self.page(&place.page)?;
+            ensure!(
+                page.kind != "Mission" || source.kind != "Mission",
+                "A mission can include scenes and passages from other cards"
+            );
+            ensure!(
+                b.passages
+                    .iter()
+                    .all(|id| source.parts.iter().any(|p| &p.id == id)),
+                "Relink the selected passages in {} before removing them",
+                page.title
+            );
         }
         Ok(())
     }

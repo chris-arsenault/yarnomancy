@@ -8,7 +8,7 @@ terraform {
   }
   backend "s3" {
     region       = "us-east-1"
-    key          = "projects/yarnomancer.tfstate"
+    key          = "projects/yarnomancy.tfstate"
     encrypt      = true
     use_lockfile = true
   }
@@ -18,7 +18,7 @@ provider "aws" {
   region = "us-east-1"
   default_tags {
     tags = {
-      Project   = "yarnomancer"
+      Project   = "yarnomancy"
       ManagedBy = "Terraform"
     }
   }
@@ -31,15 +31,15 @@ module "ctx" {
 # ── Database credentials (populated by ahara-db-migrate) ────────────────────
 
 data "aws_ssm_parameter" "db_username" {
-  name = "/ahara/db/yarnomancer/username"
+  name = "/ahara/db/yarnomancy/username"
 }
 
 data "aws_ssm_parameter" "db_password" {
-  name = "/ahara/db/yarnomancer/password"
+  name = "/ahara/db/yarnomancy/password"
 }
 
 data "aws_ssm_parameter" "db_database" {
-  name = "/ahara/db/yarnomancer/database"
+  name = "/ahara/db/yarnomancy/database"
 }
 
 # ── Shared Ahara MCP auth endpoints (published by ahara-auth) ───────────────
@@ -61,9 +61,9 @@ data "aws_ssm_parameter" "web_client_id" {
 }
 
 locals {
-  prefix        = "yarnomancer"
-  site_hostname = "yarnomancer.ahara.io"
-  api_hostname  = "api.yarnomancer.ahara.io"
+  prefix        = "yarnomancy"
+  site_hostname = "yarnomancy.ahara.io"
+  api_hostname  = "api.yarnomancy.ahara.io"
 
   api_db_env = {
     DB_HOST     = module.ctx.rds.address
@@ -96,7 +96,7 @@ module "api" {
   alb     = module.ctx.alb
   cognito = module.ctx.cognito
 
-  # The edge module below owns the api.yarnomancer.ahara.io Route53 record.
+  # The edge module below owns the api.yarnomancy.ahara.io Route53 record.
   dns_record = false
 
   # RFC 9728 protected resource metadata read by chat agents after a 401 from /mcp.
@@ -129,7 +129,7 @@ module "api" {
 
   lambdas = {
     api = {
-      binary                         = "${path.module}/../../target/lambda/yarnomancer/bootstrap"
+      binary                         = "${path.module}/../../target/lambda/yarnomancy/bootstrap"
       memory_size                    = 1024
       reserved_concurrent_executions = 5
       routes = [
@@ -140,7 +140,7 @@ module "api" {
           authenticated = true
           jwt_claims = [
             { name = "client_id", values = [local.web_client_id] },
-            { name = "ahara_apps", format = "string-array", values = ["yarnomancer"] },
+            { name = "ahara_apps", format = "string-array", values = ["yarnomancy"] },
             { name = "token_use", values = ["access"] },
           ]
         },
@@ -151,7 +151,7 @@ module "api" {
           authenticated = true
           jwt_claims = [
             { name = "aud", values = ["https://${local.api_hostname}/mcp"] },
-            { name = "ahara_apps", format = "string-array", values = ["yarnomancer"] },
+            { name = "ahara_apps", format = "string-array", values = ["yarnomancy"] },
             { name = "token_use", values = ["access"] },
           ]
         },
@@ -161,7 +161,7 @@ module "api" {
 }
 
 # CloudFront in front of the API: swaps Ahara API keys, adds WWW-Authenticate on
-# ALB 401s for MCP OAuth discovery, and owns the api.yarnomancer.ahara.io DNS record.
+# ALB 401s for MCP OAuth discovery, and owns the api.yarnomancy.ahara.io DNS record.
 module "edge" {
   source = "../../.ahara-tf-patterns/modules/edge"
 

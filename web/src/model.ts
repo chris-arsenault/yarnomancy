@@ -1,5 +1,12 @@
 import { request, config } from "./session";
+export type Balloon = { speaker: string; body: string; x: number; y: number };
 export type Block = {
+  destination: string;
+  passages: string[];
+  event: string;
+  span: number;
+  height: number;
+  balloons: Balloon[];
   id: string;
   kind: string;
   body: string;
@@ -90,6 +97,12 @@ export const id = () =>
   ).join("");
 export const block = (kind: string, body = ""): Block => ({
   id: id(),
+  destination: "",
+  passages: [],
+  event: "",
+  span: 0,
+  height: 0,
+  balloons: [],
   kind,
   body,
   speaker: "",
@@ -225,4 +238,92 @@ export async function upload(file: Blob) {
     r.readAsDataURL(file);
   });
   return (await api<{ id: string }>("upload_art", { base64: data })).id;
+}
+
+export const storyKinds = ["Arc", "Thread", "Event"];
+export const planKinds = [...storyKinds, "Experience"];
+export function source(book: Book, b: Block) {
+  const at = book.order.find((o) => o.id === b.destination);
+  const card = book.pages.find((p) => p.id === at?.page);
+  if (!at || !card) return;
+  return {
+    at,
+    card,
+    parts: card.parts.filter(
+      (p) => !b.passages.length || b.passages.includes(p.id),
+    ),
+  };
+}
+export function screens(p: Page) {
+  const groups: { screen?: Block; parts: Block[] }[] = [];
+  for (const b of p.parts) {
+    if (b.kind === "screen") groups.push({ screen: b, parts: [] });
+    else {
+      if (!groups.length) groups.push({ parts: [] });
+      groups.at(-1)!.parts.push(b);
+    }
+  }
+  return groups;
+}
+export function projected(
+  book: Book,
+  p: Page,
+  route: string[],
+  ids: string[] = [],
+): Block[] {
+  const visible = path(book.order, route);
+  return screens(p).flatMap(({ screen, parts }) => {
+    if (screen && !active(screen.guard, route)) return [];
+    return parts.flatMap((b) => {
+      if (
+        (ids.length && !ids.includes(b.id)) ||
+        !active(b.guard, route) ||
+        b.kind === "note"
+      )
+        return [];
+      if (b.kind !== "slot") return [b];
+      const src = source(book, b);
+      return src && visible.includes(src.at)
+        ? projected(book, src.card, route, b.passages).map((x) => ({
+            ...x,
+            id: b.id + "-" + x.id,
+          }))
+        : [];
+    });
+  });
+}
+
+// Split linked excerpts in the same save as the manuscript. A slot containing
+// the full scene should keep showing both halves, in their original order.
+export function splitLinks(
+  pages: Page[],
+  original: string,
+  continuation: string,
+  moved: Block[],
+) {
+  const ids = new Set(moved.map((b) => b.id));
+  return pages.flatMap((p) => {
+    let changed = false;
+    const parts = p.parts.flatMap((b) => {
+      if (b.destination !== original) return [b];
+      const first = b.passages.filter((id) => !ids.has(id));
+      const second = b.passages.filter((id) => ids.has(id));
+      if (b.passages.length && !second.length) return [b];
+      if (b.kind === "beat" && !b.passages.length) return [b];
+      changed = true;
+      if (b.passages.length && !first.length)
+        return [{ ...b, destination: continuation }];
+      return [
+        { ...b, passages: first },
+        {
+          ...b,
+          id: id(),
+          destination: continuation,
+          passages: second,
+          body: "",
+        },
+      ];
+    });
+    return changed ? [{ ...p, parts }] : [];
+  });
 }

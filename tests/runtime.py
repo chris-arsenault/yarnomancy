@@ -67,7 +67,7 @@ with (
     tempfile.TemporaryDirectory() as directory,
     HTTPServer(("127.0.0.1", 0), Runtime) as runtime,
 ):
-    bootstrap = Path("target/lambda/yarnomancer/bootstrap").resolve()
+    bootstrap = Path("target/lambda/yarnomancy/bootstrap").resolve()
     invocation = subprocess.Popen(
         [str(bootstrap)],
         cwd=directory,
@@ -77,12 +77,12 @@ with (
             "DB_USERNAME": "postgres",
             "DB_PASSWORD": "",
             "DB_NAME": "postgres",
-            "APP_BASE_URL": "https://yarnomancer.ahara.io",
+            "APP_BASE_URL": "https://yarnomancy.ahara.io",
             "ASSET_BUCKET": "local-test-bucket",
             "AWS_REGION": "us-east-1",
             "AWS_EC2_METADATA_DISABLED": "true",
             "AWS_LAMBDA_RUNTIME_API": f"127.0.0.1:{runtime.server_port}",
-            "AWS_LAMBDA_FUNCTION_NAME": "yarnomancer",
+            "AWS_LAMBDA_FUNCTION_NAME": "yarnomancy",
             "AWS_LAMBDA_FUNCTION_MEMORY_SIZE": "512",
             "AWS_LAMBDA_FUNCTION_VERSION": "1",
         },
@@ -96,7 +96,7 @@ with (
         assert [r["statusCode"] for r in results] == [401, 200, 200], results
         assert (
             results[1]["headers"]["access-control-allow-origin"]
-            == "https://yarnomancer.ahara.io"
+            == "https://yarnomancy.ahara.io"
         )
         assert "Dialogue" in json.loads(body(results[1]))["cards"]
         catalog = json.loads(body(results[2]))["result"]["tools"]

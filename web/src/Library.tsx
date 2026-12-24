@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, PenLine, Plus, BookOpen } from "lucide-react";
 import { Art, Modal } from "./ui";
 import { Text, Writing } from "./Reading";
 import {
+  api,
   block,
   page,
   type Block,
@@ -16,7 +17,12 @@ export function references(p: Page, id: string) {
   return (
     p.subject === id ||
     p.links.some((l) => l.target === id) ||
-    p.parts.some((b) => b.speaker === id || b.refs.includes(id))
+    p.parts.some(
+      (b) =>
+        b.speaker === id ||
+        b.balloons.some((l) => l.speaker === id) ||
+        b.refs.includes(id),
+    )
   );
 }
 export function Profile({ entry, library }: { entry: Page; library: Page[] }) {
@@ -74,7 +80,16 @@ export function Library({
   characters,
   kind,
   clear,
+  subject,
+  setSubject,
 }: {
+  subject?: { entry: string; page: string; place?: string; part?: string };
+  setSubject: (s: {
+    entry: string;
+    page: string;
+    place?: string;
+    part?: string;
+  }) => void;
   data: State;
   entry?: Page;
   visibleLib: Page[];
@@ -93,13 +108,29 @@ export function Library({
     edition: e,
     book: { order, pages },
   } = data;
-  const [line, setLine] = useState<{ card: Page; part: Block }>();
+  const [line, setLine] = useState<{ place: string; part: string }>();
   const [query, setQuery] = useState("");
   const focusKey = "view/" + e.id + "/" + entry?.id;
   const [mode, setMode] = useState(
     () => sessionStorage.getItem(focusKey) || "Overview",
   );
   const editable = !e.frozen;
+  const [report, setReport] = useState<{
+    entry: Page;
+    similar: Page[];
+    products: Page[];
+    dependencies: Page[];
+    versions: number[];
+  }>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (entry)
+      setSubject({
+        entry: entry.id,
+        page: mode === "Overview" ? entry.id : "",
+      });
+  }, [entry?.id, mode, query]);
+
   if (!entry)
     return (
       <div className="empty">
@@ -128,7 +159,17 @@ export function Library({
   const uses = order.flatMap((o) => {
     const card = byId.get(o.page)!;
     return references(card, entry.id)
-      ? [{ o, card, lines: card.parts.filter((b) => b.speaker === entry.id) }]
+      ? [
+          {
+            o,
+            card,
+            lines: card.parts.filter(
+              (b) =>
+                b.speaker === entry.id ||
+                b.balloons.some((l) => l.speaker === entry.id),
+            ),
+          },
+        ]
       : [];
   });
   const count = uses.reduce((n, u) => n + u.lines.length, 0);
@@ -160,7 +201,11 @@ export function Library({
   const matches = (text: string) =>
     text.toLowerCase().includes(query.toLowerCase());
   const text = (b: Block) =>
-    ["image", "panel"].includes(b.kind) ? b.caption : b.body;
+    ["image", "panel"].includes(b.kind)
+      ? [b.caption, ...b.balloons.map((l) => l.body)]
+          .filter(Boolean)
+          .join(" · ")
+      : b.body;
   return (
     <div className="reference">
       <div className="mainTitle">
@@ -194,7 +239,7 @@ export function Library({
             </button>
           ))}
           <div className="spacer" />
-          {editable && (
+          {editable && mode === "Overview" && (
             <button className="subtle" onClick={() => edit(entry)}>
               <PenLine />
               Edit
@@ -259,6 +304,101 @@ export function Library({
                 .join(" or ")}{" "}
               · v{entry.version}
             </div>
+            {editable && (
+              <div className="row wrap">
+                <button
+                  className="subtle"
+                  onClick={() =>
+                    edit({
+                      ...entry,
+                      id: page(entry.kind).id,
+                      version: 0,
+                      scopes: ["product=" + e.product],
+                      title: entry.title + " · " + e.title,
+                      links: [
+                        ...entry.links,
+                        { verb: "inspired by", target: entry.id },
+                      ],
+                    })
+                  }
+                >
+                  Adapt for {e.title}
+                </button>
+                {!entry.scopes.includes("*") && (
+                  <button
+                    onClick={() =>
+                      api<NonNullable<typeof report>>("review_canon", {
+                        id: entry.id,
+                      })
+                        .then(setReport)
+                        .catch((x) => setError(String(x)))
+                    }
+                  >
+                    Review for shared canon
+                  </button>
+                )}
+              </div>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {report && (
+              <Modal
+                title="Review for shared canon"
+                close={() => setReport(undefined)}
+                wide
+              >
+                <div className="pad">
+                  <Profile entry={report.entry} library={visibleLib} />
+                  <h3>Newly available to</h3>
+                  <p>
+                    {[
+                      ...report.products.map((p) => p.title),
+                      "Future products",
+                    ].join(" · ")}
+                    . Frozen editions retain their original references.
+                  </p>
+                  {report.similar.map((x) => (
+                    <details key={x.id}>
+                      <summary>Same name · {x.title}</summary>
+                      <Profile entry={x} library={visibleLib} />
+                    </details>
+                  ))}
+                  {report.dependencies.length > 0 && (
+                    <>
+                      <h3>Also shared</h3>
+                      <p>
+                        These linked entries will become available in every
+                        product.
+                      </p>
+                      {report.dependencies.map((x) => (
+                        <details key={x.id}>
+                          <summary>
+                            {x.kind} · {x.title}
+                          </summary>
+                          <Profile entry={x} library={visibleLib} />
+                        </details>
+                      ))}
+                    </>
+                  )}
+                  <button
+                    className="primary"
+                    onClick={async () => {
+                      if (
+                        await save("promote_reference", {
+                          id: entry.id,
+                          reference_version: report.entry.version,
+                          versions: report.versions,
+                        })
+                      )
+                        setReport(undefined);
+                    }}
+                  >
+                    Share {report.dependencies.length + 1}{" "}
+                    {report.dependencies.length ? "entries" : "entry"} with all
+                    products
+                  </button>
+                </div>
+              </Modal>
+            )}
           </>
         ) : (
           <>
@@ -314,8 +454,33 @@ export function Library({
                         <h3>{card.title}</h3>
                         {found.map((b) => {
                           const i = card.parts.indexOf(b);
+                          if (line?.part === b.id && line.place === o.id)
+                            return (
+                              <ExchangeEdit
+                                key={b.id}
+                                {...{ card, i, library: visibleLib, save }}
+                                close={() => setLine(undefined)}
+                              />
+                            );
                           return (
-                            <div className="exchange" key={b.id}>
+                            <div
+                              className={
+                                "exchange " +
+                                (subject?.part === b.id &&
+                                subject.place === o.id
+                                  ? "focused"
+                                  : "")
+                              }
+                              key={b.id}
+                              onClick={() =>
+                                setSubject({
+                                  entry: entry.id,
+                                  page: card.id,
+                                  place: o.id,
+                                  part: b.id,
+                                })
+                              }
+                            >
                               {[card.parts[i - 1], b, card.parts[i + 1]].map(
                                 (other, j) =>
                                   other &&
@@ -348,12 +513,26 @@ export function Library({
                                   <BookOpen />
                                   Open scene
                                 </button>
-                                {editable && (
+                                <button
+                                  onClick={() =>
+                                    setSubject({
+                                      entry: entry.id,
+                                      page: card.id,
+                                      place: o.id,
+                                      part: b.id,
+                                    })
+                                  }
+                                >
+                                  Review line
+                                </button>
+                                {editable && b.kind === "line" && (
                                   <button
-                                    onClick={() => setLine({ card, part: b })}
+                                    onClick={() =>
+                                      setLine({ place: o.id, part: b.id })
+                                    }
                                   >
                                     <PenLine />
-                                    Edit line
+                                    Revise exchange
                                   </button>
                                 )}
                                 <small>
@@ -385,7 +564,31 @@ export function Library({
                         {card.title} <ArrowRight />
                       </button>
                       <small>{o.guard}</small>
-                      <Writing p={card} library={visibleLib} showNotes />
+                      <button
+                        onClick={() =>
+                          setSubject({
+                            entry: entry.id,
+                            page: card.id,
+                            place: o.id,
+                          })
+                        }
+                      >
+                        Review card
+                      </button>
+                      <Writing
+                        p={card}
+                        library={visibleLib}
+                        showNotes
+                        part={subject?.place === o.id ? subject.part : ""}
+                        select={(b) =>
+                          setSubject({
+                            entry: entry.id,
+                            page: card.id,
+                            place: o.id,
+                            part: b.id,
+                          })
+                        }
+                      />
                     </section>
                   ))}
               </>
@@ -393,53 +596,6 @@ export function Library({
           </>
         )}
       </article>
-      {line && (
-        <Modal
-          title={"Edit line · " + line.card.title}
-          close={() => setLine(undefined)}
-        >
-          <form
-            className="pad"
-            onSubmit={async (ev) => {
-              ev.preventDefault();
-              const form = new FormData(ev.currentTarget);
-              const field = line.part.kind === "line" ? "body" : "caption";
-              const part = {
-                ...line.part,
-                [field]: String(form.get("text")),
-                direction: String(form.get("direction") ?? line.part.direction),
-              };
-              if (
-                await save("revise_passage", {
-                  expected: data.edition.head,
-                  page_id: line.card.id,
-                  part,
-                  summary: "Revise " + entry.title + " in " + line.card.title,
-                })
-              )
-                setLine(undefined);
-            }}
-          >
-            {line.part.kind === "line" && (
-              <label>
-                Delivery
-                <input name="direction" defaultValue={line.part.direction} />
-              </label>
-            )}
-            <label>
-              {entry.title}
-              <textarea
-                name="text"
-                rows={4}
-                autoFocus
-                required
-                defaultValue={text(line.part)}
-              />
-            </label>
-            <button className="primary">Save line</button>
-          </form>
-        </Modal>
-      )}
     </div>
   );
 }
@@ -472,5 +628,101 @@ export function Journal({
         ))}
       </div>
     </Modal>
+  );
+}
+
+function ExchangeEdit({
+  card,
+  i,
+  library,
+  save,
+  close,
+}: {
+  card: Page;
+  i: number;
+  library: Page[];
+  save: Command;
+  close: () => void;
+}) {
+  const [draft, setDraft] = useState(card);
+  const [start, from] = useState(i),
+    [end, to] = useState(i);
+  const [busy, wait] = useState(false);
+  const change = (id: string, patch: Partial<Block>) =>
+    setDraft({
+      ...draft,
+      parts: draft.parts.map((b) => (id === b.id ? { ...b, ...patch } : b)),
+    });
+  return (
+    <section className="exchange focused exchangeEdit">
+      {start > 0 && (
+        <button className="link" onClick={() => from(start - 1)}>
+          <Plus />
+          Include previous
+        </button>
+      )}
+      {draft.parts.slice(start, end + 1).map((b, j) => {
+        const name = library.find((p) => p.id === b.speaker)?.title || b.kind;
+        if (
+          !["line", "action", "transition", "heading", "paragraph"].includes(
+            b.kind,
+          )
+        )
+          return (
+            <Writing
+              key={b.id}
+              p={{ ...draft, parts: [b] }}
+              library={library}
+            />
+          );
+        return (
+          <div key={b.id}>
+            <small>{name}</small>
+            {b.kind === "line" && (
+              <input
+                aria-label={"Direction · " + name}
+                placeholder="Delivery"
+                value={b.direction}
+                onChange={(e) => change(b.id, { direction: e.target.value })}
+              />
+            )}
+            <textarea
+              aria-label={"Writing · " + name}
+              rows={2}
+              autoFocus={start + j === i}
+              value={b.body}
+              onChange={(e) => change(b.id, { body: e.target.value })}
+            />
+          </div>
+        );
+      })}
+      {end < draft.parts.length - 1 && (
+        <button className="link" onClick={() => to(end + 1)}>
+          <Plus />
+          Include next
+        </button>
+      )}
+      <div className="row">
+        <button onClick={close}>Cancel</button>
+        <div className="spacer" />
+        <button
+          className="primary"
+          disabled={busy || draft === card}
+          onClick={async () => {
+            wait(true);
+            if (
+              await save("write_card", {
+                page: draft,
+                summary: "Revise exchange in " + card.title,
+              })
+            )
+              close();
+            else wait(false);
+          }}
+        >
+          Save exchange
+        </button>
+      </div>
+    </section>
   );
 }

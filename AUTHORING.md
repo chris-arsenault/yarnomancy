@@ -68,3 +68,39 @@ Call `read_character` with `edition` and `id` to read that character’s exchang
 For a reader-facing entry use `write_card` with kind `Dossier` and the character ID in `subject`, or kind `Lore` with a world entry ID in `subject`. Place the card at the reveal. Use `read_journal` with the same edition, route and stopping placement as `read_experience` to check what the reader knows. A reference comment uses `page_id` and `reference_version` with `comment_on_story`. Retrieve the reviewed text via `reference_revision` with `id` and `reference_version`.
 
 To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. PUT the exact bytes to the returned URL within five minutes using only the signed URL. Pass the returned stage ID to `upload_art` as `stage` to validate and store the image. A hosted `read_art` can return a smaller JPEG for review.
+
+## Follow a thread across scenes
+
+Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Give each `beat` a stable ID and write what happens in its body. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
+
+Use `read_story` with the edition and optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together.
+
+## Build the audience view
+
+A Mission can combine original writing with linked passages. Start a stage with a `screen` and follow it with writing such as a briefing, an objective, instructions or dialogue. Use a `slot` to draw from an existing scene or another non-mission card. A guard on a screen applies to the whole stage. For example, use `result=success` on the victory stage and `result=failure` on the retry stage.
+
+Write separate Experience plans for each audience path. The following page groups a line and the interface text visible beside it, then shows a mission. Use placement IDs from `read_storyboard` and passage IDs from `prepare_scene`. Omitting `passages` includes the full visible source. Slots follow their authored order, and selected passages within a slot follow source order.
+
+```json
+{
+  "kind": "Experience",
+  "title": "First play",
+  "parts": [
+    {"kind":"screen","id":"intro","body":"Before the first move","cue":"Level opens"},
+    {"kind":"slot","destination":"SCENE_PLACEMENT","passages":["LINE_ID"]},
+    {"kind":"slot","destination":"MENU_PLACEMENT","passages":["UNLOCK_LABEL_ID"]},
+    {"kind":"screen","id":"turn","body":"First turn"},
+    {"kind":"slot","destination":"MISSION_PLACEMENT"}
+  ]
+}
+```
+
+Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen through that point. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
+
+For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions as percentages. The reader receives the speech and resolved names. Keep the art direction in the panel body.
+
+## Review a revision
+
+Use `compare_exchange` with `edition`, `page_id`, `part_id`, optional `through` and the earlier edition revision in `at`. The response includes the selected range in both versions, the cast and neighboring passages. Replace the complete page in one `write_card` call when revising several lines together.
+
+Create product inventions with `scopes` set to `["product=PRODUCT_ID"]`. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. The studio lets a human review related records and share the reviewed versions together.

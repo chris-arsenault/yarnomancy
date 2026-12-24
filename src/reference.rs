@@ -37,7 +37,7 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
         }
         let mut dialogue = vec![];
         for (i, part) in card.parts.iter().enumerate() {
-            if part.speaker == id {
+            if part.speaker == id || part.balloons.iter().any(|l| l.speaker == id) {
                 dialogue.push(json!({"part":part,"before":i.checked_sub(1).and_then(|n|card.parts.get(n)),"after":card.parts.get(i+1)}));
             }
         }
@@ -57,7 +57,7 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
     for place in book.visible(&route) {
         let page = book.page(&place.page)?;
         if !page.subject.is_empty() {
-            let passages = crate::review::audience(book, page, &route)?;
+            let passages = crate::composition::audience(book, page, &route)?;
             if !passages.is_empty() {
                 entries.push(json!({"subject":page.subject,"name":book.page(&page.subject)?.title,"kind":page.kind,"passages":passages}));
             }
@@ -67,4 +67,73 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
         }
     }
     anyhow::bail!("That point is outside this route")
+}
+
+// Promotion changes scope on a new revision. Pinned editions keep the local version.
+pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Result<Value> {
+    let lib = library(db).await?;
+    let mut page = lib
+        .iter()
+        .find(|p| p.id == s(a, "id"))
+        .context("Choose a library entry")?
+        .clone();
+    ensure!(
+        !page.scopes.iter().any(|x| x == "*"),
+        "This entry is already shared"
+    );
+    let mut impacted = vec![];
+    let products: Vec<(String, String, Vec<String>)> =
+        sqlx::query_as("SELECT id,title,context FROM product ORDER BY title,id")
+            .fetch_all(&mut *db)
+            .await?;
+    for (id, title, ctx) in products {
+        if !page.applies(&id, &ctx) {
+            impacted.push(json!({"id":id,"title":title}))
+        }
+    }
+    // Traverse only the outgoing references for this proposal.
+    let mut ids = std::collections::HashSet::from([page.id.as_str()]);
+    loop {
+        let n = ids.len();
+        for p in &lib {
+            if ids.contains(p.id.as_str()) {
+                ids.extend(p.references());
+            }
+        }
+        if ids.len() == n {
+            break;
+        }
+    }
+    let dependencies: Vec<_> = lib
+        .iter()
+        .filter(|p| {
+            p.id != page.id && ids.contains(p.id.as_str()) && !p.scopes.iter().any(|x| x == "*")
+        })
+        .collect();
+    let conflicts = lib
+        .iter()
+        .filter(|x| {
+            x.id != page.id && x.kind == page.kind && x.title.eq_ignore_ascii_case(&page.title)
+        })
+        .collect::<Vec<_>>();
+    let versions: Vec<_> = dependencies.iter().map(|p| p.version).collect();
+    let report = json!({"entry":page,"products":impacted,"dependencies":dependencies,"similar":conflicts,"versions":versions});
+    if !publish {
+        return Ok(report);
+    }
+    ensure!(
+        num(a, "reference_version") == page.version,
+        "Entry changed. Review the new version first."
+    );
+    ensure!(
+        json!(versions) == a["versions"],
+        "Review the full set of scoped dependencies before sharing"
+    );
+    for dependency in dependencies {
+        let mut shared = dependency.clone();
+        shared.scopes = vec!["*".into()];
+        persist_reference(db, shared, author).await?;
+    }
+    page.scopes = vec!["*".into()];
+    persist_reference(db, page, author).await
 }

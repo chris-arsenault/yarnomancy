@@ -328,6 +328,8 @@ export async function example() {
     "The ferry turns back.",
   ].map((text, i) => ({
     ...block("panel", text),
+    span: [2, 4, 4, 2][i],
+    height: 2,
     caption: [
       "Six minutes to high water.",
       "Five.",
@@ -400,6 +402,60 @@ export async function example() {
   pages[1].links = [{ verb: "set in", target: sound }];
   pages[1].parts[3].refs = [tower];
   pages[2].parts[1].refs = [code];
+  const event = {
+    ...page("Event", "The keeper signals from the tower"),
+    synopsis: "The tower is occupied after the last evacuation.",
+    parts: [
+      {
+        ...block("beat", "The keeper sends the family signal."),
+        cue: "Before the last crossing",
+        refs: [code, tower],
+      },
+    ],
+  };
+  const thread = {
+    ...page("Thread", "Reading the flashes"),
+    parts: [
+      {
+        ...block("beat", "Eda sees the signal but dismisses it."),
+        destination: order[1].id,
+        passages: [pages[1].parts[3].id],
+        event: event.id,
+      },
+      {
+        ...block("beat", "Finn recognizes their father's request."),
+        destination: order[2].id,
+        passages: [pages[2].parts[1].id],
+        event: event.id,
+      },
+      {
+        ...block("beat", "Eda turns the ferry back."),
+        destination: order[3].id,
+        passages: [pages[3].parts[3].id],
+      },
+    ],
+  };
+  const slot = (n: number, ...ids: number[]) => ({
+    ...block("slot"),
+    destination: order[n].id,
+    passages: ids.map((i) => pages[n].parts[i].id),
+  });
+  const play = {
+    ...page("Experience", "The crossing · player view"),
+    parts: [
+      block("screen", "The last ferry"),
+      slot(1),
+      block("screen", "The signal"),
+      slot(2),
+      slot(3),
+      block("screen", "At the wheel"),
+      slot(4),
+      slot(5),
+      block("screen", "Under the bell"),
+      slot(6),
+    ],
+  };
+  pages.push(thread, event, play);
   await api("arrange_storyboard", {
     edition,
     expected: head,

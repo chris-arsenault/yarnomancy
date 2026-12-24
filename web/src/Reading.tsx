@@ -4,6 +4,11 @@ import { Art, Icon } from "./ui";
 import { active, type Page, type Block } from "./model";
 export const names: Record<string, string> = {
   line: "Dialogue",
+  beat: "Beat",
+  screen: "Screen",
+  slot: "Linked writing",
+  success: "Success",
+  failure: "Failure",
   panel: "Panel",
   instruction: "Tutorial",
   paragraph: "Paragraph",
@@ -39,6 +44,30 @@ export function Writing({
   showNotes?: boolean;
   region?: number[];
 }) {
+  if (route && p.kind !== "Comic" && p.parts.some((b) => b.kind === "panel")) {
+    const runs: Block[][] = [];
+    for (const part of p.parts) {
+      const last = runs.at(-1);
+      if (!last || (last[0].kind === "panel") !== (part.kind === "panel"))
+        runs.push([part]);
+      else last.push(part);
+    }
+    return (
+      <>
+        {runs.map((parts) => (
+          <Writing
+            key={parts[0].id}
+            p={{
+              ...p,
+              kind: parts[0].kind === "panel" ? "Comic" : p.kind,
+              parts,
+            }}
+            {...{ library, route, choose }}
+          />
+        ))}
+      </>
+    );
+  }
   return (
     <div className={"writing " + p.kind}>
       {p.parts
@@ -64,6 +93,11 @@ export function Writing({
                     }
                   : undefined
               }
+              style={
+                b.kind === "panel"
+                  ? { gridColumn: "span " + (b.span || 3) }
+                  : undefined
+              }
               data-part={b.id}
               tabIndex={select ? 0 : undefined}
               onKeyDown={(e) => {
@@ -75,20 +109,36 @@ export function Writing({
               )}
               {image && (
                 <>
-                  {b.art ? (
-                    <Art
-                      asset={b.art}
-                      crop={b.crop}
-                      alt={route ? "" : b.body}
-                      region={part === b.id ? region : undefined}
-                    />
-                  ) : (
-                    !route && (
-                      <div className="placeholder">
-                        {b.body || "Awaiting illustration"}
-                      </div>
-                    )
-                  )}
+                  <div className={"artFrame height" + (b.height || 0)}>
+                    {b.art ? (
+                      <Art
+                        asset={b.art}
+                        crop={b.crop}
+                        alt={route ? "" : b.body}
+                        region={part === b.id ? region : undefined}
+                      />
+                    ) : (
+                      !route && (
+                        <div className="placeholder">
+                          {b.body || "Awaiting illustration"}
+                        </div>
+                      )
+                    )}
+                    {b.balloons.map((l, i) => (
+                      <span
+                        className="balloon"
+                        title={library.find((x) => x.id === l.speaker)?.title}
+                        key={i}
+                        style={{
+                          left: l.x + "%",
+                          top: l.y + "%",
+                          transform: "translate(-" + l.x + "%,-" + l.y + "%)",
+                        }}
+                      >
+                        {l.body}
+                      </span>
+                    ))}
+                  </div>
                   {showNotes && b.art && <small>{b.body}</small>}
                 </>
               )}
@@ -99,6 +149,8 @@ export function Writing({
                 "briefing",
                 "objective",
                 "aftermath",
+                "success",
+                "failure",
                 "note",
                 "interface",
               ].includes(b.kind) && <small>{names[b.kind] || b.kind}</small>}

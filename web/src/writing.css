@@ -1,0 +1,431 @@
+.composer {
+  padding: 0 clamp(18px, 3vw, 46px) 26px;
+  --bar: -26px;
+}
+.composer .composeBar,
+.composer .tools {
+  background: var(--paper);
+  padding: 8px 0;
+  position: sticky;
+  top: var(--bar);
+  z-index: 2;
+  border-bottom: 1px solid var(--rule);
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.composer .composeBar {
+  border-radius: 6px 6px 0 0;
+}
+.composer .tools {
+  top: calc(var(--bar) + 53px);
+  margin: 8px 0 14px;
+  border-top: 1px solid var(--rule);
+  padding: 4px 0;
+}
+.composer .tools select {
+  width: auto;
+  max-width: 155px;
+  margin: 0;
+  font-size: 14px;
+  text-transform: capitalize;
+}
+.composer .title {
+  font-size: 28px;
+  background: none;
+  margin: 14px 0 2px;
+}
+.manuscript .sticky {
+  position: static;
+}
+.manuscript > div {
+  scroll-margin-top: 0;
+}
+.composer .metadata[open],
+.pasteBox {
+  padding: 10px 14px;
+  background: #f5f3ef;
+  border-radius: 6px;
+}
+.composer .metadata[open] summary {
+  color: var(--accent);
+}
+.composer .draftPage > .passage {
+  padding-block: 9px;
+  margin-block: 3px;
+  scroll-margin: 122px 0 56px;
+  white-space: normal;
+}
+.composer .draftPage > .marked {
+  background: #f0f6f3;
+  box-shadow: -3px 0 var(--accent);
+}
+.composer .passage textarea,
+.composer .cue select,
+.composer .cue input,
+.composer .tiptap {
+  background: none;
+  border: 0;
+  outline: none;
+  padding: 1px 4px;
+  min-height: 1.65em;
+  margin: 0;
+  field-sizing: content;
+  resize: none;
+  line-height: 1.55;
+}
+.composer .draftPage textarea {
+  text-align: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+}
+.composer .cue select {
+  font: 680 15px "Source Sans 3 Variable";
+  width: auto;
+  max-width: 100%;
+  margin: auto;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.composer .cue input {
+  font-style: italic;
+  text-align: center;
+  font-size: 16px;
+}
+.cue input:placeholder-shown:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+}
+.marked .cue input:placeholder-shown:not(:focus) {
+  position: static;
+  width: 100%;
+  height: auto;
+  opacity: 1;
+}
+.composer .keyHint {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.composer .voice .art {
+  max-width: 85px;
+}
+.composer .voice,
+.composer .annotations {
+  border-top: 1px solid var(--rule);
+  padding: 6px 0;
+  margin-top: 10px;
+}
+.composer .split {
+  border-top: 2px dashed #995a17;
+}
+.composer .tiptap {
+  white-space: pre-wrap;
+  min-height: 2.3em;
+}
+.tiptap p + p,
+.rich p + p {
+  margin-top: 0.65em;
+}
+.tiptap p:only-child:has(> .ProseMirror-trailingBreak:only-child):before {
+  content: "Start writing…";
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.richTools {
+  gap: 1px;
+  display: none;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.rich:focus-within .richTools,
+.marked > .rich .richTools {
+  display: flex;
+  flex-wrap: wrap;
+}
+.richTools button:has(svg:only-child) {
+  padding: 6px;
+}
+.draftPage :is(.beat, .slot, .screen, .success, .failure),
+.beatPreview {
+  border-left: 2px solid #9eb5ae;
+  padding: 14px;
+  margin: 14px 0;
+}
+.draftPage > .screen {
+  background: var(--ink);
+  color: white;
+}
+.draftPage > .screen small {
+  color: #f4e9dd;
+}
+.draftPage > .screen > input {
+  background: white;
+  color: var(--ink);
+}
+.draftPage > .screen.marked {
+  background: #23534e;
+}
+.draftPage > .screen textarea {
+  font: 600 22px var(--serif);
+}
+.draftPage > .screen textarea::placeholder {
+  color: #d6e3df;
+}
+.draftPage > .passage :is(select, input, .row, .sourcePicker) {
+  font: 15px "Source Sans 3 Variable";
+}
+.draftPage .passage input {
+  min-width: 0;
+}
+.sourcePicker {
+  padding: 4px 0;
+}
+.sourcePicker label {
+  font-weight: 400;
+}
+.draftPage .writing {
+  font-size: 16px;
+}
+.draftPage > .slot > .writing,
+.beatPreview .writing,
+.eventSummary {
+  border-left: 2px solid var(--rule);
+  padding: 6px 14px;
+}
+.sequencePreview > .row {
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 18px;
+}
+.writing.Comic {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+}
+.Comic > .passage:not(.panel) {
+  grid-column: 1/-1;
+}
+.Comic > .panel {
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+.Comic .panel.marked {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.artFrame {
+  position: relative;
+}
+.panel .artFrame {
+  flex: 1;
+  min-height: 104px;
+  background: #f3ede6;
+}
+.artFrame .placeholder {
+  margin: 0;
+}
+.panel .artFrame:is(.height1, .height2, .height3, .height4) .art {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+}
+.panel .artFrame:not(.height0) .art img {
+  height: 100%;
+  object-fit: cover;
+}
+.artFrame.height1 {
+  min-height: 115px;
+}
+.artFrame.height2 {
+  min-height: 195px;
+}
+.artFrame.height3 {
+  min-height: 290px;
+}
+.artFrame.height4 {
+  min-height: 395px;
+}
+.balloon {
+  position: absolute;
+  background: white;
+  max-width: 85%;
+  border: 1px solid var(--ink);
+  border-radius: 1.25em;
+  padding: 6px 10px;
+  font: 600 14px/1.2 "Source Sans 3 Variable";
+  text-align: center;
+}
+.balloonTools {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.exchange.focused {
+  box-shadow: -3px 0 var(--accent);
+  padding-left: 14px;
+  background: #f0f6f3;
+}
+.composer pre {
+  white-space: pre-wrap;
+}
+@media (max-width: 1200px) {
+  .toolbar nav button {
+    padding-inline: 8px;
+  }
+  .toolbar {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 1060px) {
+  .toolbar nav span {
+    display: none;
+  }
+  .toolbar nav button {
+    padding-inline: 13px;
+  }
+}
+@media (max-width: 760px) {
+  .composer {
+    --bar: -14px;
+    padding-inline: 14px;
+  }
+  .composer .composeBar button {
+    padding: 6px;
+  }
+  .composer .composeBar small {
+    font-size: 12px;
+  }
+  .composer .tools {
+    top: calc(var(--bar) + 48px);
+  }
+  .composer .tools select {
+    max-width: 100px;
+  }
+  .composer .tools button:has(svg:only-child) {
+    padding: 5px;
+  }
+  .composer .draftPage > .line {
+    padding-inline: 8%;
+  }
+  .writing.Comic > .panel {
+    grid-column: 1/-1 !important;
+  }
+  .toolbar nav button {
+    padding-inline: 8px;
+    flex-shrink: 0;
+    min-width: 34px;
+  }
+}
+@media (max-height: 600px) {
+  .composer .tools,
+  .composer .composeBar {
+    position: static;
+  }
+}
+#root {
+  overflow: clip;
+}
+html,
+body {
+  overflow: clip;
+}
+.composer .cue select {
+  font: 680 15px "Source Sans 3 Variable";
+  text-align: center;
+  text-transform: uppercase;
+}
+.propertiesRail {
+  order: 3;
+}
+.propertiesRail:not(.open):not(:has(.properties > *)) {
+  display: none;
+}
+.properties {
+  margin-block: 10px 16px;
+}
+.properties summary {
+  font-size: 14px;
+  color: var(--accent);
+}
+.properties > .voice .art {
+  max-width: 92px;
+}
+.properties .picture .art {
+  max-width: 86px;
+}
+.properties label {
+  margin-block: 6px;
+}
+.properties :is(.annotations, .voice) {
+  margin: 6px 0;
+}
+.properties .balloonTools {
+  padding: 2px 0;
+}
+.properties .balloonTools .row:first-child {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0;
+}
+.properties .balloonTools .row:first-child input {
+  grid-column: 1/-1;
+  grid-row: 2;
+}
+.properties .balloonTools span {
+  font-size: 13px;
+}
+.draftPage > .slot .sourceLabel {
+  font: 600 13px "Source Sans 3 Variable";
+  background: var(--light);
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+.draftPage > .beat .eventSummary {
+  font-size: 15px;
+  padding-block: 0;
+  border: 0;
+}
+.draftPage > .beat .eventSummary p {
+  margin-top: 0;
+}
+.draftPage > .passage .row {
+  gap: 4px;
+}
+.draftPage > .passage .row button {
+  padding-block: 4px;
+}
+.draftPage > .beat,
+.beatPreview {
+  margin: 0 0 1rem;
+  padding-left: 18px;
+}
+.draftPage > .slot:not(.marked) {
+  background: #faf8f4;
+}
+.draftPage > .screen textarea {
+  min-height: 1.35em;
+}
+@media (max-width: 990px) {
+  .propertiesRail:not(:has(.properties > *)) {
+    display: none;
+  }
+}
+.exchangeEdit {
+  padding: 14px;
+  font: 16px var(--serif);
+}
+.exchangeEdit :is(button, input, small) {
+  font-family: "Source Sans 3 Variable", sans-serif;
+}
+.exchangeEdit textarea {
+  field-sizing: content;
+}

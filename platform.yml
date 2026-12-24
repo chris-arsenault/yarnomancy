@@ -1,5 +1,5 @@
-project: yarnomancer
-prefix: yarnomancer
+project: yarnomancy
+prefix: yarnomancy
 migrations: db/migrations
 stack:
   - rust
@@ -9,7 +9,7 @@ rust_dir: .
 typescript_dir: web
 rust_artifacts:
   lambdas:
-    - yarnomancer
+    - yarnomancy
 browser_tests:
   runtime: host
   engines: [chromium]

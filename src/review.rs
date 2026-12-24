@@ -207,7 +207,7 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
     let mut out = vec![];
     for pl in b.visible(&route) {
         let p = b.page(&pl.page)?;
-        let passages = audience(b, p, &route)?;
+        let passages = crate::composition::audience(b, p, &route)?;
         if !passages.is_empty() {
             out.push(json!({"passages":passages}));
         }
@@ -216,30 +216,4 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
         }
     }
     anyhow::bail!("That point is outside this route")
-}
-
-pub fn audience(b: &Book, p: &Page, route: &[String]) -> Result<Vec<Value>> {
-    let mut passages = vec![];
-    for part in p
-        .parts
-        .iter()
-        .filter(|x| x.kind != "note" && active(&x.guard, route))
-    {
-        let name = if part.speaker.is_empty() {
-            ""
-        } else {
-            &b.page(&part.speaker)?.title
-        };
-        let image = matches!(part.kind.as_str(), "panel" | "image");
-        passages.push(json!({
-            "kind":part.kind,
-            "speaker":name,
-            "text":if image { &part.caption } else { &part.body },
-            "direction":if part.kind=="line" { &part.direction } else { "" },
-            "art":if image { &part.art } else { "" },
-            "crop":part.crop,
-            "chosen":part.kind=="option" && route.contains(&part.cue)
-        }));
-    }
-    Ok(passages)
 }

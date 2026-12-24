@@ -30,7 +30,7 @@ export function Logo() {
       >
         <img src="/ahara-a.svg" width="33" height="30" alt="" />
       </a>
-      <span>Yarnomancer</span>
+      <span>Yarnomancy</span>
     </div>
   );
 }
