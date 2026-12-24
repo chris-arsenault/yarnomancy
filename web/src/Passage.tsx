@@ -1,3 +1,4 @@
+import { GameLink } from "./Game";
 import { layoutOf } from "./studio";
 import { memo, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -353,6 +354,12 @@ export function partMenu(
     at,
     "Line type and actions",
     <>
+      <Item
+        icon={GitBranch}
+        run={() => pop(at, "Game binding", <GameLink page={p} b={b} />)}
+      >
+        Game binding
+      </Item>
       {kindsToo && !["slot", "screen", "image"].includes(b.kind) && (
         <>
           <KindList

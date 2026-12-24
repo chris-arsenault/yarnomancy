@@ -21,8 +21,20 @@ export function Placement({ place }: { place: Place }) {
       onSubmit={(e) => {
         e.preventDefault();
         const guard = String(new FormData(e.currentTarget).get("guard")).trim();
+        const val = (k: string) =>
+          String(new FormData(e.currentTarget).get(k) ?? "").trim();
         const next = {
           ...place,
+          game: {
+            ...place.game,
+            anywhere: mode === "unordered" && !parent,
+            banter: mode === "unordered" && val("banter") === "on",
+            after: val("after"),
+            site: val("site"),
+            key: val("key"),
+            title: val("title"),
+            location: val("location"),
+          },
           mode,
           parent: mode === "unplaced" ? "" : parent,
           guard,
@@ -59,13 +71,9 @@ export function Placement({ place }: { place: Place }) {
         mode !== "unplaced" && (
           <label>
             Level or section
-            <select
-              required={mode === "unordered"}
-              value={parent}
-              onChange={(e) => setParent(e.target.value)}
-            >
+            <select value={parent} onChange={(e) => setParent(e.target.value)}>
               <option value="">
-                {mode === "ordered" ? "Top level" : "Choose a level"}
+                {mode === "ordered" ? "Top level" : "Anywhere"}
               </option>
               {targets.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -87,6 +95,44 @@ export function Placement({ place }: { place: Place }) {
         />
       </label>
       <small>Use key=value. Separate conditions with spaces.</small>
+      {mode === "unordered" && (
+        <>
+          {store.page(place.page)?.kind === "Dialogue" && (
+            <label>
+              <input
+                name="banter"
+                type="checkbox"
+                defaultChecked={place.game?.banter}
+              />
+              Play as banter
+            </label>
+          )}
+          <label>
+            Fixed discovery location key
+            <input name="site" defaultValue={place.game?.site} />
+          </label>
+        </>
+      )}
+      <details>
+        <summary>Game presentation</summary>
+        <label>
+          After level key
+          <input name="after" defaultValue={place.game?.after} />
+        </label>
+
+        <label>
+          Game key
+          <input name="key" defaultValue={place.game?.key} />
+        </label>
+        <label>
+          Public title
+          <input name="title" defaultValue={place.game?.title} />
+        </label>
+        <label>
+          Location
+          <input name="location" defaultValue={place.game?.location} />
+        </label>
+      </details>
       <button>Apply placement</button>
     </form>
   );

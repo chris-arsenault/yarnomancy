@@ -70,7 +70,7 @@ Choose a page kind for the content and a placement mode for each use. `write_car
 | Mode | How the reader encounters the page |
 | --- | --- |
 | ordered | In story order by default. A parent puts it inside a section. |
-| unordered | Anywhere within its parent level or section. Supply the ordered parent's placement ID. |
+| unordered | Supply the level or section placement ID as parent. For campaign-wide availability leave parent empty and set game.anywhere to true. |
 | unplaced | Available to authors until assigned. Leave parent empty. |
 
 A condition can apply to either an ordered page or a discovery. This magazine is available anywhere on the level once power returns.
@@ -254,6 +254,18 @@ Write separate Experience plans for each audience path. The following page group
 Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen, from the first through that one. Pass a screen ID as `within` for one screen alone. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
 
 For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body. Plan the shot with `framing` (how close), `angle` (seen from where) and `focus` (the one thing to notice). Upload a rough sketch as the panel's art to try a layout, and replace it with the final picture later.
+
+## Export a game campaign and write banter
+
+Use a Mission placement per level. Under game, give it a stable key, a public title and a location. Use the same character key on each Dossier placement for that person. Use game.after on a journal placement for the level that unlocks it. Internal titles remain editorial.
+
+On each Experience screen, set game.stage to opening, introduction, briefing, gameplay, debrief, interlude or ending. Add game.level for the five level stages. Arrange slots in the order the player should see them. Give objectives a game.key. Put game.trigger on the writing that follows an event. The game defines the event names. Declare external facts in game.inputs and mechanical consequences in game.consumes as lists of key=value terms. Use normal outcome passages for the rules. Review those links with `follow_choice` and `check_story`.
+
+An unordered Dialogue placement with game.banter set to true is an incidental exchange. Its speakers determine who must be available. Use ordinary lines, actions and delivery directions. Other unordered pages are discoveries. Set game.after to a completed level key, game.site to a fixed discovery site, and guard to a condition as needed. To preview these with `read_discoveries`, pass completed level keys in completed and pass banter as true to include exchanges.
+
+Pass an Experience ID to `start_reading` as experience to use screen stops. Each key of encounters is a screen ID and its value is a list of optional placement IDs to read there. Omit encounters for a reading of the required writing alone. The reading preserves the screen content from the moment it was created.
+
+Use `freeze_milestone` and pass the frozen edition ID and the Experience ID to `export_campaign`. Append each chunk verbatim and send back record and offset from next until next is absent. Save the result with the .yarn extension.
 
 ## Name a version
 

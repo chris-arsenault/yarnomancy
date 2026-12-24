@@ -68,6 +68,18 @@ fn walk(
     if result {
         route.push(["result=success", "result=failure"][pick(2)].into());
     }
+    for term in book
+        .pages
+        .iter()
+        .flat_map(|p| &p.parts)
+        .filter_map(|p| p.game.as_ref())
+        .flat_map(|g| &g.inputs)
+        .collect::<BTreeSet<_>>()
+    {
+        if !route.iter().any(|v| key(v) == key(term)) && pick(2) == 1 {
+            route.push(term.clone());
+        }
+    }
     let mut parents = HashSet::from([""]);
     let mut shown = vec![];
     let mut words = 0;
@@ -317,7 +329,7 @@ pub fn follow(book: &Book, a: &Value) -> Result<Value> {
         .iter()
         .map(|x| {
             json!({"sets":x.part.cue,"text":x.part.body,"placement":x.place.id,"title":x.page.title,"part":x.part.id,
-                "changes":changes(x, &x.part.cue)})
+                "gameplay":gameplay(book,&x.part.cue),"changes":changes(x, &x.part.cue)})
         })
         .collect();
     // A goal has one answer. Leaving it undone can change the story too.
@@ -336,6 +348,27 @@ pub fn follow(book: &Book, a: &Value) -> Result<Value> {
 fn undone(key: &str) -> String {
     format!("{key}=")
 }
+fn gameplay(book: &Book, term: &str) -> BTreeSet<String> {
+    let mut reached = BTreeSet::from([term.to_string()]);
+    let parts = || book.pages.iter().flat_map(|p| &p.parts);
+    loop {
+        let n = reached.len();
+        for b in parts().filter(|b| b.kind() == "outcome") {
+            if reached.iter().any(|v| invites(&b.guard, v)) {
+                reached.insert(b.cue.clone());
+            }
+        }
+        if reached.len() == n {
+            break;
+        }
+    }
+    parts()
+        .filter_map(|p| p.game.as_ref())
+        .flat_map(|g| &g.consumes)
+        .filter(|t| reached.contains(*t))
+        .cloned()
+        .collect()
+}
 fn loose_choices(book: &Book) -> Vec<Value> {
     let mut out = vec![];
     for (k, group) in answers(book) {
@@ -345,6 +378,7 @@ fn loose_choices(book: &Book) -> Vec<Value> {
                 .iter()
                 .map(|e| format!("{}/{}", e.place.id, e.part.map_or("", |p| &p.id)))
                 .collect();
+            mark.extend(gameplay(book, &x.part.cue));
             mark.sort();
             same.entry(mark).or_default().push(x);
         }
@@ -749,8 +783,93 @@ fn unreached(book: &Book, routes: &Routes) -> (Vec<Value>, Vec<Value>) {
     }
     (never, rarely)
 }
+fn integration(book: &Book, routes: &Routes) -> Vec<String> {
+    let mut issues = vec![];
+    let levels: Vec<_> = book
+        .order
+        .iter()
+        .filter_map(|o| {
+            let g = o.game.as_ref()?;
+            (book.page(&o.page).ok()?.kind == "Mission" && !g.key.is_empty())
+                .then_some((o, g.key.as_str()))
+        })
+        .collect();
+    let has = |id: &str| levels.iter().any(|(_, k)| *k == id);
+    for p in &book.pages {
+        if p.kind == "Experience" && p.parts.iter().any(|b| b.game.is_some()) {
+            for b in p.parts.iter().filter(|b| b.kind() == "screen") {
+                if !b.game.as_ref().is_some_and(|g| {
+                    !g.stage.is_empty()
+                        && (matches!(g.stage.as_str(), "opening" | "ending") || has(&g.level))
+                }) {
+                    issues.push(format!("{} · {} needs a stage or level", p.title, b.body));
+                }
+            }
+        }
+        if p.kind == "Mission" && !levels.is_empty() {
+            for b in p
+                .parts
+                .iter()
+                .filter(|b| matches!(b.kind(), "objective" | "optional"))
+            {
+                if b.game.as_ref().is_none_or(|g| g.key.is_empty()) {
+                    issues.push(format!("{} · {} needs an objective key", p.title, b.body))
+                }
+            }
+        }
+    }
+    for o in &book.order {
+        let Ok(p) = book.page(&o.page) else { continue };
+        let after = o.game.as_ref().map_or("", |g| g.after.as_str());
+        if !after.is_empty() && !has(after) {
+            issues.push(format!("{} · unknown preceding level {after}", p.title))
+        }
+        if o.mode != Mode::Unordered {
+            continue;
+        }
+        let guard = book.conditions(o).join(" ");
+        let scope = book.within(&o.parent).unwrap_or_default();
+        let from = levels
+            .iter()
+            .position(|(_, k)| *k == after)
+            .map_or(0, |i| i + 1);
+        let banter = o.game.as_ref().is_some_and(|g| g.banter);
+        if !levels.is_empty()
+            && !levels
+                .iter()
+                .skip(from)
+                .any(|(place, _)| scope.contains(place.id.as_str()))
+        {
+            issues.push(format!(
+                "{} · no level in scope after the required milestone",
+                p.title
+            ))
+        }
+        let possible = routes.walks.iter().any(|w| {
+            if !active(&guard, &w.route) {
+                return false;
+            }
+            if !banter {
+                return true;
+            }
+            p.parts
+                .iter()
+                .any(|b| !b.speaker().is_empty() && active(&b.guard, &w.route) && written(b))
+        });
+        if !possible {
+            issues.push(format!(
+                "{} · no eligible {} on the routes checked",
+                p.title,
+                if banter { "speakers" } else { "placement" }
+            ));
+        }
+    }
+    issues
+}
 fn people(book: &Book) -> Vec<Value> {
-    let story = cards(book);
+    let mut story = cards(book);
+    let ordered = story.len();
+    story.extend(book.order.iter().filter(|o| o.mode == Mode::Unordered));
     let mut out: Vec<_> = book
         .library
         .iter()
@@ -779,14 +898,15 @@ fn people(book: &Book) -> Vec<Value> {
             }
             let (first, last) = (*spots.first()?, *spots.last()?);
             let title = |i: usize| book.page(&story[i].page).map_or("", |p| p.title.as_str());
-            let away = spots
+            let optional=spots.iter().filter(|i|**i>=ordered).count();
+            let away = spots[..spots.len()-optional]
                 .windows(2)
                 .map(|w| (w[1] - w[0] - 1, w[0], w[1]))
                 .max_by_key(|x| x.0)
                 .filter(|x| x.0 > 0);
             Some((
                 words,
-                json!({"id":person.id,"name":person.title,"lines":lines,"words":words,"cards":spots.len(),"first":title(first),"last":title(last),
+                json!({"id":person.id,"name":person.title,"lines":lines,"words":words,"cards":spots.len(),"optional":optional,"first":title(first),"last":title(last),
                     "longest_silence":away.map(|(n, a, b)| json!({"cards":n,"after":title(a),"until":title(b)}))}),
             ))
         })
@@ -845,7 +965,7 @@ pub fn check(book: &Book) -> Value {
     json!({"routes":{"played":routes.walks.len(),"every":routes.every,"shortest":shortest,"longest":longest},
         "choices":loose_choices(book),"never_reached":never,"rarely_reached":rarely,"empty":empty,
         "beats_without_a_scene":unwritten,
-        "questions":question_report(book, &routes),"characters":people(book)})
+        "integration":integration(book,&routes),"questions":question_report(book, &routes),"characters":people(book)})
 }
 /// The route with the most writing, for a reading that names none.
 pub fn longest(book: &Book) -> Vec<String> {
@@ -922,6 +1042,19 @@ mod tests {
     }
     fn option(cue: &str) -> Value {
         json!({"id":cue,"kind":"option","body":cue,"cue":cue})
+    }
+    #[test]
+    fn choices_can_change_gameplay_alone() {
+        let b = story(
+            json!([{"parts":[option("door=open"),option("door=shut")]}]),
+            json!([{"kind":"Experience","parts":[{"kind":"screen","game":{"consumes":["door=open","door=shut"],"inputs":["pilot=safe"]}}]}]),
+        );
+        assert!(loose_choices(&b).is_empty());
+        assert!(b.check_route(&["pilot=safe".into()]).is_ok());
+        assert_eq!(
+            follow(&b, &json!({"choice":"door"})).unwrap()["answers"][0]["gameplay"][0],
+            "door=open"
+        );
     }
     #[test]
     fn every_route_is_played() {

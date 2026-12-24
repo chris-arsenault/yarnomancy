@@ -121,12 +121,26 @@ export function Read() {
   const i = Math.min(at, Math.max(0, list.length - 1));
   const now = list[i];
   const [found, setFound] = useState<string[]>([]);
+  const current = plan?.parts.find((b) => b.id === now?.screen)?.game?.level;
+  const completed = [
+    ...new Set(
+      list.slice(0, i).flatMap((s) => {
+        const key = plan?.parts.find((b) => b.id === s.screen)?.game?.level;
+        return key && key !== current ? [key] : [];
+      }),
+    ),
+  ];
   const finds = useQuery({
-    queryKey: ["discoveries", edition, head, route],
+    queryKey: ["discoveries", edition, head, route, completed],
     enabled: book.order.some((o) => o.mode === "unordered"),
     queryFn: async () => {
       await store.flush();
-      return api<Discovery[]>("read_discoveries", { edition, route });
+      return api<Discovery[]>("read_discoveries", {
+        edition,
+        route,
+        completed,
+        banter: true,
+      });
     },
     staleTime: 0,
   });
@@ -134,17 +148,27 @@ export function Read() {
     const parents = new Set(
       screens.flatMap((s) => (s.placement ? [s.placement] : (s.sources ?? []))),
     );
+    for (const screen of screens) {
+      const level = plan?.parts.find((p) => p.id === screen.screen)?.game
+        ?.level;
+      const place = level && book.order.find((o) => o.game?.key === level);
+      if (place) parents.add(place.id);
+    }
     for (const id of parents) {
       const at = book.order.find((o) => o.id === id);
       if (at?.parent) parents.add(at.parent);
     }
+    parents.add("");
     return parents;
   };
   const here = levels(now ? [now] : []);
   const reached = levels(list.slice(0, i + 1));
   const available = reading.isPlaceholderData ? [] : (finds.data ?? []);
   const recovered = available.filter(
-    (d) => found.includes(d.placement) && reached.has(d.parent),
+    (d) =>
+      !d.game?.banter &&
+      found.includes(d.placement) &&
+      reached.has(d.parent || ""),
   );
   const goals = now?.passages.filter((b) => b.kind === "optional") || [];
   const options = now?.passages.filter((b) => b.kind === "option") || [];
@@ -217,7 +241,7 @@ export function Read() {
         )}
         {finds.error && <p role="alert">{finds.error.message}</p>}
         {available
-          .filter((d) => here.has(d.parent))
+          .filter((d) => here.has(d.parent || ""))
           .map((d) => (
             <details
               className="find"
@@ -230,7 +254,12 @@ export function Read() {
               }}
             >
               <summary>
-                {found.includes(d.placement) ? "Revisit" : "Discover"} {d.kind}
+                {d.game?.banter
+                  ? "Banter"
+                  : found.includes(d.placement)
+                    ? "Revisit"
+                    : "Discover"}{" "}
+                {d.game?.title || d.kind}
               </summary>
               {found.includes(d.placement) && (
                 <Material parts={d.passages} library={book.library} />

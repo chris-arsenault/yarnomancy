@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Copy, Glasses } from "lucide-react";
 import {
@@ -70,7 +70,12 @@ export function Follow({ choice }: { choice: string }) {
               </span>
             </button>
           ))}
-          {!a.changes.length && <p className="none">Changes nothing later.</p>}
+          {a.gameplay?.map((t) => (
+            <p key={t}>Gameplay · {t}</p>
+          ))}
+          {!a.gameplay?.length && !a.changes.length && (
+            <p className="none">Changes nothing later.</p>
+          )}
         </section>
       ))}
     </div>
@@ -152,6 +157,16 @@ export function Check() {
             " each"}
         . These are places to look. They say nothing about how well it reads.
       </p>
+      {data.integration.length > 0 && (
+        <Part
+          title="Game bindings and availability"
+          n={data.integration.length}
+        >
+          {data.integration.map((issue, i) => (
+            <p key={i}>{issue}</p>
+          ))}
+        </Part>
+      )}
       <Part
         title="Choices and results nothing depends on"
         n={data.choices.length}
@@ -255,6 +270,7 @@ export function Check() {
               <th>Character</th>
               <th>Lines</th>
               <th>Words</th>
+              <th>Optional pages</th>
               <th>Longest silence</th>
             </tr>
           </thead>
@@ -268,6 +284,7 @@ export function Check() {
                 </td>
                 <td>{c.lines}</td>
                 <td>{c.words}</td>
+                <td>{c.optional}</td>
                 <td>
                   {c.longest_silence &&
                     say(c.longest_silence.cards, "card") +
@@ -294,11 +311,25 @@ const instruction = (reading: string) =>
 function Readings() {
   const { data, error } = useAnswer<BlindReading[]>("read_readings");
   const { state } = useStudio();
+  const { book } = state!;
+  const plans = book.pages.filter((p) => p.kind === "Experience");
+  const [experience, select] = useState("");
+  const [route, setRoute] = useState("");
+  const [schedule, setSchedule] = useState<Record<string, string>>({});
+  const screens =
+    plans
+      .find((p) => p.id === experience)
+      ?.parts.filter((p) => p.kind === "screen") ?? [];
   const start = async (el: Element) => {
     try {
       await store.flush();
+      const encounters: Record<string, string[]> = {};
+      for (const [id, screen] of Object.entries(schedule))
+        if (screen) (encounters[screen] ??= []).push(id);
       const r = await api<{ reading: string }>("start_reading", {
         edition: state!.key,
+        ...(route.trim() ? { route: route.trim().split(/\s+/) } : {}),
+        ...(experience ? { experience, encounters } : {}),
       });
       await client.invalidateQueries({ queryKey: ["read_readings"] });
       pop(el, "Blind reading", <Invite reading={r.reading} />);
@@ -309,6 +340,64 @@ function Readings() {
   if (error) return <Problem error={error} />;
   return (
     <Part title="Blind readings">
+      {plans.length > 0 && (
+        <div className="kind-form">
+          <label>
+            Reading order
+            <select
+              value={experience}
+              onChange={(e) => {
+                select(e.target.value);
+                setSchedule({});
+              }}
+            >
+              <option value="">Story order</option>
+              {plans.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Route
+            <input
+              value={route}
+              onChange={(e) => setRoute(e.target.value)}
+              placeholder="Space-separated key=value terms or leave blank for longest"
+            />
+          </label>
+          {experience && (
+            <details>
+              <summary>
+                Optional encounters ·{" "}
+                {Object.values(schedule).filter(Boolean).length} selected
+              </summary>
+              {book.order
+                .filter((o) => o.mode === "unordered")
+                .map((o) => (
+                  <label key={o.id}>
+                    {o.game?.banter ? "Banter" : "Find"} ·{" "}
+                    {book.pages.find((p) => p.id === o.page)?.title}
+                    <select
+                      value={schedule[o.id] || ""}
+                      onChange={(e) =>
+                        setSchedule({ ...schedule, [o.id]: e.target.value })
+                      }
+                    >
+                      <option value="">Omit</option>
+                      {screens.map((s, i) => (
+                        <option key={s.id} value={s.id}>
+                          {i + 1} · {s.body || s.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+            </details>
+          )}
+        </div>
+      )}
       {data?.map((r) => (
         <details key={r.reading}>
           <summary>
@@ -326,7 +415,7 @@ function Readings() {
           {r.stops
             .filter((s) => s.notes)
             .map((s) => (
-              <div className="stop" key={s.placement}>
+              <div className="stop" key={s.screen || s.placement}>
                 <button className="link" onClick={() => jump(s.placement)}>
                   <ArrowRight aria-hidden />
                   {s.title || "Removed"}

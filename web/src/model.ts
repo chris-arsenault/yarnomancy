@@ -1,6 +1,15 @@
 import { request, config } from "./session";
 export type Balloon = { speaker: string; body: string; x: number; y: number };
+export type Binding = {
+  key?: string;
+  stage?: string;
+  level?: string;
+  trigger?: string;
+  inputs?: string[];
+  consumes?: string[];
+};
 export type Block = {
+  game?: Binding;
   destination: string;
   passages: string[];
   event: string;
@@ -54,6 +63,15 @@ export type Page = {
 };
 export const ordered = (o: Place) => !o.mode || o.mode === "ordered";
 export type Place = {
+  game?: {
+    key?: string;
+    title?: string;
+    location?: string;
+    after?: string;
+    site?: string;
+    banter?: boolean;
+    anywhere?: boolean;
+  };
   mode?: "ordered" | "unordered" | "unplaced";
   id: string;
   page: string;
@@ -242,7 +260,7 @@ export function afterTree(order: Place[], root: string) {
 export function keepDiscoveries(order: Place[]): Place[] {
   const parents = new Set(order.filter(ordered).map((o) => o.id));
   return order.map((o) =>
-    o.mode === "unordered" && !parents.has(o.parent)
+    o.mode === "unordered" && !o.game?.anywhere && !parents.has(o.parent)
       ? { ...o, parent: "", mode: "unplaced" }
       : o,
   );
@@ -349,6 +367,7 @@ export function source(book: Book, b: Block) {
 }
 // What the audience sees, as read_experience returns it.
 export type Discovery = {
+  game?: Place["game"];
   placement: string;
   parent: string;
   kind: string;
@@ -426,6 +445,7 @@ export type Spot = {
   routes?: string;
 };
 export type Report = {
+  integration: string[];
   routes: {
     played: number;
     every: boolean;
@@ -460,6 +480,7 @@ export type Report = {
     id: string;
     name: string;
     lines: number;
+    optional: number;
     words: number;
     cards: number;
     first: string;
@@ -471,6 +492,7 @@ export type Effects = {
   answers: {
     sets: string;
     text: string;
+    gameplay?: string[];
     changes: {
       placement: string;
       title: string;
@@ -488,6 +510,7 @@ export type BlindReading = {
   edited_since: boolean;
   done: boolean;
   stops: {
+    screen?: string;
     placement: string;
     title: string | null;
     planned_questions: string[];

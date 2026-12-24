@@ -134,6 +134,7 @@ pub fn audience(b: &Book, p: &Page, route: &[String]) -> Result<Vec<Value>> {
 pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
     let route = route(b, a)?;
     let within = b.within(s(a, "within"))?;
+    let completed = strings(a, "completed")?;
     let reader = Reader {
         book: b,
         visible: b.visible(&route),
@@ -142,16 +143,20 @@ pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
     let mut out = vec![];
     for place in &b.order {
         if place.mode != Mode::Unordered
-            || !within.contains(place.id.as_str())
+            || place.game.as_ref().is_some_and(|g| {
+                g.banter && a["banter"] != true
+                    || !g.after.is_empty() && !completed.contains(&g.after)
+            })
+            || (!place.parent.is_empty() && !within.contains(place.id.as_str()))
             || !active(&place.guard, &reader.route)
-            || !reader.visible.iter().any(|x| x.id == place.parent)
+            || (!place.parent.is_empty() && !reader.visible.iter().any(|x| x.id == place.parent))
         {
             continue;
         }
         let page = b.page(&place.page)?;
         let passages = reader.material(page, &[])?;
         if !passages.is_empty() {
-            out.push(json!({"placement":place.id,"parent":place.parent,"page_id":page.id,"kind":page.kind,"subject":page.subject,"passages":passages}));
+            out.push(json!({"placement":place.id,"parent":place.parent,"game":place.game,"page_id":page.id,"kind":page.kind,"subject":page.subject,"passages":passages}));
         }
     }
     Ok(out)
@@ -405,4 +410,31 @@ pub async fn compare(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
         "Select an exchange in either version"
     );
     Ok(json!({"before":before,"after":after,"head":e.head}))
+}
+
+#[cfg(test)]
+mod game_tests {
+    use super::*;
+    #[test]
+    fn optional_dialogue_is_separate_from_finds() -> Result<()> {
+        let mut b = Book::default();
+        let p: Page = serde_json::from_value(
+            json!({"id":"x","title":"Talk","kind":"Dialogue","parts":[{"id":"say","body":"Hello","kind":"line","speaker":"s"}]}),
+        )?;
+        b.library.push(Page {
+            id: "s".into(),
+            kind: "Character".into(),
+            ..Page::default()
+        });
+        b.pages.push(p);
+        for id in ["talk", "find"] {
+            b.order.push(serde_json::from_value(json!({"page":"x","mode":"unordered","id":id,"game":{"anywhere":true,"banter":id=="talk"},"guard":"door=open"}))?);
+        }
+        b.validate(&[])?;
+        assert!(discoveries(&b, &json!({}))?.is_empty());
+        let found = discoveries(&b, &json!({"route":["door=open"]}))?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["placement"], "find");
+        Ok(())
+    }
 }

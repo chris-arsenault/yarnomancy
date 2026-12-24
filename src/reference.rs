@@ -71,13 +71,23 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
         if place.id == end {
             let found = crate::store::strings(a, "found")?;
             if !found.is_empty() {
-                let mut available = crate::composition::discoveries(book, a)?;
+                let completed: Vec<_> = book
+                    .order
+                    .iter()
+                    .filter(|o| reached.contains(o.id.as_str()))
+                    .filter_map(|o| o.game.as_ref().map(|g| &g.key))
+                    .collect();
+                let mut available = crate::composition::discoveries(
+                    book,
+                    &json!({"route":route,"completed":completed}),
+                )?;
                 for id in found {
                     let index = available
                         .iter()
                         .position(|d| {
                             d["placement"] == id
-                                && reached.contains(d["parent"].as_str().unwrap_or_default())
+                                && (d["parent"].as_str().unwrap_or_default().is_empty()
+                                    || reached.contains(d["parent"].as_str().unwrap_or_default()))
                         })
                         .context("Discovery unavailable or already recorded at this point")?;
                     entries.push(available.swap_remove(index));

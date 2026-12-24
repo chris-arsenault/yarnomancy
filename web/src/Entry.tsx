@@ -146,7 +146,7 @@ const restoreEntry = (p: Page) =>
   store.patch(p.id, (x) => ({ ...x, removed: false }), "Restored " + p.title);
 // Say what else a delete touches. When nothing else is involved, just do it.
 export function removeEntry(at: Element, p: Page) {
-  const story = scenes(store.book);
+  const story = scenes(store.book, true);
   const lines = story.reduce((n, s) => n + spoken(s.card, p.id), 0);
   const used = story.filter((s) => uses(s.card, p.id)).length;
   const cat = catalogNow();
@@ -704,7 +704,9 @@ export function Entry({ person }: { person: boolean }) {
       "Typing in " + p.title,
       p.id + k,
     );
-  const story = scenes(book);
+  const story = scenes(book, true).filter(
+    ({ place }) => place.mode !== "unplaced",
+  );
   const heard = Math.max(1, ...story.map((s) => spoken(s.card, p.id)));
   const lines = story.flatMap(({ place, card }) =>
     card.parts.flatMap((b) => [
@@ -972,6 +974,11 @@ export function Entry({ person }: { person: boolean }) {
               <span>
                 {(i === 0 || found[i - 1].place !== place) && (
                   <button className="link" onClick={() => jump(place.id, b.id)}>
+                    {place.game?.banter
+                      ? "Banter · "
+                      : place.mode === "unordered"
+                        ? "Find · "
+                        : ""}
                     {card.title}
                   </button>
                 )}

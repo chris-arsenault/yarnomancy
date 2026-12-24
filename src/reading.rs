@@ -14,8 +14,9 @@ struct Reading {
     route: Vec<String>,
     stops: Vec<String>,
     opened: i32,
+    performance: Option<Json<Value>>,
 }
-const COLUMNS: &str = "SELECT id,edition,name,head,route,stops,opened FROM reading";
+const COLUMNS: &str = "SELECT id,edition,name,head,route,stops,opened,performance FROM reading";
 const ASK: &str = "Before going on, call continue_reading again with happening (what is going on and who wants what), wondering (the questions you hold, strongest first) and expecting (what comes next and how it ends, with how sure you are). Add stumbled and held to quote what lost you and what gripped you.";
 
 pub async fn run(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
@@ -33,19 +34,30 @@ async fn start(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
     } else {
         composition::route(&b, a)?
     };
-    let stops = analysis::check_stops(&b, &route, &strings(a, "stops")?)?;
+    let requested = strings(a, "stops")?;
+    let (stops, performance) = if s(a, "experience").is_empty() {
+        ensure!(
+            a["encounters"].is_null(),
+            "Specify an experience for encounters"
+        );
+        (analysis::check_stops(&b, &route, &requested)?, None)
+    } else {
+        let (ids, program) = performance(&b, a, &route, &requested)?;
+        (ids, Some(Json(program)))
+    };
     let id = uid();
     let name = match s(a, "name").trim() {
         "" => "Blind reading",
         name => name,
     };
-    query("INSERT INTO reading(id,edition,name,head,route,stops) VALUES($1,$2,$3,$4,$5,$6)")
+    query("INSERT INTO reading(id,edition,name,head,route,stops,performance) VALUES($1,$2,$3,$4,$5,$6,$7)")
         .bind(&id)
         .bind(&e.id)
         .bind(name)
         .bind(e.head)
         .bind(&route)
         .bind(&stops)
+        .bind(performance)
         .execute(db)
         .await?;
     Ok(
@@ -53,8 +65,100 @@ async fn start(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
         "next":"Give a fresh reader the reading ID and nothing else. They call continue_reading until it says done. Connecting to the connect address gives them only the tools a reader needs."}),
     )
 }
+// Keep annotations and downstream screens out of the reader response.
+fn performance(
+    b: &Book,
+    a: &Value,
+    route: &[String],
+    requested: &[String],
+) -> Result<(Vec<String>, Value)> {
+    let experience = required(a, "experience")?;
+    let plan = b.page(experience)?;
+    let screens = composition::experience(b, &json!({"experience":experience,"route":route}))?;
+    let mut extras = if a["encounters"].is_null() {
+        serde_json::Map::new()
+    } else {
+        a["encounters"]
+            .as_object()
+            .context("Map screens to placement lists")?
+            .clone()
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut completed = std::collections::HashSet::new();
+    let (mut ids, mut sections, mut story) = (vec![], vec![], vec![]);
+    let mut previous = "";
+    for screen in screens {
+        let id = required(&screen, "screen")?;
+        let part = plan
+            .parts
+            .iter()
+            .find(|p| p.id == id)
+            .context("Unknown screen")?;
+        let level = part.game.as_ref().map_or("", |g| g.level.as_str());
+        if level != previous && !previous.is_empty() {
+            completed.insert(previous);
+        }
+        previous = level;
+        story.push(json!({"kind":"screen","passages":screen["passages"]}));
+        if let Some(items) = extras.remove(id) {
+            for item in serde_json::from_value::<Vec<String>>(items)? {
+                ensure!(seen.insert(item.clone()), "Repeated encounter {item}");
+                let place = b
+                    .order
+                    .iter()
+                    .find(|p| p.id == item && p.mode == Mode::Unordered)
+                    .context("Choose a banter or discovery placement")?;
+                let scope = b.within(&place.parent)?;
+                let present = b.order.iter().any(|p| {
+                    scope.contains(p.id.as_str())
+                        && p.game
+                            .as_ref()
+                            .is_some_and(|g| !level.is_empty() && g.key == level)
+                });
+                let after = place.game.as_ref().map_or("", |g| g.after.as_str());
+                ensure!(
+                    (place.parent.is_empty()
+                        || present
+                        || screen["sources"].as_array().is_some_and(|v| v
+                            .iter()
+                            .any(|source| source.as_str().is_some_and(|s| scope.contains(s)))))
+                        && (after.is_empty() || completed.contains(after))
+                        && active(&b.conditions(place).join(" "), route),
+                    "{item} is unavailable on {id}"
+                );
+                let p = b.page(&place.page)?;
+                let passages = composition::audience(b, p, route)?;
+                ensure!(!passages.is_empty(), "{item} is empty on this route");
+                story.push(json!({"kind":p.kind,"passages":passages}));
+            }
+        }
+        if requested.is_empty() || requested.get(ids.len()).is_some_and(|x| x == id) {
+            ids.push(id.to_string());
+            let source = screen["sources"].as_array().and_then(|v| v.last());
+            sections.push(json!({"source":source,"title":part.body,"story":story}));
+            story.clear();
+            if requested.len() == ids.len() {
+                break;
+            }
+        }
+    }
+    ensure!(
+        extras.is_empty(),
+        "Choose encounters on screens in this reading"
+    );
+    ensure!(
+        !ids.is_empty() && (requested.is_empty() || requested == ids),
+        "Give screen stops in order on this route"
+    );
+    Ok((ids, json!({"experience":experience,"sections":sections})))
+}
 /// The writing between the last stop and this one, as the audience sees it.
 fn section(b: &Book, r: &Reading, stop: usize) -> Result<Vec<Value>> {
+    if let Some(program) = &r.performance {
+        return Ok(serde_json::from_value(
+            program["sections"][stop]["story"].clone(),
+        )?);
+    }
     let upto = |id: &str| -> Result<Vec<Value>> {
         composition::reading(b, &json!({"placement":id,"route":r.route}))
             .context("The story changed and this reading no longer fits it. Start another.")
@@ -130,6 +234,7 @@ async fn list(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
             .iter()
             .enumerate()
             .map(|(i, id)| {
+                let frame = r.performance.as_ref().map(|v| &v["sections"][i]);
                 let title = b
                     .order
                     .iter()
@@ -137,13 +242,57 @@ async fn list(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
                     .and_then(|o| b.page(&o.page).ok())
                     .map(|p| p.title.as_str());
                 let note = notes.iter().find(|n| n["stop"] == i + 1).map(|n| &n.0);
-                json!({"placement":id,"title":title,"planned_questions":analysis::open_after(&b, id, &r.route),"notes":note})
+                let source=frame.and_then(|v|v["source"].as_str()).unwrap_or(id);
+                let title=frame.and_then(|v|v["title"].as_str()).filter(|x|!x.is_empty()).or(title).unwrap_or(id);
+                json!({"placement":source,"screen":frame.map(|_|id),"title":title,"planned_questions":analysis::open_after(&b, source, &r.route),"notes":note})
             })
             .collect();
         out.push(
-            json!({"reading":r.id,"name":r.name,"route":r.route,"edited_since":r.head != e.head,
+            json!({"reading":r.id,"experience":r.performance.as_ref().map(|p|&p["experience"]),"name":r.name,"route":r.route,"edited_since":r.head != e.head,
             "done":notes.len() == r.stops.len(),"stops":stops}),
         );
     }
     Ok(json!(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn screen_stops_can_include_or_omit_eligible_exchanges() -> Result<()> {
+        let pages = serde_json::from_value(json!([
+          {"id":"plan","kind":"Experience","parts":[
+           {"id":"a","kind":"screen","body":"Private title","game":{"stage":"gameplay","level":"one"}},
+           {"kind":"slot","destination":"start"},
+           {"id":"b","kind":"screen","game":{"stage":"gameplay","level":"two"}},
+           {"kind":"slot","destination":"finish"}]},
+          {"id":"intro","kind":"Scene","parts":[{"kind":"paragraph","body":"Morning."}]},
+          {"id":"last","kind":"Scene","parts":[{"kind":"paragraph","body":"Evening."}]},
+          {"id":"aside","kind":"Dialogue","parts":[{"kind":"line","speaker":"s","body":"A cup of tea?"},{"kind":"note","body":"Private note"}]}
+        ]))?;
+        let order = serde_json::from_value(json!([
+            {"page":"intro","id":"start","game":{"key":"one"}},
+            {"page":"last","id":"finish","game":{"key":"two"}},
+            {"page":"aside","id":"talk","mode":"unordered","game":{"banter":true,"anywhere":true,"after":"one"}}
+        ]))?;
+        let b = Book {
+            pages,
+            order,
+            library: vec![Page {
+                id: "s".into(),
+                kind: "Character".into(),
+                ..Default::default()
+            }],
+        };
+        let (_, plain) = performance(&b, &json!({"experience":"plan"}), &[], &[])?;
+        assert_eq!(plain["sections"][0]["story"].as_array().unwrap().len(), 1);
+        assert!(!plain.to_string().contains("tea"));
+        let include = |id: &str| json!({"experience":"plan","encounters":{(id):["talk"]}});
+        assert!(performance(&b, &include("a"), &[], &[]).is_err());
+        let (_, with) = performance(&b, &include("b"), &[], &["b".into()])?;
+        let shown = &with["sections"][0]["story"];
+        assert_eq!(shown[2]["passages"][0]["text"], "A cup of tea?");
+        assert!(!shown.to_string().contains("Private"));
+        Ok(())
+    }
 }

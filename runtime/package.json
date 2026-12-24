@@ -1,0 +1,16 @@
+{
+  "name": "@yarnomancy/campaign",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./vite": "./vite.mjs"
+  },
+  "files": [
+    "index.ts",
+    "vite.mjs",
+    "vite.d.mts",
+    "export.mjs"
+  ],
+  "license": "MIT"
+}

@@ -18,6 +18,10 @@ The header has a selector for each. A manuscript takes place in one world, and a
 
 **Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. Lists are grouped that way, and the + beside each group adds to it. **This manuscript**, **This world** and **Everywhere** set where an entry applies. Use **Choose…** to share with several worlds or manuscripts.
 
+## Deliver a game
+
+Bind Mission placements and Experience screens to game keys in the workbench. The **Banter** and **Discoveries** tabs hold optional writing. Use **Check** to start an Experience reading with a selected route and optional encounters. Freeze a milestone, select its Experience on the storyboard and use **Export .yarn**. The [campaign library](runtime/README.md) includes the package specification, the MCP download command and Vite integration.
+
 ## Write and revise
 
 Writing saves in place as you type. Name a version when you want to keep or compare it. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.

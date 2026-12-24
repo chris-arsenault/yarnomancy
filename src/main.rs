@@ -1,3 +1,4 @@
+mod export;
 use yarnomancy::model;
 mod analysis;
 mod composition;
@@ -55,7 +56,27 @@ fn ahara_account(req: &Request) -> Option<String> {
             .to_owned(),
     )
 }
+async fn read_art(app: &App, a: &Value) -> Result<Value> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    let (mut mime, mut data) = review::asset(app, required(a, "id")?).await?;
+    ensure!(mime.starts_with("image/"), "Select an image");
+    if let Some(crop) = a.get("crop") {
+        let crop: Vec<i32> = serde_json::from_value(crop.clone())?;
+        if !crop.is_empty() {
+            data = review::crop_image(&data, &crop)?;
+            mime = "image/jpeg".into();
+        }
+    }
+    if app.origin.is_some() && data.len() > 600_000 {
+        data = review::crop_image(&data, &[])?;
+        mime = "image/jpeg".into();
+    }
+    Ok(json!({"mime":mime,"base64":BASE64_STANDARD.encode(data)}))
+}
 async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Result<Value> {
+    if name == "export_campaign" {
+        return export::chunk(app, a).await;
+    }
     if name == "read_manual" {
         return tools::manual(s(a, "topic"));
     }
@@ -75,21 +96,7 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
         return review::upload(app, a, name == "upload_audio").await;
     }
     if name == "read_art" {
-        use base64::{Engine, prelude::BASE64_STANDARD};
-        let (mut mime, mut data) = review::asset(app, required(a, "id")?).await?;
-        ensure!(mime.starts_with("image/"), "Select an image");
-        if let Some(crop) = a.get("crop") {
-            let crop: Vec<i32> = serde_json::from_value(crop.clone())?;
-            if !crop.is_empty() {
-                data = review::crop_image(&data, &crop)?;
-                mime = "image/jpeg".into();
-            }
-        }
-        if app.origin.is_some() && data.len() > 600_000 {
-            data = review::crop_image(&data, &[])?;
-            mime = "image/jpeg".into();
-        }
-        return Ok(json!({"mime":mime,"base64":BASE64_STANDARD.encode(data)}));
+        return read_art(app, a).await;
     }
     let mut db = app.pool.begin().await?;
     let edition_write = matches!(
@@ -295,6 +302,9 @@ async fn main() -> Result<()> {
             sqlx::raw_sql(include_str!("../db/migrations/007_readings.sql"))
                 .execute(&mut *tx)
                 .await?;
+        }
+        if !query_scalar::<_,bool>("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='reading'::regclass AND attname='performance' AND NOT attisdropped)").fetch_one(&mut *tx).await? {
+            sqlx::raw_sql(include_str!("../db/migrations/008_experience_readings.sql")).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         pool

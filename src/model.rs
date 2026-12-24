@@ -31,7 +31,57 @@ pub enum Role {
     Needs,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct Binding {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub trigger: String,
+    #[serde(default)]
+    pub inputs: Vec<String>,
+    #[serde(default)]
+    pub consumes: Vec<String>,
+}
+impl Binding {
+    fn validate(&self, kind: &str) -> Result<()> {
+        ensure!(
+            [&self.key, &self.level, &self.trigger]
+                .iter()
+                .all(|s| s.is_empty() || valid_id(s)),
+            "Use stable IDs for gameplay bindings"
+        );
+        ensure!(
+            self.stage.is_empty()
+                || (kind == "screen"
+                    && matches!(
+                        self.stage.as_str(),
+                        "opening"
+                            | "ending"
+                            | "introduction"
+                            | "briefing"
+                            | "gameplay"
+                            | "debrief"
+                            | "interlude"
+                    )),
+            "Choose a valid campaign stage on a screen"
+        );
+        for term in self.inputs.iter().chain(&self.consumes) {
+            ensure!(
+                term.split_once('=')
+                    .is_some_and(|(k, v)| valid_id(k) && valid_id(v)),
+                "Game facts must be key=value"
+            );
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Part {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<Binding>,
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -326,7 +376,20 @@ pub enum Mode {
 }
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+pub struct PlacementGame {
+    pub key: String,
+    pub location: String,
+    pub title: String,
+    pub after: String,
+    pub site: String,
+    pub banter: bool,
+    pub anywhere: bool,
+}
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct Place {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<PlacementGame>,
     pub mode: Mode,
     pub id: String,
     pub parent: String,
@@ -1083,6 +1146,14 @@ impl Book {
         let mut seen = HashSet::new();
         let mut ancestors = vec![""];
         for p in &self.order {
+            if let Some(g) = &p.game {
+                ensure!(
+                    [&g.key, &g.after, &g.site]
+                        .iter()
+                        .all(|s| s.is_empty() || valid_id(s)),
+                    "Use valid game, location and level IDs"
+                );
+            }
             ensure!(
                 valid_id(&p.id) && seen.insert(&p.id),
                 "Each placement needs its own valid ID, not \"{}\"",
@@ -1094,6 +1165,18 @@ impl Book {
                 "Missing card {}",
                 p.page
             );
+            if p.game.as_ref().is_some_and(|g| g.banter) {
+                let card = self.page(&p.page)?;
+                ensure!(
+                    p.mode == Mode::Unordered
+                        && layout(kinds, &card.kind) == "Dialogue"
+                        && card
+                            .parts
+                            .iter()
+                            .all(|b| matches!(b.kind(), "line" | "action" | "note" | "paragraph")),
+                    "Banter uses an unordered Dialogue page without choices or outcomes"
+                );
+            }
             if p.mode != Mode::Ordered {
                 ensure!(
                     self.page(&p.page)?.kind != "Sequence",
@@ -1104,9 +1187,11 @@ impl Book {
                         ensure!(p.parent.is_empty(), "An unplaced page has no parent")
                     }
                     Mode::Unordered => ensure!(
-                        self.order
-                            .iter()
-                            .any(|x| x.id == p.parent && x.mode == Mode::Ordered),
+                        (p.parent.is_empty() && p.game.as_ref().is_some_and(|g| g.anywhere))
+                            || self
+                                .order
+                                .iter()
+                                .any(|x| x.id == p.parent && x.mode == Mode::Ordered),
                         "An unordered discovery needs a level or section placement as parent"
                     ),
                     _ => unreachable!(),
@@ -1209,6 +1294,9 @@ impl Book {
         let format = FORMATS.iter().find(|f| f.kind == base);
         let mut screen = false;
         for b in &page.parts {
+            if let Some(g) = &b.game {
+                g.validate(b.kind())?;
+            }
             let ok = match page.kind.as_str() {
                 "Experience" => b.kind() == "screen" || (screen && b.kind() == "slot"),
                 "Event" | "Thread" | "Arc" => b.kind() == "beat",
@@ -1288,6 +1376,9 @@ impl Book {
     fn set(&self) -> BTreeSet<String> {
         let mut known = BTreeSet::new();
         for b in self.pages.iter().flat_map(|p| &p.parts) {
+            if let Some(g) = &b.game {
+                known.extend(g.inputs.iter().cloned());
+            }
             if SETTERS.contains(&b.kind()) {
                 known.insert(b.cue.clone());
             }
@@ -1400,6 +1491,7 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
         .filter(|s| !s.is_empty())
     {
         let mut part = Part {
+            game: None,
             id: String::new(),
             guard: String::new(),
             refs: vec![],
@@ -1462,6 +1554,7 @@ mod tests {
     use super::*;
     fn place(id: &str, parent: &str, guard: &str) -> Place {
         Place {
+            game: None,
             mode: Mode::Ordered,
             id: id.into(),
             page: "one".into(),
@@ -1514,6 +1607,7 @@ mod tests {
     #[test]
     fn outcomes_follow_from_the_route_in_story_order() {
         let outcome = |cue: &str, guard: &str| Part {
+            game: None,
             content: Content::Outcome {},
             id: String::new(),
             body: String::new(),

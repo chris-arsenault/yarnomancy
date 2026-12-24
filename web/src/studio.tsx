@@ -524,7 +524,12 @@ export function starter(kind: string): Block[] {
 // Place a card after another, or last inside an act.
 export function addCard(
   kind: string,
-  where: { after?: string; parent?: string; mode?: Place["mode"] },
+  where: {
+    after?: string;
+    parent?: string;
+    mode?: Place["mode"];
+    game?: Place["game"];
+  },
   change: Partial<Page> = {},
 ) {
   const b = store.book;
@@ -542,6 +547,11 @@ export function addCard(
   const o = {
     ...placement(p.id, parent),
     mode: where.mode ?? at?.mode ?? "ordered",
+    game:
+      where.game ??
+      (at?.mode === "unordered"
+        ? { anywhere: !at.parent, banter: at.game?.banter }
+        : undefined),
   };
   const before = at ? afterTree(b.order, at.id) : undefined;
   store.edit("Added " + p.title, {
@@ -723,6 +733,7 @@ export function splitScene(place: string, part: string) {
   };
   const cont = {
     ...placement(next.id, o.parent),
+    game: o.mode === "unordered" ? o.game : undefined,
     mode: o.mode,
     guard: o.guard,
   };

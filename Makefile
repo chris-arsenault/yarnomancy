@@ -25,6 +25,7 @@ stop:
 	docker compose down
 
 test: web server
+	node --test runtime/test.mjs
 	cargo test --locked
 	bash tests/run.sh
 

@@ -1,3 +1,4 @@
+import { ExportButton, GameLink } from "./Game";
 import { useState, type DragEvent } from "react";
 import {
   ArrowDown,
@@ -111,11 +112,13 @@ export function Board() {
   const { book, selection: edition } = state!;
   const plans = book.pages.filter((p) => p.kind === "Experience");
   const shelf =
-    plan === "/unordered"
-      ? "unordered"
-      : plan === "/unplaced"
-        ? "unplaced"
-        : undefined;
+    plan === "/banter"
+      ? "banter"
+      : plan === "/unordered"
+        ? "unordered"
+        : plan === "/unplaced"
+          ? "unplaced"
+          : undefined;
   const shown = plans.find((p) => p.id === plan);
   return (
     <div className="bd">
@@ -127,16 +130,28 @@ export function Board() {
           >
             Story order
           </button>
-          {(["unordered", "unplaced"] as const).map((mode) => (
+          {(["unordered", "banter", "unplaced"] as const).map((mode) => (
             <button
               key={mode}
               aria-pressed={shelf === mode}
               onClick={() => setUi({ plan: "/" + mode })}
             >
-              {mode === "unordered" ? "Discoveries" : "Unplaced"} ·{" "}
-              {book.order.filter((o) => o.mode === mode).length}
+              {mode === "banter"
+                ? "Banter"
+                : mode === "unordered"
+                  ? "Discoveries"
+                  : "Unplaced"}{" "}
+              ·{" "}
+              {
+                book.order.filter(
+                  (o) => (o.game?.banter ? "banter" : o.mode) === mode,
+                ).length
+              }
             </button>
           ))}
+          {shown && edition.frozen && (
+            <ExportButton edition={state!.key} experience={shown.id} />
+          )}
           {plans.map((p) => (
             <button
               key={p.id}
@@ -183,23 +198,30 @@ function LoosePages({
   book,
   readOnly,
 }: {
-  mode: "unordered" | "unplaced";
+  mode: "unordered" | "unplaced" | "banter";
   book: Book;
   readOnly: boolean;
 }) {
-  const discovery = mode === "unordered";
+  const banter = mode === "banter";
+  const discovery = mode !== "unplaced";
   const targets = book.order.filter(ordered);
   const [parent, select] = useState("");
   const list = book.order.filter(
-    (o) => o.mode === mode && (!discovery || !parent || o.parent === parent),
+    (o) =>
+      (o.game?.banter ? "banter" : o.mode) === mode &&
+      (!discovery || !parent || o.parent === parent),
   );
   return (
     <section className="loose">
-      <h2>{discovery ? "Discoveries" : "Unplaced pages"}</h2>
+      <h2>
+        {banter ? "Banter" : discovery ? "Discoveries" : "Unplaced pages"}
+      </h2>
       <p>
-        {discovery
-          ? "Readers can find these pages anywhere in their level or section."
-          : "These pages stay out of the reader until you place them."}
+        {banter
+          ? "Short exchanges for available speakers. Edit placement to restrict when they play."
+          : discovery
+            ? "Readers can find these pages anywhere in their level or section."
+            : "These pages stay out of the reader until you place them."}
       </p>
       <div>
         {discovery && (
@@ -219,15 +241,31 @@ function LoosePages({
         {!readOnly && (
           <button
             className="add-loose"
-            disabled={discovery && !targets.length}
+
             onClick={(e) => {
+              if (mode === "banter")
+                return jump(
+                  addCard("Dialogue", {
+                    mode: "unordered",
+                    parent,
+                    game: { banter: true, anywhere: !parent },
+                  }),
+                );
               const at = e.currentTarget;
               const choose = (parent: string) =>
                 pop(
                   at,
                   "Choose page kind",
                   <KindMenu
-                    choose={(k) => jump(addCard(k, { parent, mode }))}
+                    choose={(k) =>
+                      jump(
+                        addCard(k, {
+                          parent,
+                          mode,
+                          game: discovery ? { anywhere: !parent } : undefined,
+                        }),
+                      )
+                    }
                   />,
                 );
               if (!discovery || parent) choose(discovery ? parent : "");
@@ -236,6 +274,8 @@ function LoosePages({
                   at,
                   "Choose level or section",
                   <>
+                    {" "}
+                    <Item run={() => choose("")}>Anywhere</Item>
                     {targets.map((o) => (
                       <Item key={o.id} run={() => choose(o.id)}>
                         {name(o)}
@@ -246,13 +286,38 @@ function LoosePages({
             }}
           >
             <Plus />
-            {discovery ? "Add discovery" : "Add unplaced page"}
+            {banter
+              ? "Add exchange"
+              : discovery
+                ? "Add discovery"
+                : "Add unplaced page"}
           </button>
         )}
       </div>
-      {discovery && !targets.length && (
-        <p>Add a level or scene in story order first.</p>
-      )}
+      {banter &&
+        !readOnly &&
+        book.library
+          .filter((p) => p.kind === "Banter" && !p.removed)
+          .map((p) => (
+            <button
+              key={p.id}
+              onClick={() =>
+                jump(
+                  addCard(
+                    "Dialogue",
+                    {
+                      mode: "unordered",
+                      parent,
+                      game: { banter: true, anywhere: !parent },
+                    },
+                    { title: p.title, parts: p.parts },
+                  ),
+                )
+              }
+            >
+              Use shared exchange · {p.title}
+            </button>
+          ))}
       {list.map((o) => {
         const p = book.pages.find((x) => x.id === o.page)!;
         const at = targets.find((t) => t.id === o.parent);
@@ -768,6 +833,18 @@ function Audience({
                       el,
                       "Screen actions",
                       <>
+                        <Item
+                          icon={GitBranch}
+                          run={() =>
+                            pop(
+                              el,
+                              "Game binding",
+                              <GameLink page={p.id} b={g.screen} />,
+                            )
+                          }
+                        >
+                          Game binding
+                        </Item>
                         <Item
                           icon={GitBranch}
                           run={() =>

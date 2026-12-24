@@ -636,6 +636,10 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
             b.order.insert(
                 index,
                 Place {
+                    game: a
+                        .get("game")
+                        .map(|v| serde_json::from_value(v.clone()))
+                        .transpose()?,
                     mode,
                     id: uid(),
                     parent: parent.into(),

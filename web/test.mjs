@@ -1769,7 +1769,7 @@ async function capabilities() {
   for (const t of tools) {
     assert.equal(
       !!t.annotations?.readOnlyHint,
-      /^(read_|studio|prepare_|compare_|review_|reference_|check_|follow_)/.test(
+      /^(read_|studio|prepare_|compare_|review_|reference_|check_|follow_|export_)/.test(
         t.name,
       ),
       t.name,
@@ -2160,6 +2160,27 @@ async function composition() {
   });
   const scope = { edition, experience: "game", screen: "one" };
   const blind = await tool("read_experience", scope);
+  const screening = await tool("start_reading", {
+    edition,
+    experience: "game",
+    route: ["result=success"],
+  });
+  assert.deepEqual(screening.stops, ["one", "two"]);
+  const first = await tool("continue_reading", { reading: screening.reading });
+  assert.deepEqual(
+    first.story[0].passages,
+    (await tool("read_experience", { ...scope, route: ["result=success"] }))[0]
+      .passages,
+  );
+  assert.doesNotMatch(JSON.stringify(first.story), /unseen|Only the editor/);
+  assert.match(
+    await tool(
+      "start_reading",
+      { edition, experience: "game", stops: ["two", "one"] },
+      true,
+    ),
+    /screen stops/,
+  );
   assert.deepEqual(
     blind[0].passages.map((p) => p.text),
     [

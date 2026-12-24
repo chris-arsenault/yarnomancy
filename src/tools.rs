@@ -51,6 +51,7 @@ pub fn read_only(name: &str) -> bool {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Placement {
+    game: Option<PlacementGame>,
     mode: Option<Mode>,
     id: String,
     page: String,
@@ -166,6 +167,7 @@ struct ReadExperience {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WriteCard {
+    game: Option<PlacementGame>,
     mode: Option<Mode>,
     manuscript: Option<String>,
     edition: Option<String>,
@@ -234,6 +236,8 @@ struct DefinePageKind {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Discoveries {
+    completed: Option<Vec<String>>,
+    banter: Option<bool>,
     manuscript: Option<String>,
     edition: Option<String>,
     within: Option<String>,
@@ -334,6 +338,8 @@ struct FollowChoice {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct StartReading {
+    experience: Option<String>,
+    encounters: Option<std::collections::BTreeMap<String, Vec<String>>>,
     manuscript: Option<String>,
     edition: Option<String>,
     name: Option<String>,
@@ -357,7 +363,20 @@ struct ReadReadings {
     edition: Option<String>,
     reading: Option<String>,
 }
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportCampaign {
+    edition: String,
+    experience: String,
+    record: Option<usize>,
+    offset: Option<usize>,
+}
 const TOOLS: &[Tool] = &[
+    Tool::new::<ExportCampaign>(
+        "export_campaign",
+        "Download a frozen .yarn file. Concatenate chunk strings verbatim, passing next with the same edition and experience until next is absent.",
+        true,
+    ),
     Tool::new::<Studio>(
         "studio",
         "Start here. Lists worlds, manuscripts with IDs and open comment counts, editions, and the kinds and relationships in use. Call read_page_kinds for layouts and authoring fields.",
@@ -440,7 +459,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<StartReading>(
         "start_reading",
-        "Set up a blind reading that hands over the story one stop at a time. stops are placement IDs in story order, by default the end of each section, or every card in a story with fewer than three. route defaults to the one with the most writing.",
+        "Read in stages. Default stops are section ends or cards. With experience use screen IDs for stops and map screen IDs to optional placement IDs in encounters. Default route has the most writing.",
         false,
     ),
     Tool::new::<ContinueReading>(
