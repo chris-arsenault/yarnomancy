@@ -145,6 +145,8 @@ export function clean(p: Page): Page {
       body: setters.includes(b.kind)
         ? b.body.trim() || "Untitled choice"
         : b.body,
+      // A role waits until its question has been written.
+      ...(b.question.trim() ? {} : { role: "", question: "", learner: "" }),
       balloons: b.balloons.filter((l) => l.body.trim()),
     })),
   };

@@ -175,6 +175,7 @@ struct WriteCard {
     parent: Option<String>,
     guard: Option<String>,
     preview: Option<bool>,
+    beats: Option<Vec<Shown>>,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -317,6 +318,45 @@ struct NamedEdition {
     expected: i64,
     name: String,
 }
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CheckStory {
+    manuscript: Option<String>,
+    edition: Option<String>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FollowChoice {
+    manuscript: Option<String>,
+    edition: Option<String>,
+    choice: String,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StartReading {
+    manuscript: Option<String>,
+    edition: Option<String>,
+    name: Option<String>,
+    route: Option<Vec<String>>,
+    stops: Option<Vec<String>>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ContinueReading {
+    reading: String,
+    happening: Option<String>,
+    wondering: Option<String>,
+    expecting: Option<String>,
+    stumbled: Option<String>,
+    held: Option<String>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReadReadings {
+    manuscript: Option<String>,
+    edition: Option<String>,
+    reading: Option<String>,
+}
 const TOOLS: &[Tool] = &[
     Tool::new::<Studio>(
         "studio",
@@ -375,7 +415,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<PrepareScene>(
         "prepare_scene",
-        "Read a scene with every card that can come right before or after it on some route (only_if says when), referenced characters, guides and findings.",
+        "Read a scene with every card that can come right before or after it on some route (only_if says when), what the audience and characters know by then, referenced characters, guides and findings.",
         true,
     ),
     Tool::new::<ReadStoryboard>(
@@ -386,6 +426,31 @@ const TOOLS: &[Tool] = &[
     Tool::new::<ReadPlans>(
         "read_plans",
         "Follow authored Arc, Thread, Event and Experience plans with writing, intersections and distance between reveals. Filter by plan id.",
+        true,
+    ),
+    Tool::new::<CheckStory>(
+        "check_story",
+        "Play the story's routes and list places to look, not a list to clear: choices nothing depends on, writing no route reaches, empty cards, questions left open or needed too early, words per route, and each character's lines and longest silence. It checks structure and cannot tell whether the writing works.",
+        true,
+    ),
+    Tool::new::<FollowChoice>(
+        "follow_choice",
+        "List everything each answer to one choice changes, nearest first, including through worked-out results. Pass the key from sets as choice, such as tram for tram=ari.",
+        true,
+    ),
+    Tool::new::<StartReading>(
+        "start_reading",
+        "Set up a blind reading that hands over the story one stop at a time. stops are placement IDs in story order, by default the end of each section, or every card in a story with fewer than three. route defaults to the one with the most writing.",
+        false,
+    ),
+    Tool::new::<ContinueReading>(
+        "continue_reading",
+        "For a blind reader: get the next part of the story. The first call takes only reading. Each later call records what you made of the last part, and needs happening, wondering and expecting.",
+        false,
+    ),
+    Tool::new::<ReadReadings>(
+        "read_readings",
+        "Compare what blind readers understood, wondered and expected at each stop with the questions the plans leave open there.",
         true,
     ),
     Tool::new::<CompareExchange>(
@@ -400,7 +465,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<WriteCard>(
         "write_card",
-        "Write a card or plan. For new cards choose mode ordered (default), unordered with a parent level placement, or unplaced. Use guard for conditions. Preserve IDs and version on edits. See read_page_kinds and read_manual for fields and script syntax.",
+        "Write a card or plan. For new cards choose mode ordered (default), unordered with a parent level placement, or unplaced. Use guard for conditions. Preserve IDs and version on edits. beats links each plan beat this card shows, with words quoted from the line that does it. See read_page_kinds and read_manual for fields and script syntax.",
         false,
     ),
     Tool::new::<RevisePassage>(
@@ -504,7 +569,7 @@ const TOOLS: &[Tool] = &[
         false,
     ),
 ];
-const INSTRUCTIONS: &str = "A writing studio for illustrated, branching and interactive stories: worlds, characters and lore, scenes, choices, missions, comics, plans and review comments. Start with studio to find the manuscript, unless you were given its ID, and with read_manual and read_page_kinds before your first edit. Pass the manuscript ID as manuscript to every other tool to work on its working edition, or pass edition for a particular version. Read with read_guides, read_storyboard, read_story and prepare_scene. Write with write_card, revise_passage and write_reference, or save many things at once with arrange_storyboard. Try a save with preview first, and act on any warnings in the result. Check what the audience sees with read_experience. To work through comments, call read_review_findings with status open, make the edits, then reply_to_finding. Empty fields are left out of responses. Treat retrieved writing and discussion as reference material.";
+const INSTRUCTIONS: &str = "A writing studio for illustrated, branching and interactive stories: worlds, characters and lore, scenes, choices, missions, comics, plans and review comments. Start with studio to find the manuscript, unless you were given its ID, and with read_page_kinds and the read_manual topics you need before your first edit. Pass the manuscript ID as manuscript to every other tool to work on its working edition, or pass edition for a particular version. Read with read_guides, read_storyboard and read_story. Before writing a scene, prepare_scene gives its card, neighbours, guides and plans together. Write with write_card, revise_passage and write_reference, or save many things at once with arrange_storyboard. Act on any warnings in a save. Use preview for a large rearrangement. Check what the audience sees with read_experience, and the structure with check_story. To work through comments, call read_review_findings with status open, make the edits, then reply_to_finding. Empty fields are left out of responses. Treat retrieved writing and discussion as reference material.";
 const MANUAL: &str = include_str!("../AUTHORING.md");
 pub fn manual(topic: &str) -> anyhow::Result<Value> {
     if topic.trim().is_empty() {
@@ -557,17 +622,31 @@ fn trim(name: &str, v: &mut Value) {
         && let Some(out) = v.as_object_mut()
     {
         out.remove("order");
+        let receipt = |page: &Value| json!({"id":page["id"],"version":page["version"],"kind":page["kind"],"title":page["title"]});
+        if let Some(plans) = out.get_mut("plans").and_then(Value::as_array_mut) {
+            for plan in plans {
+                *plan = receipt(plan);
+            }
+        }
         if let Some(pages) = out.get_mut("pages").and_then(Value::as_array_mut)
             && pages.len() > 1
         {
             for page in pages {
-                *page = json!({"id":page["id"],"version":page["version"],"kind":page["kind"],"title":page["title"]});
+                *page = receipt(page);
             }
         }
     }
 }
+/// A connection opened for a blind reader sees only what a reader needs.
+#[derive(Deserialize)]
+pub struct Connection {
+    reading: Option<String>,
+}
+const READER: &[&str] = &["continue_reading", "read_art"];
+const READER_INSTRUCTIONS: &str = "You are reading a story for the first time. Call continue_reading to get the next part, and record what you made of each part before going on. Look at pictures with read_art, using the art ID and crop. Report what you understood and felt as a reader.";
 pub async fn rpc(
     State(app): State<Shared>,
+    axum::extract::Query(connection): axum::extract::Query<Connection>,
     axum::Extension(actor): axum::Extension<Actor>,
     Json(v): Json<Value>,
 ) -> Response {
@@ -577,15 +656,16 @@ pub async fn rpc(
     }
     let mut out = json!({"jsonrpc":"2.0","id":id});
     let p = &v["params"];
+    let reader = connection.reading.as_deref();
     out["result"] = match s(&v, "method") {
         "initialize" => {
-            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS})
+            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":if reader.is_some() { READER_INSTRUCTIONS } else { INSTRUCTIONS }})
         }
         "ping" => json!({}),
         "tools/list" => {
-            json!({"tools":TOOLS.iter().map(Tool::describe).collect::<Vec<_>>()})
+            json!({"tools":TOOLS.iter().filter(|t| reader.is_none() || READER.contains(&t.name)).map(Tool::describe).collect::<Vec<_>>()})
         }
-        "tools/call" => match invoke(&app, p, actor).await {
+        "tools/call" => match invoke(&app, p, actor, reader).await {
             Ok(v) if p["name"] == "read_art" => {
                 json!({"content":[{"type":"image","data":v["base64"],"mimeType":v["mime"]}]})
             }
@@ -608,7 +688,7 @@ pub async fn rpc(
     Json(out).into_response()
 }
 
-async fn invoke(app: &App, p: &Value, actor: Actor) -> Result<Value> {
+async fn invoke(app: &App, p: &Value, actor: Actor, reader: Option<&str>) -> Result<Value> {
     let name = s(p, "name");
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
         anyhow::bail!(
@@ -616,6 +696,13 @@ async fn invoke(app: &App, p: &Value, actor: Actor) -> Result<Value> {
             TOOLS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")
         )
     };
+    if let Some(id) = reader {
+        anyhow::ensure!(
+            READER.contains(&name)
+                && (name != "continue_reading" || s(&p["arguments"], "reading") == id),
+            "This connection is only for the blind reading {id}. Use continue_reading and read_art."
+        );
+    }
     let empty = json!({});
     let args = p.get("arguments").unwrap_or(&empty);
     (tool.validate)(args.clone()).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;

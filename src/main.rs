@@ -1,5 +1,7 @@
 use yarnomancy::model;
+mod analysis;
 mod composition;
+mod reading;
 mod reference;
 mod review;
 mod store;
@@ -97,6 +99,8 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
             | "arrange_storyboard"
             | "comment_on_story"
             | "reply_to_finding"
+            | "start_reading"
+            | "continue_reading"
     ) && a["references"].is_null();
     if tools::read_only(name) {
         query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -284,6 +288,14 @@ async fn main() -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
         }
+        if !query_scalar::<_, bool>("SELECT to_regclass('reading') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/007_readings.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         pool
     };
@@ -394,6 +406,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         "write_reference" => write_reference(db, a).await?,
         "read_library" => find_entries(db, a).await?,
         "read_review_findings" => json!(review::search(db, a).await?),
+        "continue_reading" => reading::proceed(db, a, author).await?,
         "define_kind" | "define_relationship" => define(db, a, name).await?,
         _ => {
             let e = edition(
@@ -420,6 +433,9 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                 "compare_exchange" => composition::compare(db, &e, a).await?,
                 "read_discoveries" => json!(composition::discoveries(&book(db, &e).await?, a)?),
                 "read_story" => composition::text(&book(db, &e).await?, &e, s(a, "within"))?,
+                "check_story" | "follow_choice" | "start_reading" | "read_readings" => {
+                    reading::run(db, &e, a, name).await?
+                }
                 "read_plans" => composition::story(&book(db, &e).await?, a)?,
                 "comment_on_story" | "reply_to_finding" => {
                     review::discuss(db, &e, a, author, name).await?
@@ -511,7 +527,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                         .any(|part| part.destination() == b.order[n].id)
                 })
                 .collect::<Vec<_>>();
-            json!({"edition":e,"placement":b.order[n],"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"references":refs,"findings":comments})
+            json!({"edition":e,"placement":b.order[n],"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"knowledge":analysis::before(&b, n),"references":refs,"findings":comments})
         }
         _ => {
             let view = s(a, "view");
@@ -530,6 +546,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 for page in &mut b.pages {
                     page.notes.clear();
                     page.synopsis.clear();
+                    page.purpose = None;
                     page.parts.retain(|part| part.kind() != "note");
                 }
             }

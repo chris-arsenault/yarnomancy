@@ -429,6 +429,13 @@ function Panel({
           }
         />
       )}
+      {!b.art && (b.framing || b.angle || b.focus) && (
+        <span className="shot">
+          {[b.framing, b.angle, b.focus && "Notice " + b.focus]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      )}
       {b.guard && (
         <span className="only" data-tip={"Only if " + when(book, b.guard)}>
           <GitBranch aria-hidden />

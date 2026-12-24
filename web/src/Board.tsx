@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from "react";
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   BookOpen,
   Ellipsis,
@@ -496,6 +497,12 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                       )}
                     </div>
                     <p>{c.synopsis}</p>
+                    {c.purpose?.change && (
+                      <p className="change" data-tip="What changes">
+                        <ArrowRight aria-hidden />
+                        {c.purpose.change}
+                      </p>
+                    )}
                     <div className="f">
                       <span className="n">
                         {c.kind === "Sequence"

@@ -435,7 +435,10 @@ async function send() {
   }
 }
 type Receipt = { id: string; version: number };
+// Each warning is shown once, since every save of a card repeats its own.
+const warned = new Set<string>();
 async function push() {
+  let warnings: string[] = [];
   const draft = snap().draft;
   const { touched, dropped, versions } = draft;
   const base = confirmed()!;
@@ -465,6 +468,8 @@ async function push() {
       order: Place[];
       pages: Page[];
       references?: Receipt[];
+      plans?: Page[];
+      warnings?: string[];
     }>("arrange_storyboard", {
       edition: base.key,
       expected: local.selection.head,
@@ -475,7 +480,8 @@ async function push() {
     });
     selection = { ...local.selection, head: saved.head };
     placements = saved.order;
-    pages = saved.pages.map(fromWire);
+    pages = [...saved.pages, ...(saved.plans ?? [])].map(fromWire);
+    warnings = (saved.warnings ?? []).filter((w) => !warned.has(w));
     entries = saved.references ?? [];
   } else if (references.length) {
     entries = (
@@ -518,6 +524,16 @@ async function push() {
     )
   )
     await pull();
+  if (warnings.length) {
+    warnings.forEach((w) => warned.add(w));
+    const more = warnings.length - 1;
+    // Keep the way back that this replaces, since it is often the answer.
+    say(
+      warnings[0] + (more ? ` And ${more} more.` : ""),
+      snap().past.length ? "Undo" : "",
+      snap().past.length ? undo : undefined,
+    );
+  }
 }
 async function pull() {
   const checked = Date.now();

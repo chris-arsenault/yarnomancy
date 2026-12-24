@@ -19,6 +19,17 @@ pub struct Balloon {
     pub x: i32,
     pub y: i32,
 }
+/// What a beat does with a question. In one passage, they happen in this order.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Raises,
+    Hints,
+    Answers,
+    Needs,
+}
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Part {
     #[serde(default)]
@@ -57,6 +68,15 @@ pub enum Content {
         height: i32,
         #[serde(default)]
         balloons: Vec<Balloon>,
+        /// How close the picture is, such as wide, medium or close.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        framing: String,
+        /// Where it is seen from, such as eye level or from above.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        angle: String,
+        /// The one thing the reader must notice.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        focus: String,
     },
     Image {
         #[serde(default)]
@@ -88,6 +108,15 @@ pub enum Content {
         passages: Vec<String>,
         #[serde(default)]
         event: String,
+        /// What this beat does with question.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Role>,
+        /// The question, worded the same in every beat about it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        question: String,
+        /// The ID of the character who learns it. Empty means the audience.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        learner: String,
     },
     Screen {},
     Success {},
@@ -105,6 +134,25 @@ pub enum Content {
     Note {},
 }
 impl Part {
+    /// Whether the audience can read these words here.
+    fn says(&self, words: &str) -> bool {
+        let plain = |x: &str| {
+            x.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let words = plain(words);
+        let body = if matches!(self.kind(), "panel" | "image") {
+            ""
+        } else {
+            &self.body
+        };
+        [body, self.caption()]
+            .into_iter()
+            .chain(self.balloons().iter().map(|l| l.body.as_str()))
+            .any(|x| plain(x).contains(&words))
+    }
     pub fn kind(&self) -> &'static str {
         match self.content {
             Content::Beat { .. } => "beat",
@@ -187,6 +235,30 @@ impl Part {
             _ => "",
         }
     }
+    /// The part a beat plays in a question: its role, the question, who learns it.
+    pub fn clue(&self) -> Option<(Role, &str, &str)> {
+        match &self.content {
+            Content::Beat {
+                role: Some(role),
+                question,
+                learner,
+                ..
+            } => Some((*role, question, learner)),
+            _ => None,
+        }
+    }
+    /// Framing, angle and focus of a panel.
+    pub fn shot(&self) -> [&str; 3] {
+        match &self.content {
+            Content::Panel {
+                framing,
+                angle,
+                focus,
+                ..
+            } => [framing, angle, focus],
+            _ => [""; 3],
+        }
+    }
     pub fn destination(&self) -> &str {
         match &self.content {
             Content::Slot { destination, .. } | Content::Beat { destination, .. } => destination,
@@ -215,6 +287,14 @@ pub struct Profile {
     pub voice: String,
     pub era: String,
 }
+/// What a scene is for. Only writers see it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Purpose {
+    pub wants: String,
+    pub obstacle: String,
+    pub change: String,
+}
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Page {
@@ -231,6 +311,7 @@ pub struct Page {
     /// A deleted library entry. Lines that name it keep the name.
     pub removed: bool,
     pub profile: Option<Profile>,
+    pub purpose: Option<Purpose>,
     pub scopes: Vec<String>,
     pub parts: Vec<Part>,
     pub links: Vec<Link>,
@@ -475,7 +556,7 @@ pub fn page_kinds(kinds: &[PageKind], kind: &str) -> Result<serde_json::Value> {
             .is_some_and(|s| form.parts.contains(&s))
     });
     Ok(
-        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject. Put audience text in fields keyed by the declared labels. Keep id and version on edits.",
+        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject, purpose. purpose is private and holds wants, obstacle and change. Put audience text in fields keyed by the declared labels. Keep id and version on edits.",
  "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue.",
  "variants":schema}),
     )
@@ -505,6 +586,10 @@ pub struct Way<'a> {
     value: &'a str,
 }
 impl Way<'_> {
+    /// Whether this holds when its key has the value given.
+    pub fn holds(&self, value: &str) -> bool {
+        (self.value == value) != self.not
+    }
     fn term(&self) -> String {
         format!("{}={}", self.key, self.value)
     }
@@ -560,8 +645,22 @@ fn compatible(a: &[&str], b: &[&str]) -> bool {
             })
     })
 }
+/// A beat that a card shows, with words from the line that does it.
+#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Shown {
+    pub beat: String,
+    #[serde(default)]
+    pub words: String,
+}
+pub struct Unmet {
+    /// The placement or page with the condition.
+    pub owner: String,
+    pub key: String,
+    pub text: String,
+}
 /// Terms in a condition that nothing in the story can make true or false.
-fn unmet(set: &BTreeSet<String>, guard: &str, at: &str) -> Vec<String> {
+fn unmet(set: &BTreeSet<String>, guard: &str, at: &str) -> Vec<(String, String)> {
     guard
         .split_whitespace()
         .filter_map(ways)
@@ -570,7 +669,7 @@ fn unmet(set: &BTreeSet<String>, guard: &str, at: &str) -> Vec<String> {
         .map(|w| {
             let key = format!("{}=", w.key);
             let values: Vec<_> = set.iter().filter_map(|t| t.strip_prefix(&key)).collect();
-            if values.is_empty() {
+            let text = if values.is_empty() {
                 format!(
                     "{at} depends on {}, but no option, optional goal or outcome sets {}.",
                     w.term(),
@@ -583,7 +682,8 @@ fn unmet(set: &BTreeSet<String>, guard: &str, at: &str) -> Vec<String> {
                     w.key,
                     values.join(", ")
                 )
-            }
+            };
+            (w.term(), text)
         })
         .collect()
 }
@@ -646,6 +746,19 @@ impl Page {
                     "{at} needs a label in body and one key=value outcome in cue"
                 );
             }
+            if let Content::Beat {
+                role,
+                question,
+                learner,
+                ..
+            } = &p.content
+            {
+                ensure!(
+                    role.is_some() != question.trim().is_empty()
+                        && (role.is_some() || learner.is_empty()),
+                    "{at} needs both a role (raises, hints, answers or needs) and the question it is about, or neither"
+                );
+            }
             if p.kind() == "line" {
                 ensure!(
                     !p.speaker().is_empty(),
@@ -682,6 +795,7 @@ impl Page {
         }
         let part = self.parts.iter().position(|p| {
             p.speaker() == id
+                || p.clue().is_some_and(|c| c.2 == id)
                 || p.refs.iter().any(|r| r == id)
                 || p.balloons().iter().any(|l| l.speaker == id)
         });
@@ -711,6 +825,7 @@ impl Page {
                             .map(|l| l.speaker.as_str()),
                     )
                     .chain((!p.speaker().is_empty()).then_some(p.speaker()))
+                    .chain(p.clue().map(|c| c.2).filter(|id| !id.is_empty()))
             }))
     }
 }
@@ -791,21 +906,159 @@ impl Book {
         }
         known
     }
-    /// Things a save accepts that will not do what their author expects.
-    pub fn warnings(&self, touched: &[String], placed: &[&Place]) -> Vec<String> {
+    /// Conditions that nothing in the story can satisfy.
+    pub fn unmet(&self) -> Vec<Unmet> {
         let set = self.set();
-        let title = |id: &str| self.page(id).map_or("", |p| p.title.as_str());
-        let mut found: Vec<_> = placed
-            .iter()
-            .flat_map(|o| unmet(&set, &o.guard, title(&o.page)))
-            .collect();
-        for p in self.pages.iter().filter(|p| touched.contains(&p.id)) {
+        let mut found = vec![];
+        let mut add = |owner: &str, part: &str, guard: &str, at: &str| {
+            found.extend(
+                unmet(&set, guard, at)
+                    .into_iter()
+                    .map(|(term, text)| Unmet {
+                        owner: owner.into(),
+                        key: format!("{owner} {part} {term}"),
+                        text,
+                    }),
+            );
+        };
+        for o in &self.order {
+            let title = self.page(&o.page).map_or("", |p| p.title.as_str());
+            add(&o.id, "", &o.guard, title);
+        }
+        for p in &self.pages {
             for (i, b) in p.parts.iter().enumerate() {
                 let at = format!("Passage {} ({}) in {}", i + 1, b.kind(), p.title);
-                found.extend(unmet(&set, &b.guard, &at));
+                add(&p.id, &b.id, &b.guard, &at);
             }
         }
         found
+    }
+    /// Point beats at the card that shows them, and at the lines quoted from it.
+    /// Returns the plans this changed.
+    pub fn show(&mut self, page: &str, beats: &[Shown], version: i64) -> Result<Vec<String>> {
+        if beats.is_empty() {
+            return Ok(vec![]);
+        }
+        let card = self.page(page)?;
+        ensure!(!card.plan(), "Link beats from the card that shows them");
+        let places: Vec<_> = self.order.iter().filter(|o| o.page == page).collect();
+        let [place] = places[..] else {
+            bail!(
+                "{} is used in several places. Set the beat's destination in its plan instead.",
+                card.title
+            )
+        };
+        let place = place.id.clone();
+        let mut links: Vec<(&str, Vec<String>)> = vec![];
+        for x in beats {
+            let line = if x.words.trim().is_empty() {
+                None
+            } else {
+                let found: Vec<_> = card.parts.iter().filter(|b| b.says(&x.words)).collect();
+                let [line] = found[..] else {
+                    bail!(
+                        "{} passages in {} contain \"{}\". Quote words from one passage.",
+                        found.len(),
+                        card.title,
+                        x.words
+                    )
+                };
+                Some(line.id.clone())
+            };
+            match links.iter_mut().find(|(id, _)| *id == x.beat) {
+                Some((_, lines)) => lines.extend(line),
+                None => links.push((&x.beat, line.into_iter().collect())),
+            }
+        }
+        let mut changed = vec![];
+        for (id, lines) in links {
+            let mut found: Vec<_> = self
+                .pages
+                .iter_mut()
+                .filter(|p| p.plan() && p.parts.iter().any(|b| b.id == id))
+                .collect();
+            let [plan] = &mut found[..] else {
+                bail!(
+                    "{} plans have a beat {id}. Use a beat ID from read_plans.",
+                    found.len()
+                )
+            };
+            for b in plan.parts.iter_mut().filter(|b| b.id == id) {
+                let Content::Beat {
+                    destination,
+                    passages,
+                    ..
+                } = &mut b.content
+                else {
+                    bail!("{id} is not a beat")
+                };
+                destination.clone_from(&place);
+                passages.clone_from(&lines);
+            }
+            plan.version = version;
+            changed.push(plan.id.clone());
+        }
+        Ok(changed)
+    }
+    /// Drop links from beats to writing this save removed. A beat is a private
+    /// note, so it gives way to the writing. Plans in the save itself are left
+    /// for validation, which names the link that is wrong.
+    pub fn unlink(&mut self, touched: &[String], version: i64) -> (Vec<String>, Vec<String>) {
+        let parts: HashMap<String, HashSet<String>> = self
+            .order
+            .iter()
+            .filter_map(|o| {
+                let page = self.page(&o.page).ok()?;
+                let ids = page.parts.iter().map(|b| b.id.clone()).collect();
+                Some((o.id.clone(), ids))
+            })
+            .collect();
+        let (mut changed, mut warnings) = (vec![], vec![]);
+        for p in &mut self.pages {
+            if !p.plan() || touched.contains(&p.id) {
+                continue;
+            }
+            let mut stale = false;
+            for (i, b) in p.parts.iter_mut().enumerate() {
+                let Content::Beat {
+                    destination,
+                    passages,
+                    ..
+                } = &mut b.content
+                else {
+                    continue;
+                };
+                if destination.is_empty() {
+                    continue;
+                }
+                let lost = match parts.get(destination.as_str()) {
+                    None => {
+                        destination.clear();
+                        passages.clear();
+                        "its scene, which was removed"
+                    }
+                    Some(ids) => {
+                        let before = passages.len();
+                        passages.retain(|id| ids.contains(id));
+                        if passages.len() == before {
+                            continue;
+                        }
+                        "passages that were replaced or removed"
+                    }
+                };
+                stale = true;
+                warnings.push(format!(
+                    "Beat {} in {} no longer links to {lost}. Link it again if it still applies.",
+                    i + 1,
+                    p.title
+                ));
+            }
+            if stale {
+                p.version = version;
+                changed.push(p.id.clone());
+            }
+        }
+        (changed, warnings)
     }
 
     pub fn page(&self, id: &str) -> Result<&Page> {
@@ -929,6 +1182,16 @@ impl Book {
                     "A balloon in {} is spoken by an entry that is not a character",
                     p.title
                 );
+                if let Some((_, _, learner)) = b.clue()
+                    && !learner.is_empty()
+                {
+                    ensure!(
+                        lib[learner].kind == "Character",
+                        "{} in {} is not a character, so cannot learn anything",
+                        lib[learner].title,
+                        p.title
+                    );
+                }
                 if !b.speaker().is_empty() {
                     ensure!(
                         lib[b.speaker()].kind == "Character",

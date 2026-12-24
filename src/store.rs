@@ -286,12 +286,12 @@ async fn persist(db: &mut Db, owner: Option<&str>, pages: &[Page]) -> Result<()>
         anyhow::bail!("{id} is already used by a card or library entry")
     }
     let data = Json(pages);
-    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,parts,fields,audio)
- SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,parts,fields,nullif(audio,'')
+    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,purpose,parts,fields,audio)
+ SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,purpose,parts,fields,nullif(audio,'')
  FROM jsonb_populate_recordset(null::document,$2)
  ON CONFLICT (edition,id) DO UPDATE SET version=excluded.version,kind=excluded.kind,title=excluded.title,
  synopsis=excluded.synopsis,notes=excluded.notes,cover=excluded.cover,subject=excluded.subject,
- removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,parts=excluded.parts,fields=excluded.fields,audio=excluded.audio")
+ removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,purpose=excluded.purpose,parts=excluded.parts,fields=excluded.fields,audio=excluded.audio")
  .bind(owner).bind(data).execute(&mut *db).await?;
     query("DELETE FROM document_link USING document d WHERE document=d.key AND d.edition IS NOT DISTINCT FROM $1 AND d.id=ANY($2)").bind(owner).bind(ids).execute(&mut *db).await?;
     if pages.iter().all(|p| p.links.is_empty()) {
@@ -448,7 +448,7 @@ async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]
         p.title
     );
     ensure!(
-        p.subject.is_empty() && p.fields.is_empty() && p.audio.is_empty(),
+        p.subject.is_empty() && p.fields.is_empty() && p.audio.is_empty() && p.purpose.is_none(),
         "Link reader entries from the storyboard"
     );
     if let Some(profile) = &p.profile {
@@ -650,6 +650,34 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
     Ok(changed)
 }
 
+/// Link the beats a card shows, and drop links to writing the save removed.
+/// Returns the plans this changed and what they lost.
+fn link_plans(
+    b: &mut Book,
+    a: &Value,
+    touched: &[String],
+    rev: i64,
+) -> Result<(Vec<Page>, Vec<String>)> {
+    let shown: Vec<Shown> = if a["beats"].is_null() {
+        vec![]
+    } else {
+        serde_json::from_value(a["beats"].clone())?
+    };
+    let mut relinked = match touched {
+        [card] => b.show(card, &shown, rev)?,
+        _ => vec![],
+    };
+    let (unlinked, lost) = b.unlink(touched, rev);
+    relinked.extend(unlinked);
+    let plans: Vec<Page> = b
+        .pages
+        .iter()
+        .filter(|p| relinked.contains(&p.id))
+        .cloned()
+        .collect();
+    Ok((plans, lost))
+}
+
 pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
     let seen = seen(e, a)?;
     ensure!(!e.frozen, "Branch this milestone to edit its contents");
@@ -660,6 +688,7 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     };
     let mut b = book(db, e).await?;
     let before = b.order.clone();
+    let known: HashSet<String> = b.unmet().into_iter().map(|u| u.key).collect();
     let changed = edits(&mut b, e, a, op, seen)?;
     let mut removed = strings(a, "remove_plans")?;
     for id in &removed {
@@ -724,9 +753,13 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             }
         }
     }
+    let (plans, lost) = link_plans(&mut b, a, &touched, rev)?;
     b.validate(&kinds(db).await?)?;
     let saved = &b.pages[b.pages.len() - touched.len()..];
     persist(db, Some(&e.id), saved).await?;
+    if !plans.is_empty() {
+        persist(db, Some(&e.id), &plans).await?;
+    }
     if !removed.is_empty() {
         query("DELETE FROM document WHERE edition=$1 AND id=ANY($2)")
             .bind(&e.id)
@@ -749,16 +782,29 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             .await?;
     }
 
+    // Report conditions in what was saved, and any this save broke elsewhere.
     let placed: Vec<_> = b
         .order
         .iter()
         .filter(|o| touched.contains(&o.page) || !before.contains(o))
+        .map(|o| &o.id)
         .collect();
-    warnings.extend(b.warnings(&touched, &placed));
+    warnings.extend(lost);
+    warnings.extend(
+        b.unmet()
+            .into_iter()
+            .filter(|u| {
+                touched.contains(&u.owner) || placed.contains(&&u.owner) || !known.contains(&u.key)
+            })
+            .map(|u| u.text),
+    );
     let mut out =
         json!({"edition":e.id,"head":rev,"pages":saved,"order":b.order,"warnings":warnings});
     if !references.is_empty() {
         out["references"] = receipt(&references);
+    }
+    if !plans.is_empty() {
+        out["plans"] = json!(plans);
     }
     out["placements"] = json!(
         b.order

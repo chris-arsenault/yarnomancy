@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ordered, upload, insert, type Place, type Page } from "./model";
 import { store, catalogNow } from "./store";
+import { Plain } from "./Text";
 import { cardName, pop, shut, Recording } from "./ui";
 import { name, jump, layoutOf } from "./studio";
 
@@ -91,6 +92,55 @@ export function Placement({ place }: { place: Place }) {
   );
 }
 
+const purposes = [
+  ["wants", "Who wants what", "Who wants what from whom?"],
+  ["obstacle", "In the way", "What makes it hard?"],
+  ["change", "What changes", "What is different at the end?"],
+] as const;
+function ScenePurpose({ p, readOnly }: { p: Page; readOnly: boolean }) {
+  const now = p.purpose || { wants: "", obstacle: "", change: "" };
+  const written = Object.values(now).some(Boolean);
+  const [open, show] = useState(false);
+  if (p.kind === "Sequence" || (readOnly && !written)) return null;
+  if (!written && !open)
+    return (
+      <button className="purpose-add" onClick={() => show(true)}>
+        Add purpose
+      </button>
+    );
+  return (
+    <div className="page-fields purpose">
+      {purposes.map(([key, label, hint]) => (
+        <label key={key}>
+          {label}
+          <Plain
+            value={now[key]}
+            label={label}
+            placeholder={hint}
+            readOnly={readOnly}
+            change={(v) =>
+              store.patch(
+                p.id,
+                (x) => ({
+                  ...x,
+                  purpose: {
+                    wants: "",
+                    obstacle: "",
+                    change: "",
+                    ...x.purpose,
+                    [key]: v,
+                  },
+                }),
+                "Typing a purpose",
+                p.id + "purpose" + key,
+              )
+            }
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
 export function PageDetails({
   p,
   place,
@@ -129,6 +179,7 @@ export function PageDetails({
             : "Unplaced"}
         {!readOnly && " ▾"}
       </button>
+      <ScenePurpose p={p} readOnly={readOnly} />
       {extra && (
         <>
           <div className="page-fields">

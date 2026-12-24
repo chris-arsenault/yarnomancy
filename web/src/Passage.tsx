@@ -49,6 +49,7 @@ import {
   type Page,
   type Place,
 } from "./model";
+import { Follow } from "./Check";
 import { catalogNow, line, store, useStudio } from "./store";
 import { Art, Ask, choosePicture, Glyph, Icon, Item, pop, Region } from "./ui";
 import { focusAfter, focusOn, Plain, Rich, selection } from "./Text";
@@ -1003,6 +1004,14 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
       <Item icon={ImagePlus} run={() => choosePicture(art)}>
         {b.art ? "Replace picture" : "Add picture"}
       </Item>
+      {(b.art || b.kind === "panel") && (
+        <Item
+          icon={ScrollText}
+          run={() => pop(at, "Art brief", <Brief p={p} part={b.id} />)}
+        >
+          {b.kind === "panel" ? "Art brief and shot" : "Art brief"}
+        </Item>
+      )}
       {b.art && (
         <>
           <Item
@@ -1024,12 +1033,6 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
             }
           >
             Reframe…
-          </Item>
-          <Item
-            icon={ScrollText}
-            run={() => pop(at, "Art brief", <Brief p={p} part={b.id} />)}
-          >
-            Art brief
           </Item>
           <Item
             icon={MessageSquare}
@@ -1067,6 +1070,21 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
 function pictureMenu(at: Element, p: string, b: Block, place?: Place) {
   pop(at, "Picture actions", pictureItems(at, p, b, place));
 }
+const shots: ["framing" | "angle" | "focus", string, string, string[]][] = [
+  [
+    "framing",
+    "Framing",
+    "How close?",
+    ["Wide", "Full figure", "Medium", "Close", "Detail"],
+  ],
+  [
+    "angle",
+    "Angle",
+    "Seen from where?",
+    ["Eye level", "From above", "From below", "Over the shoulder"],
+  ],
+  ["focus", "Notice", "The one thing to notice", []],
+];
 function Brief({ p, part }: { p: string; part: string }) {
   useStudio();
   const b = store.page(p)?.parts.find((x) => x.id === part);
@@ -1084,6 +1102,33 @@ function Brief({ p, part }: { p: string; part: string }) {
           }
         />
       </label>
+      {b.kind === "panel" &&
+        shots.map(([key, label, hint, choices]) => (
+          <label key={key}>
+            {label}
+            <input
+              value={b[key]}
+              placeholder={hint}
+              list={choices.length ? "shot-" + key : undefined}
+              onChange={(e) =>
+                store.part(
+                  p,
+                  part,
+                  { [key]: e.target.value },
+                  "Planned a shot",
+                  part + key,
+                )
+              }
+            />
+            {choices.length > 0 && (
+              <datalist id={"shot-" + key}>
+                {choices.map((x) => (
+                  <option key={x} value={x} />
+                ))}
+              </datalist>
+            )}
+          </label>
+        ))}
     </div>
   );
 }
@@ -1138,6 +1183,12 @@ function Leads({
       needs(place.guard).includes(cue) ||
       card.parts.some((x) => needs(x.guard).includes(cue)),
   );
+  const first = store
+    .page(p)
+    ?.parts.find(
+      (x) =>
+        setters.includes(x.kind) && x.cue.split("=")[0] === cue.split("=")[0],
+    );
   return (
     <div className="leads">
       {to.map(({ place, card }) => (
@@ -1157,6 +1208,20 @@ function Leads({
           {card.title}
         </button>
       ))}
+      {first?.id === b.id && (
+        <button
+          className="quiet"
+          onClick={(e) =>
+            pop(
+              e.currentTarget,
+              "What it changes",
+              <Follow choice={cue.split("=")[0]} />,
+            )
+          }
+        >
+          What it changes
+        </button>
+      )}
       {!readOnly && (
         <button
           className="quiet"

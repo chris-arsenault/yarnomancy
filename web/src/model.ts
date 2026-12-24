@@ -19,7 +19,16 @@ export type Block = {
   art: string;
   crop: number[];
   refs: string[];
+  // A beat's part in a question.
+  role: string;
+  question: string;
+  learner: string;
+  // How a panel is drawn.
+  framing: string;
+  angle: string;
+  focus: string;
 };
+export type Purpose = { wants: string; obstacle: string; change: string };
 export type Page = {
   id: string;
   version: number;
@@ -33,6 +42,7 @@ export type Page = {
   links: { verb: string; target: string; detail?: string }[];
   fields?: Record<string, string>;
   audio?: string;
+  purpose?: Purpose | null;
   subject?: string;
   removed?: boolean;
   profile?: {
@@ -137,6 +147,12 @@ const emptyBlock: Block = {
   art: "",
   crop: [],
   refs: [],
+  role: "",
+  question: "",
+  learner: "",
+  framing: "",
+  angle: "",
+  focus: "",
 };
 export const block = (kind: string, body = ""): Block => ({
   ...emptyBlock,
@@ -399,3 +415,89 @@ export function splitLinks(
     return changed ? [{ ...p, parts }] : [];
   });
 }
+
+// The facts check_story reports.
+export type Spot = {
+  placement: string;
+  title: string;
+  part?: string;
+  text?: string;
+  only_if?: string;
+  routes?: string;
+};
+export type Report = {
+  routes: {
+    played: number;
+    every: boolean;
+    shortest: { words: number; cards: number } | null;
+    longest: { words: number; cards: number } | null;
+  };
+  choices: {
+    choice: string;
+    placement: string;
+    title: string;
+    answers: { sets: string; text: string }[];
+    problem: string;
+  }[];
+  never_reached: Spot[];
+  rarely_reached: Spot[];
+  empty: Spot[];
+  beats_without_a_scene: {
+    plan: string;
+    title: string;
+    beat: string;
+    text: string;
+  }[];
+  questions: {
+    question: string;
+    who: string;
+    raised: Partial<Spot & { beat: string }>[];
+    answered: Partial<Spot & { beat: string; words: string[] }>[];
+    cards_open: number | null;
+    problems: Partial<Spot & { problem: string; example: string[] }>[];
+  }[];
+  characters: {
+    id: string;
+    name: string;
+    lines: number;
+    words: number;
+    cards: number;
+    first: string;
+    last: string;
+    longest_silence: { cards: number; after: string; until: string } | null;
+  }[];
+};
+export type Effects = {
+  answers: {
+    sets: string;
+    text: string;
+    changes: {
+      placement: string;
+      title: string;
+      kind: string;
+      part: string | null;
+      text: string | null;
+      through: string[];
+      cards_later: number | null;
+    }[];
+  }[];
+};
+export type BlindReading = {
+  reading: string;
+  name: string;
+  edited_since: boolean;
+  done: boolean;
+  stops: {
+    placement: string;
+    title: string | null;
+    planned_questions: string[];
+    notes: {
+      author: string;
+      happening: string;
+      wondering: string;
+      expecting: string;
+      stumbled: string;
+      held: string;
+    } | null;
+  }[];
+};

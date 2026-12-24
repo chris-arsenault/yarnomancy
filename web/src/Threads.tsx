@@ -1,9 +1,10 @@
-import { Fragment, useRef } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   BookOpen,
   Calendar,
+  CircleHelp,
   Ellipsis,
   EyeOff,
   Link2Off,
@@ -25,7 +26,7 @@ import {
 import { store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
-import { jump, live, pickScene, scenes, setUi, useUi } from "./studio";
+import { jump, live, people, pickScene, scenes, setUi, useUi } from "./studio";
 import { choosePassages, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
 
@@ -374,6 +375,91 @@ export function Threads() {
     </div>
   );
 }
+const roles: Record<string, string> = {
+  raises: "Raises",
+  hints: "Hints at",
+  answers: "Answers",
+  needs: "Needs the answer to",
+};
+// Beats about the same question use the same words, so offer those in use.
+function BeatQuestion({ p, part }: { p: string; part: string }) {
+  const { book } = useStudio().state!;
+  const b = store.page(p)?.parts.find((x) => x.id === part);
+  const [draft, edit] = useState({
+    role: b?.role || "",
+    question: b?.question || "",
+    learner: b?.learner || "",
+  });
+  if (!b) return null;
+  const used = [
+    ...new Set(
+      book.pages.flatMap((x) => x.parts.map((y) => y.question)).filter(Boolean),
+    ),
+  ];
+  // A role and its question are saved together, once both are there.
+  const set = (c: Partial<typeof draft>) => {
+    const next = { ...draft, ...c };
+    edit(next);
+    const whole = next.role && next.question.trim();
+    store.part(
+      p,
+      part,
+      whole ? next : { role: "", question: "", learner: "" },
+      "Changed a question",
+      part + "u",
+    );
+  };
+  return (
+    <div className="card beat-question">
+      <label>
+        This beat
+        <select
+          data-first
+          value={draft.role}
+          onChange={(e) => set({ role: e.target.value })}
+        >
+          <option value="">Has no question</option>
+          <option value="raises">Raises a question</option>
+          <option value="hints">Hints at the answer</option>
+          <option value="answers">Answers it</option>
+          <option value="needs">Only works if it is known</option>
+        </select>
+      </label>
+      {draft.role && (
+        <>
+          <label>
+            Question
+            <input
+              list="questions"
+              value={draft.question}
+              placeholder="Who rang the bell?"
+              onChange={(e) => set({ question: e.target.value })}
+            />
+            <datalist id="questions">
+              {used.map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
+          </label>
+          <label>
+            For
+            <select
+              value={draft.learner}
+              onChange={(e) => set({ learner: e.target.value })}
+            >
+              <option value="">The audience</option>
+              {people(book).map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+    </div>
+  );
+}
 function PlanNotes({ id }: { id: string }) {
   useStudio();
   return (
@@ -549,6 +635,24 @@ function Beat({
             >
               <Calendar aria-hidden />
               {event ? "Reveals: " + event.title : "Reveals an event…"}
+            </button>
+          )}
+          {(b.role || !readOnly) && (
+            <button
+              className="quiet"
+              disabled={readOnly}
+              onClick={(e) =>
+                pop(
+                  e.currentTarget,
+                  "Question",
+                  <BeatQuestion p={p.id} part={b.id} />,
+                )
+              }
+            >
+              <CircleHelp aria-hidden />
+              {b.role
+                ? roles[b.role] + ": " + (b.question || "…")
+                : "Question…"}
             </button>
           )}
           {!readOnly && (

@@ -510,6 +510,10 @@ footer .g svg {
   height: 13px;
 }
 footer .said {
+  display: flex;
+  min-width: 0;
+}
+footer .said span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3088,4 +3092,147 @@ audio {
 .say-field b {
   color: var(--soft);
   margin-right: var(--s2);
+}
+
+/* Facts about the whole story */
+.ck {
+  max-width: 760px;
+}
+.ck h1 {
+  font: 600 24px/1.2 var(--serif);
+  margin-bottom: var(--s1);
+}
+.ck .sum {
+  color: var(--soft);
+  margin-bottom: var(--s5);
+}
+.ck .part {
+  margin-bottom: var(--s5);
+}
+.ck .r,
+.follow .r {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  width: 100%;
+  padding: 6px var(--s2);
+  border-radius: 4px;
+}
+.ck .r:hover,
+.follow .r:hover {
+  background: #0000000a;
+}
+.ck .r span {
+  flex: 1;
+  min-width: 0;
+}
+.ck small,
+.follow small {
+  color: var(--mute);
+}
+.follow small {
+  display: block;
+}
+.follow h4 {
+  margin: var(--s2) var(--s2) 0;
+}
+.ask-row {
+  display: grid;
+  gap: 2px;
+  padding: 6px var(--s2);
+}
+.ask-row .bad {
+  color: var(--bad);
+}
+.ck table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ck th,
+.ck td {
+  text-align: left;
+  padding: 4px var(--s2);
+  border-bottom: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+.ck th {
+  color: var(--mute);
+  font-weight: 600;
+}
+.ck details {
+  border-bottom: 1px solid var(--rule);
+}
+.ck summary {
+  cursor: pointer;
+  padding: 6px var(--s2);
+}
+.ck summary small {
+  margin-left: var(--s2);
+}
+.stop {
+  padding: var(--s2);
+}
+.stop dl {
+  margin: var(--s1) 0 0;
+}
+.stop dl div {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: var(--s2);
+}
+.stop dt {
+  color: var(--mute);
+}
+.stop dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.invite .row input {
+  flex: 1;
+  min-width: 0;
+}
+.k .change {
+  display: flex;
+  gap: var(--s1);
+  color: var(--acc);
+}
+.k .change svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+.page-details .purpose-add {
+  margin-left: var(--s3);
+}
+.page-fields.purpose label .ta {
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+}
+.beat-question select,
+.beat-question input,
+.card label > input[list] {
+  font: 400 13px var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+@media (max-width: 720px) {
+  .stop dl div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+.pn .shot {
+  position: absolute;
+  inset: auto var(--s3) var(--s2);
+  font: 600 12px/1.4 var(--sans);
+  color: var(--mute);
+}
+.ask-row .said {
+  font: 15px/1.5 var(--serif);
+  color: var(--soft);
+  border-left: 2px solid var(--rule);
+  padding-left: var(--s3);
 }

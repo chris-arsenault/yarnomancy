@@ -436,7 +436,14 @@ async function ui() {
     await p.reload();
     await $(".k").first().waitFor();
     assert.equal(await $(".k").count(), 6);
-    for (const v of ["Storyboard", "Pages", "Cast", "Lore", "Threads"]) {
+    for (const v of [
+      "Storyboard",
+      "Pages",
+      "Cast",
+      "Lore",
+      "Threads",
+      "Check",
+    ]) {
       await tab(v);
       await $("main .page, main .ct, main .th, main .bd").first().waitFor();
       await fits(v);
@@ -609,6 +616,27 @@ async function ui() {
     await panel.locator(".bl textarea").fill("Turn back.");
     await saved();
     await p.screenshot({ path: "target/comic.png" });
+    // A panel without art shows its planned shot in place.
+    const before = await $(".pn").count();
+    await panel.hover();
+    await panel.getByRole("button", { name: "Panel actions" }).click();
+    await choose("Add panel after");
+    const fresh = $(".pn").nth(1);
+    await fresh.hover();
+    await fresh.getByRole("button", { name: "Panel actions" }).click();
+    await choose("Art brief and shot");
+    await p.getByRole("combobox", { name: "Framing" }).fill("Close");
+    await p.getByRole("textbox", { name: "Notice" }).fill("The frayed rope");
+    await p.keyboard.press("Escape");
+    await fresh.getByText("Close · Notice The frayed rope").waitFor();
+    await p.screenshot({ path: "target/shot.png" });
+    await saved();
+    for (let n = 0; n < 5 && (await $(".pn .shot").count()); n++)
+      await p.keyboard.press("Control+z");
+    while ((await $(".pn").count()) > before)
+      await p.keyboard.press("Control+z");
+    await saved();
+    assert.equal(await $(".pn").count(), before);
     assert.equal(
       (await card("Six minutes")).parts[0].balloons[0].body,
       "Turn back.",
@@ -803,6 +831,80 @@ async function ui() {
     await click("Next");
     await p.keyboard.press("Escape");
 
+    // Questions, purposes and shots, and the facts the studio works out.
+    await tab("Threads");
+    await $(".bt").first().click();
+    const question = async (role, text) => {
+      await $(".det .tools button")
+        .filter({ hasText: /Question|Raises|Answers/ })
+        .click();
+      await p.getByLabel("This beat").selectOption(role);
+      // The role survives an autosave before the question is typed.
+      await p.waitForTimeout(1200);
+      await p.getByRole("combobox", { name: "Question" }).fill(text);
+      await p.keyboard.press("Escape");
+      await saved();
+    };
+    await question("raises", "Who is below?");
+    await $(".det .tools").getByText("Raises: Who is below?").waitFor();
+    await tab("Pages");
+    await outline("Six minutes");
+    await scene("Six minutes")
+      .getByRole("button", { name: "Add purpose" })
+      .click();
+    await field("What changes").fill("They have to choose");
+    await saved();
+    assert.equal(
+      (await card("Six minutes")).purpose.change,
+      "They have to choose",
+    );
+    await outline("Which channel?");
+    await $("main")
+      .getByRole("button", { name: "What it changes" })
+      .first()
+      .click();
+    await $(".pop .follow h4").first().waitFor();
+    await p.screenshot({ path: "target/follow.png" });
+    await p.keyboard.press("Escape");
+    // Removing an answer says which writing needed it, and offers a way back.
+    await scene("Which channel?")
+      .getByRole("button", { name: "Line type and actions" })
+      .first()
+      .click();
+    await choose("Delete");
+    await $("footer .said")
+      .getByText(/The bell below depends on channel=cut/)
+      .first()
+      .waitFor();
+    await p.screenshot({ path: "target/warning.png" });
+    await $("footer .said button").filter({ hasText: "Undo" }).click();
+    await saved();
+    assert.equal((await card("Which channel?")).parts.length, 2);
+    await tab("Storyboard");
+    await click("Story order");
+    await $(".k .change").getByText("They have to choose").waitFor();
+    await tab("Check");
+    await $(".ck .ask-row").getByText("Who is below?").waitFor();
+    await $(".ck .bad").filter({ hasText: "never answered" }).waitFor();
+    await $(".ck td").getByText("Eda", { exact: true }).waitFor();
+    await click("Start a blind reading");
+    const invite = await $(".pop .invite input").inputValue();
+    const blind = invite.match(/reading ([0-9a-f]{32})/)[1];
+    await p.keyboard.press("Escape");
+    await tool("continue_reading", { reading: blind });
+    await tool("continue_reading", {
+      reading: blind,
+      happening: "Two people wait for a light.",
+      wondering: "Is anyone below?",
+      expecting: "They will find someone. Fairly sure.",
+    });
+    await tab("Pages");
+    await tab("Check");
+    await $(".ck summary").filter({ hasText: "1 of" }).click();
+    await $(".stop").getByText("Is anyone below?").waitFor();
+    await fits("Check");
+    await p.screenshot({ path: "target/check.png", fullPage: true });
+
     // Find anything
     await p.keyboard.press("Control+k");
     await p.keyboard.type("packed three");
@@ -861,8 +963,16 @@ async function ui() {
     p.setDefaultTimeout(6000);
     await p.goto(base);
     await $(".k").first().waitFor();
-    for (const v of ["Storyboard", "Pages", "Cast", "Lore", "Threads"]) {
+    for (const v of [
+      "Storyboard",
+      "Pages",
+      "Cast",
+      "Lore",
+      "Threads",
+      "Check",
+    ]) {
       await tab(v);
+      if (v === "Check") await $(".ck .sum").waitFor();
       await fits("Phone " + v);
       await p.screenshot({ path: `target/phone-${v.toLowerCase()}.png` });
     }
@@ -1331,6 +1441,7 @@ try {
     await hostedLogin();
   } else {
     await editorial();
+    await facts();
     await composition();
     await worlds();
     await agents();
@@ -1658,7 +1769,9 @@ async function capabilities() {
   for (const t of tools) {
     assert.equal(
       !!t.annotations?.readOnlyHint,
-      /^(read_|studio|prepare_|compare_|review_|reference_)/.test(t.name),
+      /^(read_|studio|prepare_|compare_|review_|reference_|check_|follow_)/.test(
+        t.name,
+      ),
       t.name,
     );
   }
@@ -2228,6 +2341,233 @@ async function formats() {
   assert(after.book.library.some((p) => p.id === "speaker"));
 }
 
+async function facts() {
+  const { world } = await tool("create_world", { title: "Facts" });
+  const { edition, manuscript, head } = await tool("start_manuscript", {
+    title: "The bell",
+    world,
+  });
+  const scopes = ["product=" + manuscript];
+  const card = (id, parts, extra = {}) => ({
+    id,
+    kind: "Scene",
+    title: "Card " + id,
+    synopsis: "secret synopsis",
+    parts,
+    ...extra,
+  });
+  const beat = (id, role, destination, extra = {}) => ({
+    id,
+    kind: "beat",
+    body: "secret beat",
+    role,
+    question: "Who rang the bell?",
+    destination,
+    ...extra,
+  });
+  const order = ["f1", "f2", "f3", "f4"].map((id) => ({
+    id,
+    page: id,
+    guard: id === "f3" ? "door=open" : "",
+  }));
+  const pages = [
+    card(
+      "f1",
+      [
+        { kind: "line", speaker: "ann", body: "The bell rang twice." },
+        { id: "o1", kind: "option", body: "Open it", cue: "door=open" },
+        { id: "o2", kind: "option", body: "Leave it", cue: "door=shut" },
+        { id: "g", kind: "action", body: "Rust.", guard: "door=stuck" },
+      ],
+      { purpose: { change: "secret change" } },
+    ),
+    card("f2", [
+      { kind: "option", body: "Tea", cue: "cup=tea" },
+      { kind: "option", body: "Coffee", cue: "cup=coffee" },
+    ]),
+    card("f3", [
+      { id: "rope", kind: "action", body: "A child holds the rope." },
+    ]),
+    card("f4", [{ kind: "line", speaker: "ann", body: "Then we go down." }]),
+    {
+      id: "ft",
+      kind: "Thread",
+      title: "The bell",
+      parts: [
+        beat("b1", "raises", "f1"),
+        beat("b2", "answers", "f3", { passages: ["rope"] }),
+        beat("b3", "needs", "f4"),
+        beat("b4", "answers", "f3", { learner: "ann" }),
+      ],
+    },
+  ];
+  const references = [{ id: "ann", kind: "Character", title: "Ann", scopes }];
+  const save = { edition, expected: head, order, pages, references };
+  const wrong = structuredClone(pages);
+  delete wrong[4].parts[0].question;
+  assert.match(
+    await tool("arrange_storyboard", { ...save, pages: wrong }, true),
+    /needs both a role/,
+  );
+  await tool("arrange_storyboard", save);
+  const report = await tool("check_story", { edition });
+  assert.equal(report.routes.played, 4);
+  assert.equal(report.routes.every, true);
+  assert.deepEqual(
+    report.never_reached.map((x) => x.part),
+    ["g"],
+  );
+  assert.deepEqual(
+    report.choices.map((x) => x.choice),
+    ["cup"],
+  );
+  assert.deepEqual(
+    report.questions[0].problems.map((x) => [x.title, x.routes]),
+    [
+      ["Card f4", "2 of 4"],
+      [undefined, "2 of 4"],
+    ],
+  );
+  assert.equal(report.characters[0].longest_silence.cards, 2);
+  assert.deepEqual(report.questions[0].answered[0].words, [
+    "A child holds the rope.",
+  ]);
+  const effects = await tool("follow_choice", { edition, choice: "door" });
+  assert.deepEqual(
+    effects.answers.map((a) => a.changes?.map((c) => c.placement)),
+    [["f3"], undefined],
+  );
+  const scene = await tool("prepare_scene", { edition, placement: "f4" });
+  assert.deepEqual(
+    scene.knowledge.map((k) => [k.who, k.state]),
+    [
+      ["audience", "answered or open"],
+      ["Ann", "answered or unknown"],
+    ],
+  );
+  for (const view of ["manuscript", "continuity"])
+    assert.doesNotMatch(
+      JSON.stringify(await tool("read_edition", { edition, view })),
+      /secret change/,
+    );
+
+  // A reader gets one part at a time, and only the tools for reading it.
+  const { reading, connect, stops } = await tool("start_reading", {
+    edition,
+    route: ["door=open", "cup=tea"],
+    stops: ["f1", "f4"],
+  });
+  assert.deepEqual(stops, ["f1", "f4"]);
+  assert.match(
+    await tool("start_reading", { edition, stops: ["f4", "f1"] }, true),
+    /story order/,
+  );
+  const reader = async (name, args) => {
+    const v = await call(connect, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    return [!!v.result.isError, v.result.content[0].text];
+  };
+  const listed = await call(connect, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+  });
+  assert.deepEqual(
+    listed.result.tools.map((t) => t.name),
+    ["continue_reading", "read_art"],
+  );
+  assert((await reader("read_story", { edition }))[0]);
+  assert((await reader("continue_reading", { reading: "other" }))[0]);
+  const [, one] = await reader("continue_reading", { reading });
+  assert.match(one, /rang twice/);
+  assert.doesNotMatch(one, /secret|child|go down|Card f/);
+  // Asking again without notes gives the same part.
+  assert.equal((await reader("continue_reading", { reading }))[1], one);
+  assert((await reader("continue_reading", { reading, happening: "A" }))[0]);
+  const notes = {
+    reading,
+    happening: "A bell rang.",
+    wondering: "Who rang it?",
+    expecting: "A ghost. Low.",
+  };
+  const [, two] = await reader("continue_reading", notes);
+  assert.match(two, /child[^]*go down/);
+  assert.doesNotMatch(two, /rang twice/);
+  assert.match((await reader("continue_reading", notes))[1], /"done":true/);
+  assert((await reader("continue_reading", notes))[0]);
+  const [record] = await tool("read_readings", { edition });
+  assert.equal(record.done, true);
+  assert.deepEqual(record.stops[0].planned_questions, ["Who rang the bell?"]);
+  assert.equal(record.stops[1].planned_questions, undefined);
+  assert.equal(record.stops[0].notes.wondering, "Who rang it?");
+
+  // Rewriting a line lets go of the beat that pointed at it, and says so.
+  const now = await tool("read_story", { edition });
+  const current = async (id) =>
+    (await tool("read_edition", { edition })).book.pages.find(
+      (x) => x.id === id,
+    );
+  const f3 = await current("f3");
+  const redraft = await tool("write_card", {
+    edition,
+    expected: now.head,
+    page: { ...f3, parts: [] },
+    script: "A boy lets go of the rope.",
+  });
+  assert.equal(redraft.pages[0].parts.length, 1);
+  assert.match(redraft.warnings[0], /Beat 2 in The bell no longer links/);
+  const thread = await current("ft");
+  assert.equal(thread.parts[1].destination, "f3");
+  assert.equal(thread.parts[1].passages, undefined);
+  // A plan that is itself saved with a wrong link is still refused.
+  thread.parts[1].passages = ["gone"];
+  assert.match(
+    await tool(
+      "arrange_storyboard",
+      { edition, expected: redraft.head, pages: [thread] },
+      true,
+    ),
+    /Relink the selected passages/,
+  );
+  // A scene can link the beats it shows while it is saved.
+  const again = {
+    edition,
+    expected: redraft.head,
+    page: { ...(await current("f3")), parts: [] },
+    script: "Rain on the roof.\n\nThe girl had *rung* it. Rain again.",
+  };
+  const link = (beats) => tool("write_card", { ...again, beats }, true);
+  assert.match(await link([{ beat: "b2", words: "rain" }]), /^.*2 passages/);
+  assert.match(await link([{ beat: "zz", words: "girl" }]), /0 plans/);
+  const linked = await tool("write_card", {
+    ...again,
+    beats: [{ beat: "b2", words: "the girl  had" }],
+  });
+  assert.deepEqual(
+    linked.plans.map((x) => x.id),
+    ["ft"],
+  );
+  assert.equal(linked.warnings, undefined);
+  assert.deepEqual((await current("ft")).parts[1].passages, [
+    linked.pages[0].parts[1].id,
+  ]);
+  // Removing an answer warns about the card elsewhere that needs it.
+  const f1 = await current("f1");
+  const broken = await tool("write_card", {
+    edition,
+    expected: linked.head,
+    page: { ...f1, parts: f1.parts.filter((b) => b.id !== "o1") },
+  });
+  assert(
+    broken.warnings.some((w) => /^Card f3 depends on door=open/.test(w)),
+    broken.warnings.join(),
+  );
+  console.log("Story check, knowledge, choices and blind readings passed");
+}
 async function flexible() {
   const { edition, head } = await tool("start_manuscript", {
     title: "Concert",

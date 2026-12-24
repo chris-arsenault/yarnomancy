@@ -104,7 +104,7 @@ impl Reader<'_> {
                 .any(|w| w.key == "result")
     }
 }
-fn written(part: &Part) -> bool {
+pub fn written(part: &Part) -> bool {
     if matches!(part.kind(), "panel" | "image") {
         !(part.art().is_empty() && part.caption().trim().is_empty() && part.balloons().is_empty())
     } else {
@@ -283,7 +283,7 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
             .map(|l| json!({"speaker":name(&l.speaker),"text":l.body}))
             .collect();
         json!({"id":x.id,"kind":x.kind(),"speaker":name(x.speaker()),"direction":x.direction(),
-            "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},
+            "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},"framing":x.shot()[0],"angle":x.shot()[1],"focus":x.shot()[2],
             "balloons":speech,"only_if":x.guard,"caption":if goal(x){x.caption()}else{""},"sets":if SETTERS.contains(&x.kind()){&x.cue}else{""},"shows":x.destination()})
     };
     let mut cards = book

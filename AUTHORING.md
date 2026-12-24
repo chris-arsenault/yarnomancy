@@ -24,7 +24,7 @@ IDs may use letters, digits, dots, dashes and underscores, up to 100 characters.
 
 `arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and optionally a replacement `order` and plan IDs in remove_plans, all or nothing. Omit order when only the writing changes. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
 
-A save returns the new `head`, the card it saved, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy. A save of several cards lists only their IDs and versions. Read one with `prepare_scene` for its passage IDs.
+A save returns the new `head`, the card it saved, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. A save of several cards lists only their IDs and versions. Read one with `prepare_scene` for its passage IDs.
 
 ## Read only what you need
 
@@ -42,7 +42,7 @@ Every tool that works on a story takes a manuscript ID as `manuscript`, meaning 
 
 Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
-Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides and review findings. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
+Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
 
 ## Choose a page layout
 
@@ -89,6 +89,10 @@ A condition can apply to either an ordered page or a discovery. This magazine is
 
 To move an existing placement, preserve its ID and change its mode, parent or guard in the full `order` sent to `arrange_storyboard`. Include all discoveries and unplaced drafts in that list. Only the ordered placements need to follow reading order.
 
+## Plan what a scene is for
+
+A page can carry a private `purpose` with `wants` (who wants what from whom), `obstacle` (what makes it hard) and `change` (what is different at the end). The storyboard card shows the change. Readers never see any of it, and `read_experience` and the manuscript view leave it out.
+
 ## Write a complete scene
 
 Use `write_card` with the current edition head as `expected`. For a new page the service assigns its ID, version, placement and passage IDs. Supply an optional parent placement to append to a sequence.
@@ -110,9 +114,15 @@ Separate paragraphs with a blank line. A heading begins with `# `. Lines begin w
 
 For structured writing, supply the page's `parts` instead of a script. Each part has a `kind` and `body`. A line uses a character ID in `speaker` and optionally a delivery `direction`. Use `refs` for related library IDs. An image stores alternative text in `alt` separately from the visible caption and private visual brief. A panel stores its visual brief in `body`, its lettering in `caption`, and the ID from `upload_art` in `art`. [Choices and conditions](#choices-conditions-and-endings) covers options and branches.
 
+To link plan beats in the same save, add `beats` to `write_card`. Each item has a `beat` ID and `words` quoted from the one passage that shows it. Leave out `words` to link the whole card, and repeat a beat to select several passages.
+
+```json
+"beats": [{"beat":"BEAT_ID","words":"the bell rings below"}]
+```
+
 To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand assigns fresh passage IDs. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
 
-Preview writing operations with `preview: true`. Nothing is saved, so the result has no `head`. IDs you supplied stay the same when you save, and assigned ones change. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
+A save checks everything before it changes anything, and returns the same warnings as a preview. Preview a large rearrangement with `preview: true`. Nothing is saved, so the result has no `head`. IDs you supplied stay the same when you save, and assigned ones change. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
 
 ## Choices, conditions and endings
 
@@ -143,13 +153,35 @@ Missions end with `result=success` or `result=failure`. Guard the `success` and 
 
 Reading tools take a `route`, a list with one term for each choice made, each optional goal finished and the mission result. `sets` in `read_story` and `read_experience` gives the terms, and `ends` marks where a mission waits for its result. Results from `outcome` passages follow from the route. To check a branch on its own, put a result in the route and it replaces the rule.
 
+To see what a choice does, call `follow_choice` with the key its answers share, such as `tram`. Each answer lists the writing it changes with the nearest first, with its distance from the choice in cards.
+
+## Check the whole story
+
+`check_story` plays the routes and reports facts, with no score. When there are more than 1000 routes it plays a fixed sample and `every` is false. Writing the sample missed is then listed as reached by 0 of 1000 and may still be reachable.
+
+- Choices and results that nothing later depends on.
+- Passages that no route reaches, or very few do, and cards with nothing written.
+- Beats that no scene shows yet.
+- Questions that are never answered, that only a discovery answers, or that a scene needs before the answer, with an example route. Each answer quotes the passages its beat selects.
+- Words per route, and each character's lines, words and longest silence.
+
+Some of these are intended. Treat the list as places to look, and change the story only for a problem you can describe from the reader's side. A report with nothing in it says the structure holds together. Whether the writing works takes a reader.
+
 ## Review the result
 
-Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. It includes everything before that point. Use `within` for one act alone. For a blind reading, give a fresh chat client the edition, stopping placement ID and route. Have it use only `read_experience` and `read_art` with each panel's crop. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
+Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. It includes everything before that point. Use `within` for one act alone. [Blind readings](#run-a-blind-reading) hold back what comes next. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
 
 The chat client can submit a review with `comment_on_story`. For comments on a library entry, include its current version as `reference_version`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
 
 Retrieve comments with `read_review_findings`. Supply `manuscript`, or leave it out for every manuscript, and set `status` to `open` for those still to address. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, how you dealt with it in `body`, status `resolved`. Do not repeat the new wording. Use `rejected` for a comment that will not be done, and `ready` only when someone asked to check it themselves. Anyone can reopen it.
+
+## Run a blind reading
+
+`start_reading` prepares a reading for someone who does not know the story. Supply `route` for particular choices and `stops` for placement IDs to pause at. The result includes a `connect` address. A client connected there has only `continue_reading` and `read_art`, so it cannot look ahead. Give a fresh agent that address and the reading ID.
+
+The reader calls `continue_reading` with the ID to get the first part. Each later call records `happening`, `wondering` and `expecting` for the part just read, with optional `stumbled` and `held` quoting the words that lost or held them, and returns the next part. Recorded notes cannot be changed. The last call returns `done`.
+
+`read_readings` returns the notes at each stop beside the questions the plans leave open there. The result says whether the story was edited after the reading was set up.
 
 ## Characters, world and lore
 
@@ -183,7 +215,21 @@ To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. 
 
 Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Give each `beat` a stable ID and write what happens in its body. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
 
-Use `read_plans` with an optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together.
+Use `read_plans` with an optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together. When a save removes writing that a beat links to, the beat loses that link and the result has a warning. A screen source has to be relinked first, because the audience sees it.
+
+## Track what the audience knows
+
+A beat can take part in a question. Set `role` to `raises`, `hints`, `answers` or `needs`, and write the question in `question`. Use the same words in every beat about it. `learner` is the character who learns the answer, and leaving it out means the audience. Link the beat to its scene with `destination`, and select the lines that do it in `passages`. A beat with selected lines counts only on routes that show one of them.
+
+```json
+[
+  {"kind":"beat","body":"The bell rings in an empty tower.","role":"raises","question":"Who rang the bell?","destination":"TOWER"},
+  {"kind":"beat","body":"The rope is tied to the tide gate.","role":"answers","question":"Who rang the bell?","destination":"GATE"},
+  {"kind":"beat","body":"The crew stops waiting for a ringer.","role":"needs","question":"Who rang the bell?","destination":"QUAY"}
+]
+```
+
+`prepare_scene` returns `knowledge`: what the audience and each character know, or are still wondering, on arriving at that scene. `check_story` reports the gaps.
 
 ## Build the audience view
 
@@ -207,7 +253,7 @@ Write separate Experience plans for each audience path. The following page group
 
 Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen, from the first through that one. Pass a screen ID as `within` for one screen alone. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
 
-For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body.
+For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body. Plan the shot with `framing` (how close), `angle` (seen from where) and `focus` (the one thing to notice). Upload a rough sketch as the panel's art to try a layout, and replace it with the final picture later.
 
 ## Name a version
 

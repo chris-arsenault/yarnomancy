@@ -38,6 +38,7 @@ export type View =
   | "Cast"
   | "World"
   | "Threads"
+  | "Check"
   | "Guides"
   | "Overview"
   | "Read"

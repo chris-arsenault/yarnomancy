@@ -13,6 +13,7 @@ import {
   Globe,
   Landmark,
   LayoutGrid,
+  ListChecks,
   LogOut,
   Menu,
   MessageSquare,
@@ -77,6 +78,7 @@ import { StateIcon } from "./Comments";
 import { addGuide, Guide } from "./Guide";
 import { Begin, GoneWorlds, Where } from "./Where";
 import { Overview } from "./Overview";
+import { Check } from "./Check";
 import "@fontsource-variable/source-sans-3";
 import "@fontsource-variable/source-serif-4";
 import "./style.css";
@@ -89,6 +91,7 @@ const views: [View, string, LucideIcon, boolean][] = [
   ["Cast", "Cast", Users, false],
   ["World", "Lore", Landmark, false],
   ["Threads", "Threads", Network, true],
+  ["Check", "Check", ListChecks, true],
   ["Guides", "Guides", ScrollText, false],
 ];
 const listName = (v: View) => (isShelf(v) ? title(v) + " list" : "Scene list");
@@ -653,7 +656,7 @@ function Status() {
         run={store.redo}
       />
       <span className="said" role="status">
-        {said}
+        {said && <span data-tip={said}>{said}</span>}
         {said && undo === said && <button onClick={store.undo}>Undo</button>}
         {said && offer?.said === said && (
           <button onClick={offer.run}>{offer.label}</button>
@@ -844,6 +847,8 @@ function Studio() {
           <Guide />
         ) : u.view === "Threads" ? (
           <Threads />
+        ) : u.view === "Check" ? (
+          <Check />
         ) : u.view === "Read" ? (
           <Read />
         ) : (
