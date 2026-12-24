@@ -72,11 +72,7 @@ with (
         [str(bootstrap)],
         cwd=directory,
         env={
-            "DB_HOST": "127.0.0.1",
-            "DB_PORT": os.environ["PG_TEST_PORT"],
-            "DB_USERNAME": "postgres",
-            "DB_PASSWORD": "",
-            "DB_NAME": "postgres",
+            "DATABASE_URL": f"postgres://postgres@127.0.0.1:{os.environ['PG_TEST_PORT']}/postgres",
             "APP_BASE_URL": "https://yarnomancy.ahara.io",
             "ASSET_BUCKET": "local-test-bucket",
             "AWS_REGION": "us-east-1",

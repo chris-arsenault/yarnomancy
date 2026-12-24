@@ -1,4 +1,4 @@
-.PHONY: dev db web server test check lambda stop
+.PHONY: dev db web server test check ci lambda deploy stop
 .DEFAULT_GOAL := dev
 
 web/node_modules/.modules.yaml: web/pnpm-lock.yaml web/package.json
@@ -34,9 +34,15 @@ check: test
 	cd web && pnpm exec eslint . && pnpm exec prettier --check src test.mjs
 	terraform fmt -check -recursive infrastructure/terraform
 
+# The checks shared CI runs, plus formatting.
+ci: check
+
 lambda:
 	cargo lambda build --locked --release --bin yarnomancy
 
 .PHONY: test-lambda
 test-lambda: lambda server web
 	bash tests/run.sh lambda
+
+deploy:
+	scripts/deploy.sh

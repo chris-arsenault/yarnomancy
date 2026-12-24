@@ -30,6 +30,8 @@ struct App {
 }
 type Shared = Arc<App>;
 
+const RDS_CA_BUNDLE: &[u8] = include_bytes!("../certs/rds-global-bundle.pem");
+
 // Ahara's ALB validates both web and agent tokens. Use the forwarded identity
 // for attribution on the shared studio, including calls made through an API key.
 #[derive(Clone)]
@@ -224,13 +226,15 @@ async fn main() -> Result<()> {
     } else {
         None
     };
-    let pool = if lambda {
+    let pool = if lambda && env::var_os("DATABASE_URL").is_none() {
         let options = sqlx::postgres::PgConnectOptions::new()
             .host(&env::var("DB_HOST")?)
             .port(env::var("DB_PORT")?.parse()?)
             .database(&env::var("DB_NAME")?)
             .username(&env::var("DB_USERNAME")?)
-            .password(&env::var("DB_PASSWORD")?);
+            .password(&env::var("DB_PASSWORD")?)
+            .ssl_mode(sqlx::postgres::PgSslMode::VerifyFull)
+            .ssl_root_cert_from_pem(RDS_CA_BUNDLE.to_vec());
         PgPoolOptions::new()
             .max_connections(2)
             .connect_with(options)

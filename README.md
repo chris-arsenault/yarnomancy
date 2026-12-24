@@ -75,4 +75,8 @@ The reusable Ahara CI/CD workflow builds the browser and Lambda, runs Chromium a
 
 Artwork goes to private S3 using short-lived signed requests. Hosted JSON writes are limited to 768 KiB. For larger images use `stage_art` followed by `upload_art`. The browser handles this automatically. Keep large writing edits within that limit by revising individual cards or passages.
 
-For local Terraform validation, make the revision of `ahara-tf-patterns` pinned in the CI workflow available at `.ahara-tf-patterns` in the repository root. Run `terraform -chdir=infrastructure/terraform init -backend=false` and `terraform -chdir=infrastructure/terraform validate`. Deployment runs through shared CI.
+For local Terraform validation, make the revision of `ahara-tf-patterns` pinned in the CI workflow available at `.ahara-tf-patterns` in the repository root. Run `terraform -chdir=infrastructure/terraform init -backend=false` and `terraform -chdir=infrastructure/terraform validate`. Pushing `main` deploys through shared CI. `make deploy` runs the same steps from a workstation that already has AWS access.
+
+## License
+
+[MIT](LICENSE)
