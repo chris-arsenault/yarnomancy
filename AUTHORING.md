@@ -4,14 +4,16 @@ This guide is also the `read_manual` tool, whole or one section at a time with `
 
 ## Choose the world and manuscript
 
-A manuscript takes place in one world, and a world can hold many manuscripts. `studio` lists each manuscript with its ID and world. Each edition names its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
+A manuscript takes place in one world, and a world can hold many manuscripts. `studio` lists each manuscript with its ID and world.
+
+Every ID is a readable slug, such as `the-low-gate`. A new page is named from its title and a passage from its first words, unless you supply an ID. An ID stays the same when the title or the words change. A card and its place in the story share one. A second thing with the same name ends in `-2`. Each edition names its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
 
 Every library entry says where it applies in `scopes`:
 
 | Scope | Applies to |
 | --- | --- |
-| `product=MANUSCRIPT_ID` | One manuscript |
-| `world=WORLD_ID` | Every manuscript in a world |
+| `product=the-glass-frontier` | One manuscript |
+| `world=bellwater` | Every manuscript in a world |
 | `*` | Every world |
 
 Reading with an `edition` returns only what applies to it, plus anything it refers to. Use `read_world` for what a whole world shares. A save warns when an entry links to one in another world, unless the link is `inspired by`.
@@ -24,7 +26,7 @@ IDs may use letters, digits, dots, dashes and underscores, up to 100 characters.
 
 `arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and optionally a replacement `order` and plan IDs in remove_plans, all or nothing. Omit order when only the writing changes. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
 
-A save returns the new `head`, each card's ID and version, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. Saving one card also lists its `passages`, with the ID each was given and its first words. After saving several, read one with `prepare_scene` for its passage IDs.
+A save returns the new `head`, each card's ID and version, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. Saving one card also lists its `passages`, with the ID each was given. After saving several, read one with `prepare_scene` for its passage IDs.
 
 ## Read only what you need
 
@@ -77,8 +79,8 @@ A condition can apply to either an ordered page or a discovery. This magazine is
 
 ```json
 {
-  "edition":"EDITION_ID", "expected":12,
-  "mode":"unordered", "parent":"LEVEL_PLACEMENT_ID", "guard":"power=on",
+  "edition":"the-glass-frontier-draft", "expected":12,
+  "mode":"unordered", "parent":"the-lower-kitchen", "guard":"power=on",
   "page":{"kind":"Magazine","title":"Break room copy",
           "fields":{"Publication":"The Bulletin","Issue":"4"},
           "parts":[{"kind":"paragraph","body":"The night shift returns on Monday."}]}
@@ -99,7 +101,7 @@ Use `write_card` with the current edition head as `expected`. For a new page the
 
 ```json
 {
-  "edition": "EDITION_ID",
+  "edition": "the-glass-frontier-draft",
   "expected": 12,
   "page": {
     "kind": "Scene",
@@ -117,10 +119,10 @@ For structured writing, supply the page's `parts` instead of a script. Each part
 To link plan beats in the same save, add `beats` to `write_card`. Each item has a `beat` ID and `words` quoted from the one passage that shows it. Leave out `words` to link the whole card, and repeat a beat to select several passages.
 
 ```json
-"beats": [{"beat":"BEAT_ID","words":"the bell rings below"}]
+"beats": [{"beat":"the-bell-rings","words":"the bell rings below"}]
 ```
 
-To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand assigns fresh passage IDs. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
+To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand names passages from their words, so a line you leave alone keeps its ID and the beats linked to it. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
 
 A save checks everything before it changes anything, and returns the same warnings as a preview. Preview a large rearrangement with `preview: true`. Nothing is saved, so the result has no `head`. IDs you supplied stay the same when you save, and assigned ones change. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
 
@@ -198,7 +200,7 @@ Create named objects with `write_reference`. A character’s page ID survives ch
       "aliases": "Captain Vale",
       "voice": "Gives orders as questions."
     },
-    "scopes": ["world=WORLD_ID"],
+    "scopes": ["world=bellwater"],
     "parts": [{"kind":"paragraph","body":"Her first crossing was in the laundry boat."}],
     "links": [{"verb":"lives in","target":"bellwater","detail":"Above the old quay"}]
   }
@@ -243,15 +245,15 @@ Write separate Experience plans for each audience path. The following page group
   "title": "First play",
   "parts": [
     {"kind":"screen","id":"intro","body":"Before the first move","cue":"Level opens"},
-    {"kind":"slot","destination":"SCENE_PLACEMENT","passages":["LINE_ID"]},
-    {"kind":"slot","destination":"MENU_PLACEMENT","passages":["UNLOCK_LABEL_ID"]},
+    {"kind":"slot","destination":"the-low-gate","passages":["is-it-open"]},
+    {"kind":"slot","destination":"unlock-menu","passages":["open-the-gate"]},
     {"kind":"screen","id":"turn","body":"First turn"},
     {"kind":"slot","destination":"MISSION_PLACEMENT"}
   ]
 }
 ```
 
-Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen, from the first through that one. Pass a screen ID as `within` for one screen alone. It omits planning names, triggers, hidden screens, author notes and visual briefs. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
+Give a fresh review client only the edition ID, Experience ID, stopping screen ID and route. It can call `read_experience` with `edition`, `experience`, `screen` and `route`. The result groups visible passages by screen, from the first through that one. Pass a screen ID as `within` for one screen alone. It omits triggers, hidden screens, author notes and visual briefs. Its IDs come from titles, so use `start_reading` for someone who must not see those. This view includes only authored material. Add any player-visible prompts, hints and unlock labels to the appropriate screens.
 
 For comics, set panel `span` in sixths of the page width and `height` from 1 to 4. Each item in `balloons` has a `body`, optional character ID in `speaker`, and `x` and `y` positions. These are percentages of the free space around the balloon: 0 touches the left or top edge, 50 is centred and 100 touches the right or bottom edge. Vary them so speech reads in order and leaves faces clear. The reader receives the speech and resolved names. Keep the art direction in the panel body. Plan the shot with `framing` (how close), `angle` (seen from where) and `focus` (the one thing to notice). Upload a rough sketch as the panel's art to try a layout, and replace it with the final picture later.
 

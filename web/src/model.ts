@@ -141,11 +141,24 @@ export type State = {
 };
 export type Args = Record<string, unknown>;
 
+// A readable ID, such as ibby-k7q2. The server names what agents write from its
+// words. Here writing gets its ID before anyone has typed it, and the ending keeps
+// apart things that two people add at once.
 // getRandomValues also works over HTTP on a private LAN.
-export const id = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-    n.toString(16).padStart(2, "0"),
+export const newId = (name: string) => {
+  const stem = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f'’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40)
+    .replace(/^-|-$/g, "");
+  const end = Array.from(
+    crypto.getRandomValues(new Uint8Array(4)),
+    (n) => "abcdefghjkmnpqrstuvwxyz234567890"[n % 32],
   ).join("");
+  return (stem ? stem + "-" : "") + end;
+};
 const emptyBlock: Block = {
   id: "",
   destination: "",
@@ -174,7 +187,7 @@ const emptyBlock: Block = {
 };
 export const block = (kind: string, body = ""): Block => ({
   ...emptyBlock,
-  id: id(),
+  id: newId(kind),
   kind,
   body,
 });
@@ -197,8 +210,8 @@ export const toWire = (p: Page) => ({
   ),
 });
 export const GUIDE = "Writing guide";
-export const page = (kind: string, title = ""): Page => ({
-  id: id(),
+export const page = (kind: string, title = "", name = title): Page => ({
+  id: newId(name || kind),
   kind,
   title,
   version: 0,
@@ -210,8 +223,9 @@ export const page = (kind: string, title = ""): Page => ({
   parts: [],
   removed: false,
 });
-export const placement = (page: string, parent = ""): Place => ({
-  id: id(),
+// A card and its place in the story share an ID. Showing it again needs another.
+export const placement = (page: string, parent = "", id = page): Place => ({
+  id,
   page,
   parent,
   guard: "",
@@ -424,7 +438,7 @@ export function splitLinks(
         { ...b, passages: first },
         {
           ...b,
-          id: id(),
+          id: newId(b.kind),
           destination: continuation,
           passages: second,
           body: "",

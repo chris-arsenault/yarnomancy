@@ -7,7 +7,7 @@ import {
   children,
   afterTree,
   keepDiscoveries,
-  id,
+  newId,
   insert,
   joinWays,
   move,
@@ -471,13 +471,13 @@ export function cardKinds(current?: Page) {
     .map((f) => f.kind);
 }
 export const optionCue = () => {
-  const n = id().slice(0, 8);
-  return "choice-" + n + "=" + n;
+  const n = newId("choice");
+  return n + "=" + n.split("-")[1];
 };
 export function starter(kind: string): Block[] {
   const who = likelySpeaker();
   const panel = (span: number) => ({ ...block("panel"), span, height: 2 });
-  const key = "choice-" + id().slice(0, 8);
+  const key = newId("choice");
   const option = (n: number) => ({
     ...block("option", n === 1 ? "First choice" : "Second choice"),
     cue: key + "=" + n,
@@ -537,6 +537,7 @@ export function addCard(
     ...page(
       kind,
       kind === "Sequence" ? "New act" : "New " + cardName(kind).toLowerCase(),
+      kind === "Sequence" ? "act" : cardName(kind),
     ),
     parts: starter(kind),
     scopes: [],

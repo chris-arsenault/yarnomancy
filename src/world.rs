@@ -16,7 +16,12 @@ pub async fn list(db: &mut Db) -> Result<Vec<Value>> {
     )
 }
 async fn create(db: &mut Db, a: &Value) -> Result<Value> {
-    let id = uid();
+    let known: Vec<String> = query_scalar("SELECT id FROM world UNION SELECT 'general'")
+        .fetch_all(&mut *db)
+        .await?;
+    let id = free(&slug(s(a, "title"), 12, "world"), |x| {
+        known.iter().any(|k| k == x)
+    });
     query("INSERT INTO world(id,title) VALUES($1,$2)")
         .bind(&id)
         .bind(required(a, "title")?)

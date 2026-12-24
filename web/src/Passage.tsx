@@ -36,6 +36,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  newId,
   block,
   GUIDE,
   joinWays,
@@ -152,7 +153,7 @@ export function fresh(kind: string, p: Page, after: string): Block {
     b.body = "Another choice";
   }
   if (kind === "optional" || kind === "outcome") {
-    b.cue = (kind === "optional" ? "goal-" : "result-") + b.id.slice(0, 8);
+    b.cue = newId(kind === "optional" ? "goal" : "result");
     b.cue += "=yes";
     b.body = kind === "optional" ? "Another goal" : "What it comes to";
   }

@@ -191,16 +191,21 @@ async fn api(
 }
 async fn asset(State(app): State<Shared>, Path(id): Path<String>) -> Response {
     if let Some((s3, bucket)) = &app.art {
-        if !valid_id(&id) {
+        let Ok(Some(key)) =
+            query_scalar::<_, String>("SELECT coalesce(key,id) FROM asset WHERE id=$1")
+                .bind(&id)
+                .fetch_optional(&app.pool)
+                .await
+        else {
             return StatusCode::NOT_FOUND.into_response();
-        }
+        };
         let Ok(config) = review::expiry() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
         return match s3
             .get_object()
             .bucket(bucket)
-            .key(id)
+            .key(key)
             .presigned(config)
             .await
         {
@@ -305,6 +310,14 @@ async fn main() -> Result<()> {
         }
         if !query_scalar::<_,bool>("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='reading'::regclass AND attname='performance' AND NOT attisdropped)").fetch_one(&mut *tx).await? {
             sqlx::raw_sql(include_str!("../db/migrations/008_experience_readings.sql")).execute(&mut *tx).await?;
+        }
+        if !query_scalar::<_, bool>("SELECT to_regclass('renamed') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/009_slugs.sql"))
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         pool

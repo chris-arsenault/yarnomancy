@@ -47,7 +47,10 @@ pub async fn in_manuscript(db: &mut Db, a: &Value) -> Result<Value> {
             .bind(id)
             .fetch_all(db)
             .await?;
-    ensure!(!all.is_empty(), "There is no manuscript with the ID {id}");
+    ensure!(
+        !all.is_empty(),
+        "There is no manuscript {id}. The studio tool lists them."
+    );
     let mut out = a.clone();
     let named = s(a, "edition");
     if !named.is_empty() {
@@ -232,6 +235,38 @@ pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value>
     Ok(v)
 }
 
+/// The next numbered name, such as comment-12.
+pub async fn numbered(db: &mut Db, kind: &str, sequence: &str) -> Result<String> {
+    Ok(query_scalar("SELECT $1||'-'||nextval($2::regclass)")
+        .bind(kind)
+        .bind(sequence)
+        .fetch_one(db)
+        .await?)
+}
+// Everything near a save that already has a name. A product covers the library and
+// its own editions. Library entries keep clear of every manuscript. Comments can
+// name writing that is gone, so a new card does not inherit them.
+async fn names(db: &mut Db, product: &str) -> Result<Names> {
+    let mut out = Names::default();
+    let rows: Vec<(String, bool, Vec<String>)> = query_as("SELECT id,edition IS NULL,ARRAY(SELECT p->>'id' FROM jsonb_array_elements(parts) p) FROM document
+ WHERE edition IS NULL OR $1='' OR edition IN (SELECT id FROM edition WHERE product=$1)
+ UNION ALL SELECT f.page,false,'{}' FROM finding f JOIN edition e ON e.id=f.edition WHERE $1='' OR e.product=$1")
+        .bind(product)
+        .fetch_all(db)
+        .await?;
+    for (id, entry, parts) in rows {
+        for part in parts {
+            out.parts.entry(part).or_default().insert(id.clone());
+        }
+        if entry {
+            out.entries.insert(id);
+        } else {
+            out.pages.insert(id);
+        }
+    }
+    Ok(out)
+}
+
 async fn token(db: &mut Db) -> Result<i64> {
     Ok(query_scalar("SELECT nextval('edit_token')")
         .fetch_one(db)
@@ -377,8 +412,13 @@ async fn check_scopes(db: &mut Db, p: &Page, old: Option<&Page>) -> Result<()> {
 async fn save_references(db: &mut Db, list: &Value) -> Result<(Vec<Page>, Vec<String>)> {
     let mut wanted: Vec<Page> = serde_json::from_value(list.clone())?;
     let mut ids = HashSet::new();
+    let mut names = if wanted.iter().any(Page::unnamed) {
+        names(db, "").await?
+    } else {
+        Names::default()
+    };
     for p in &mut wanted {
-        p.prepare()?;
+        p.prepare(&mut names)?;
         ensure!(ids.insert(p.id.clone()), "Supply {} once", p.title);
     }
     let keys: Vec<_> = wanted
@@ -472,7 +512,7 @@ async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]
                 || g.strip_prefix("product=")
                     .or_else(|| g.strip_prefix("world="))
                     .is_some_and(valid_id)),
-        "Give {} scopes: product=MANUSCRIPT_ID, world=WORLD_ID or *",
+        "Give {} scopes: product= and a manuscript ID, world= and a world ID, or *",
         p.title
     );
     for id in p.references() {
@@ -562,10 +602,14 @@ pub fn unchanged(p: &Page, seen: i64) -> Result<()> {
 }
 
 pub async fn create(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
-    let id = uid();
     let frozen = op == "freeze_milestone";
     let (product, name, mut b) = if op == "start_manuscript" {
-        let product = uid();
+        let known: Vec<String> = query_scalar("SELECT id FROM product")
+            .fetch_all(&mut *db)
+            .await?;
+        let product = free(&slug(s(a, "title"), 12, "manuscript"), |x| {
+            known.iter().any(|k| k == x)
+        });
         let world = required(a, "world")?;
         crate::world::available(db, world).await?;
         query("INSERT INTO product(id,title,world) VALUES($1,$2,$3)")
@@ -581,6 +625,14 @@ pub async fn create(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
         let b = book(db, &e).await?;
         (e.product, required(a, "name")?, b)
     };
+    let known: Vec<String> = query_scalar("SELECT id FROM edition")
+        .fetch_all(&mut *db)
+        .await?;
+    let mut wanted = slug(name, 12, "edition");
+    if !format!("{wanted}-").starts_with(&format!("{product}-")) {
+        wanted = format!("{product}-{wanted}");
+    }
+    let id = free(&wanted, |x| known.iter().any(|k| k == x));
     let head = token(db).await?;
     query("INSERT INTO edition(id,product,name,frozen,head,order_version,storyboard,pinned) VALUES($1,$2,$3,$4,$5,$5,$6,$7)")
  .bind(&id).bind(&product).bind(name).bind(frozen).bind(head).bind(Json(&b.order)).bind(frozen.then_some(Json(&b.library))).execute(&mut *db).await?;
@@ -591,7 +643,14 @@ pub async fn create(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
     Ok(json!({"edition":id,"head":head,"manuscript":product}))
 }
 
-fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Vec<Page>> {
+fn edits(
+    b: &mut Book,
+    e: &Edition,
+    a: &Value,
+    op: &str,
+    seen: i64,
+    names: &mut Names,
+) -> Result<Vec<Page>> {
     let mut changed = Vec::new();
     if op == "revise_passage" {
         let mut p = b.page(required(a, "page_id")?)?.clone();
@@ -623,7 +682,7 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
             p.parts = script(source, &b.library)?;
         }
         if p.id.is_empty() {
-            p.id = uid();
+            p.id = names.page(&p);
         }
         if !p.plan() && !b.pages.iter().any(|x| x.id == p.id) {
             let parent = s(a, "parent");
@@ -641,7 +700,8 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
                         .map(|v| serde_json::from_value(v.clone()))
                         .transpose()?,
                     mode,
-                    id: uid(),
+                    // A card and its place in the story share an ID.
+                    id: free(&p.id, |x| b.order.iter().any(|o| o.id == x)),
                     parent: parent.into(),
                     page: p.id.clone(),
                     guard: s(a, "guard").into(),
@@ -682,6 +742,23 @@ fn link_plans(
     Ok((plans, lost))
 }
 
+// Most saves name everything, and then there is nothing to look up.
+async fn names_for(db: &mut Db, e: &Edition, a: &Value) -> Result<Names> {
+    let bare = |p: &Value| {
+        s(p, "id").is_empty()
+            || p["parts"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|x| s(x, "id").is_empty()))
+    };
+    if a["script"].is_string()
+        || (a["page"].is_object() && bare(&a["page"]))
+        || a["pages"].as_array().is_some_and(|l| l.iter().any(bare))
+    {
+        names(db, &e.product).await
+    } else {
+        Ok(Names::default())
+    }
+}
 pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
     let seen = seen(e, a)?;
     ensure!(!e.frozen, "Branch this milestone to edit its contents");
@@ -693,7 +770,8 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     let mut b = book(db, e).await?;
     let before = b.order.clone();
     let known: HashSet<String> = b.unmet().into_iter().map(|u| u.key).collect();
-    let changed = edits(&mut b, e, a, op, seen)?;
+    let mut names = names_for(db, e, a).await?;
+    let changed = edits(&mut b, e, a, op, seen, &mut names)?;
     let mut removed = strings(a, "remove_plans")?;
     for id in &removed {
         let plan = b
@@ -713,8 +791,8 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     let rev = token(db).await?;
     let mut touched = Vec::with_capacity(changed.len());
     for mut p in changed {
-        p.prepare()?;
         p.scopes.clear();
+        p.prepare(&mut names)?;
         ensure!(
             !removed.contains(&p.id),
             "Cannot remove and edit a page together"

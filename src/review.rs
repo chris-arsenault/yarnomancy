@@ -20,7 +20,7 @@ pub async fn search(db: &mut Db, a: &Value) -> Result<Vec<Value>> {
             .bind(m)
             .fetch_one(&mut *db)
             .await?;
-        ensure!(known, "There is no manuscript with the ID {m}");
+        ensure!(known, "There is no manuscript {m}");
     }
     ensure!(
         status.is_empty() || STATES.contains(&status),
@@ -76,7 +76,7 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
                 "Reference changed. Read its current version before commenting."
             );
         }
-        let id = uid();
+        let id = numbered(db, "comment", "comment_number").await?;
         query("INSERT INTO finding VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11)")
             .bind(&id)
             .bind(&e.id)
@@ -186,11 +186,18 @@ pub async fn upload(app: &App, a: &Value, audio: bool) -> Result<Value> {
         image::load_from_memory(&bytes)?;
         (mime, w, h)
     };
-    let id = uid();
+    let mut db = app.pool.acquire().await?;
+    let id = numbered(
+        &mut db,
+        if audio { "recording" } else { "art" },
+        "asset_number",
+    )
+    .await?;
+    let key = uid();
     let local = if let Some((s3, bucket)) = &app.art {
         s3.put_object()
             .bucket(bucket)
-            .key(&id)
+            .key(&key)
             .content_type(mime)
             .body(bytes.into())
             .send()
@@ -200,11 +207,12 @@ pub async fn upload(app: &App, a: &Value, audio: bool) -> Result<Value> {
     } else {
         Some(bytes)
     };
-    query("INSERT INTO asset(id,mime,bytes) VALUES($1,$2,$3)")
+    query("INSERT INTO asset(id,mime,bytes,key) VALUES($1,$2,$3,$4)")
         .bind(&id)
         .bind(mime)
         .bind(local)
-        .execute(&app.pool)
+        .bind(key)
+        .execute(&mut *db)
         .await?;
     if audio {
         return Ok(json!({"id":id,"mime":mime}));
@@ -212,16 +220,17 @@ pub async fn upload(app: &App, a: &Value, audio: bool) -> Result<Value> {
     Ok(json!({"id":id,"width":w,"height":h,"mime":mime}))
 }
 pub async fn asset(app: &App, id: &str) -> Result<(String, Vec<u8>)> {
-    let (mime, bytes): (String, Option<Vec<u8>>) =
-        sqlx::query_as("SELECT mime,bytes FROM asset WHERE id=$1")
+    let (mime, bytes, key): (String, Option<Vec<u8>>, String) =
+        sqlx::query_as("SELECT mime,bytes,coalesce(key,id) FROM asset WHERE id=$1")
             .bind(id)
-            .fetch_one(&app.pool)
-            .await?;
+            .fetch_optional(&app.pool)
+            .await?
+            .with_context(|| format!("There is no picture or recording {id}"))?;
     if let Some(data) = bytes {
         return Ok((mime, data));
     }
     let (s3, bucket) = app.art.as_ref().context("Configure the asset bucket")?;
-    let result = s3.get_object().bucket(bucket).key(id).send().await?;
+    let result = s3.get_object().bucket(bucket).key(key).send().await?;
     Ok((mime, result.body.collect().await?.into_bytes().to_vec()))
 }
 pub fn crop_image(bytes: &[u8], crop: &[i32]) -> Result<Vec<u8>> {

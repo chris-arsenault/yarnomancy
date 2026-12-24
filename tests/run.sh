@@ -13,6 +13,9 @@ docker exec -i -w /tmp "$db" psql -Xq -U postgres -v ON_ERROR_STOP=1 <<SQL
 BEGIN;
 $(cat db/migrations/00[1-4]_*.sql tests/migration.sql)
 ROLLBACK;
+BEGIN;
+$(cat db/migrations/00[1-8]_*.sql tests/slugs.sql)
+ROLLBACK;
 SQL
 export PG_TEST_PORT=$(docker port "$db" 5432 | cut -d: -f2)
 docker exec "$db" createdb -h 127.0.0.1 -U postgres browser

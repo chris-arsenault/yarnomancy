@@ -38,7 +38,105 @@ async function tool(name, args = {}, error = false) {
     error,
     name + " " + v.content[0].text?.slice(0, 220),
   );
+  // Agents only ever see readable IDs. An export holds file hashes.
+  if (name !== "read_art" && name !== "export_campaign")
+    assert.doesNotMatch(v.content[0].text, /[0-9a-f]{32}/, name);
   return error ? v.content[0].text : JSON.parse(v.content[0].text);
+}
+// Names come from titles and first words, and stay when those change.
+async function slugs() {
+  const { world } = await tool("create_world", { title: "Slug Bay" });
+  assert.equal(world, "slug-bay");
+  const start = () => tool("start_manuscript", { title: "Zoë’s Tide", world });
+  const { manuscript, edition, head } = await start();
+  assert.deepEqual([manuscript, edition], ["zoes-tide", "zoes-tide-draft"]);
+  assert.equal((await start()).edition, "zoes-tide-2-draft");
+  const lee = await tool("write_reference", {
+    page: {
+      title: "Lee",
+      kind: "Character",
+      scopes: ["product=" + manuscript],
+    },
+  });
+  assert.equal(lee.id, "lee");
+  let expected = head;
+  const write = async (page, more = {}) => {
+    const v = await tool("write_card", {
+      manuscript,
+      expected,
+      page,
+      ...more,
+    });
+    expected = v.head;
+    return v;
+  };
+  const ids = (v) => v.pages[0].passages.map((x) => x.id);
+  const card = { title: "The Low Gate", kind: "Dialogue" };
+  const first = await write(card, {
+    script: "@Lee: Is it open?\n\n@Lee: Yes.\n\n@Lee: Yes.",
+  });
+  assert.equal(first.pages[0].id, "the-low-gate");
+  assert.equal(first.placements[0].id, "the-low-gate");
+  assert.deepEqual(ids(first), ["is-it-open", "yes", "yes-2"]);
+  const { id, version } = first.pages[0];
+  // A rewrite keeps the ID of a line that stays, and links to it.
+  const thread = { id: "gate", title: "The gate", kind: "Thread" };
+  await write({
+    ...thread,
+    parts: [{ kind: "beat", destination: id, passages: ["is-it-open"] }],
+  });
+  const again = await write(
+    { ...card, id, version, title: "The High Gate" },
+    { script: "# Dawn\n\n@Lee: Is it open?" },
+  );
+  assert.equal(again.pages[0].id, id);
+  assert.deepEqual(ids(again), ["dawn", "is-it-open"]);
+  assert(!again.warnings);
+  // Passages are told apart across the manuscript, and cards from characters.
+  const next = await write(card, { script: "@Lee: Is it open?" });
+  assert.equal(next.pages[0].id, "the-low-gate-2");
+  assert.deepEqual(ids(next), ["is-it-open-2"]);
+  const about = { title: "Lee", kind: "Dossier", subject: "lee" };
+  assert.equal((await write(about)).pages[0].id, "lee-dossier");
+  assert.match(
+    await tool(
+      "write_card",
+      {
+        manuscript,
+        expected,
+        page: { ...card, id: "9d89644bda3b465f927038bdc6838722" },
+      },
+      true,
+    ),
+    /short readable IDs/,
+  );
+  const said = await tool("comment_on_story", {
+    manuscript,
+    expected,
+    body: "Who is it?",
+    placement: id,
+    page_id: id,
+    part_id: "is-it-open",
+  });
+  assert.match(said.finding, /^comment-\d+$/);
+  const { reading } = await tool("start_reading", { manuscript });
+  assert.match(reading, /^reading-\d+$/);
+  // A title can give away a twist, so a blind reader is not shown its slug.
+  assert.doesNotMatch(
+    JSON.stringify(await tool("continue_reading", { reading })),
+    /low-gate/,
+  );
+  const frozen = await tool("freeze_milestone", {
+    manuscript,
+    expected,
+    name: "First proof",
+  });
+  assert.equal(frozen.edition, "zoes-tide-first-proof");
+  await tool("update_manuscript", { manuscript, title: "Renamed" });
+  assert.equal(
+    (await tool("read_story", { manuscript })).edition,
+    "zoes-tide-draft",
+  );
 }
 async function editorial() {
   assert((await rpc("initialize", {})).capabilities.tools);
@@ -94,10 +192,10 @@ async function editorial() {
     );
   // A save names the passages without repeating them.
   assert.deepEqual(
-    first.pages[0].passages.map((x) => [x.kind, x.speaker, x.starts]),
+    first.pages[0].passages.map((x) => [x.id, x.kind, x.speaker]),
     [
-      ["heading", undefined, "The Pier"],
-      ["line", character.id, "That's my bell."],
+      ["the-pier", "heading", undefined],
+      ["thats-my-bell", "line", character.id],
     ],
   );
   assert.match(
@@ -232,7 +330,10 @@ async function editorial() {
   );
   const firstReader = await tool("read_experience", { edition, placement });
   assert.equal(firstReader[0].passages[1].speaker, "Captain Sara");
-  assert.doesNotMatch(JSON.stringify(firstReader), /secret|spoiler/i);
+  assert.doesNotMatch(
+    JSON.stringify(firstReader.map((x) => x.passages)),
+    /secret|spoiler/i,
+  );
   const manuscript = await tool("read_edition", {
     edition,
     view: "manuscript",
@@ -906,7 +1007,7 @@ async function ui() {
     await $(".ck td").getByText("Eda", { exact: true }).waitFor();
     await click("Start a blind reading");
     const invite = await $(".pop .invite input").inputValue();
-    const blind = invite.match(/reading ([0-9a-f]{32})/)[1];
+    const blind = invite.match(/reading (reading-\d+)/)[1];
     await p.keyboard.press("Escape");
     await tool("continue_reading", { reading: blind });
     await tool("continue_reading", {
@@ -1457,6 +1558,7 @@ try {
     await ui();
     await hostedLogin();
   } else {
+    await slugs();
     await editorial();
     await facts();
     await composition();

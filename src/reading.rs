@@ -45,7 +45,7 @@ async fn start(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
         let (ids, program) = performance(&b, a, &route, &requested)?;
         (ids, Some(Json(program)))
     };
-    let id = uid();
+    let id = numbered(db, "reading", "reading_number").await?;
     let name = match s(a, "name").trim() {
         "" => "Blind reading",
         name => name,

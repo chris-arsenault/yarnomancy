@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
-
 // A story for the browser tests. It is never part of the built site.
-const id = () => randomUUID().replaceAll("-", "");
+let made = 0;
+const id = () => "last-light-" + ++made;
 const block = (kind, body = "") => ({ id: id(), kind, body });
 const page = (kind, title) => ({ id: id(), kind, title, parts: [], links: [] });
 

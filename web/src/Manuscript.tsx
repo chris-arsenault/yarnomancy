@@ -23,7 +23,7 @@ import {
   children,
   afterTree,
   depth,
-  id,
+  newId,
   insert,
   needs,
   ordered,
@@ -621,10 +621,10 @@ export function cardMenu(
                 { after: place },
                 {
                   ...p,
-                  id: id(),
+                  id: newId(p.title),
                   version: 0,
                   title: p.title + " (copy)",
-                  parts: p.parts.map((b) => ({ ...b, id: id() })),
+                  parts: p.parts.map((b) => ({ ...b, id: newId(b.kind) })),
                 },
               )
             }
@@ -663,7 +663,7 @@ export function cardMenu(
 function repeat(place: string) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
-  const next = placement(o.page, o.parent);
+  const next = placement(o.page, o.parent, newId(o.page));
   const before = afterTree(order, place);
   store.edit("Placed a scene again", {
     order: insert(order, [next], o.parent, before),

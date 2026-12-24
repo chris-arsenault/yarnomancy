@@ -2,8 +2,106 @@ use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// A random name for a stored file or an upload. Nothing in a story uses one.
 pub fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+/// The first words of a name as an ID, up to 40 characters.
+pub fn slug(name: &str, words: usize, otherwise: &str) -> String {
+    let plain = |c: char| match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' => 'o',
+        'ù'..='ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        c => c,
+    };
+    let text: String = name
+        .chars()
+        .take(400)
+        .flat_map(char::to_lowercase)
+        .filter(|c| !matches!(c, '\'' | '’'))
+        .map(plain)
+        .collect();
+    let mut out = String::new();
+    for word in text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(words)
+    {
+        if out.is_empty() {
+            out.extend(word.chars().take(40));
+        } else if out.len() + word.len() < 40 {
+            out = format!("{out}-{word}");
+        } else {
+            break;
+        }
+    }
+    if out.is_empty() || opaque(&out) {
+        otherwise.into()
+    } else {
+        out
+    }
+}
+/// A generated ID that says nothing about what it names.
+fn opaque(id: &str) -> bool {
+    uuid::Uuid::try_parse(id).is_ok()
+}
+/// The slug itself, or the first numbered one that is free.
+pub fn free(slug: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut out = slug.to_string();
+    let mut n = 1;
+    while taken(&out) {
+        n += 1;
+        out = format!("{slug}-{n}");
+    }
+    out
+}
+/// The IDs in use around a save, to name what comes without one.
+#[derive(Default)]
+pub struct Names {
+    pub entries: HashSet<String>,
+    pub pages: HashSet<String>,
+    /// Each passage ID and the pages that use it.
+    pub parts: HashMap<String, HashSet<String>>,
+}
+impl Names {
+    pub fn page(&mut self, p: &Page) -> String {
+        let kind = slug(&p.kind, 12, "card");
+        let mut name = slug(&p.title, 12, &kind);
+        // A dossier is not the character it is about.
+        if p.scopes.is_empty() && self.entries.contains(&name) {
+            name = format!("{name}-{kind}");
+        }
+        let id = free(&name, |x| {
+            self.entries.contains(x) || self.pages.contains(x)
+        });
+        self.pages.insert(id.clone());
+        id
+    }
+    // Words that stay in a rewritten card keep their ID, so links to them hold.
+    fn part(&self, page: &str, p: &Part, here: &HashSet<String>) -> String {
+        let speech = p.balloons().first().map_or("", |l| &l.body);
+        let words = [&p.body, p.caption(), speech]
+            .into_iter()
+            .find(|x| !x.trim().is_empty())
+            .unwrap_or_default();
+        let otherwise = if p.destination().is_empty() {
+            p.kind()
+        } else {
+            p.destination()
+        };
+        free(&slug(words, 5, otherwise), |x| {
+            here.contains(x)
+                || self
+                    .parts
+                    .get(x)
+                    .is_some_and(|pages| pages.iter().any(|other| other != page))
+        })
+    }
 }
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty()
@@ -761,10 +859,21 @@ impl Page {
     pub fn plan(&self) -> bool {
         PLANS.contains(&self.kind.as_str())
     }
-    pub fn prepare(&mut self) -> Result<()> {
+    pub fn unnamed(&self) -> bool {
+        self.id.is_empty() || self.parts.iter().any(|p| p.id.is_empty())
+    }
+    pub fn prepare(&mut self, names: &mut Names) -> Result<()> {
         if self.id.is_empty() {
-            self.id = uid()
+            self.id = names.page(self)
         }
+        ensure!(
+            self.version > 0
+                || !std::iter::once(&self.id)
+                    .chain(self.parts.iter().map(|p| &p.id))
+                    .any(|id| opaque(id)),
+            "Name {} and its passages with short readable IDs such as the-low-gate, or leave the IDs out",
+            self.title
+        );
         ensure!(!self.title.trim().is_empty(), "Give {} a title", self.id);
         ensure!(
             valid_id(&self.id),
@@ -773,11 +882,18 @@ impl Page {
             self.title
         );
         let title = self.title.clone();
+        let mut given: HashSet<String> = self.parts.iter().map(|p| p.id.clone()).collect();
         let mut ids = HashSet::new();
         for (i, p) in self.parts.iter_mut().enumerate() {
             let at = format!("Passage {} ({}) in {title}", i + 1, p.kind());
             if p.id.is_empty() {
-                p.id = uid()
+                p.id = names.part(&self.id, p, &given);
+                given.insert(p.id.clone());
+                names
+                    .parts
+                    .entry(p.id.clone())
+                    .or_default()
+                    .insert(self.id.clone());
             }
             ensure!(
                 valid_id(&p.id) && ids.insert(p.id.clone()),
@@ -1552,6 +1668,29 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slugs_are_short_readable_names() {
+        for (name, words, want) in [
+            ("The Low Gate", 12, "the-low-gate"),
+            ("Zoë’s  “Crossing”!", 12, "zoes-crossing"),
+            (
+                "Is it open? She waits by the door.",
+                5,
+                "is-it-open-she-waits",
+            ),
+            (
+                "Catalyst Castellum — The Thirteenth Stroke of",
+                12,
+                "catalyst-castellum-the-thirteenth-stroke",
+            ),
+            ("海の門", 12, "scene"),
+            ("9d89644bda3b465f927038bdc6838722", 12, "scene"),
+        ] {
+            assert_eq!(slug(name, words, "scene"), want);
+        }
+        assert_eq!(slug(&"a".repeat(90), 5, "").len(), 40);
+        assert_eq!(free("yes", |x| ["yes", "yes-2"].contains(&x)), "yes-3");
+    }
     fn place(id: &str, parent: &str, guard: &str) -> Place {
         Place {
             game: None,
