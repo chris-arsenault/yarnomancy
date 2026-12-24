@@ -134,6 +134,7 @@ struct PrepareScene {
     manuscript: Option<String>,
     edition: Option<String>,
     placement: String,
+    guides: Option<bool>,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -384,7 +385,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ReadPageKinds>(
         "read_page_kinds",
-        "List story page layouts and their allowed passages. Supply kind for its fields and typed passage variants.",
+        "List story page layouts. Supply kind for its fields, allowed passages and their typed variants.",
         true,
     ),
     Tool::new::<ReadManual>(
@@ -434,7 +435,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<PrepareScene>(
         "prepare_scene",
-        "Read a scene with every card that can come right before or after it on some route (only_if says when), what the audience and characters know by then, referenced characters, guides and findings.",
+        "Read a scene with every card that can come right before or after it on some route (only_if says when), what the audience and characters know by then, referenced characters, guides and findings. Pass guides false once you have read them.",
         true,
     ),
     Tool::new::<ReadStoryboard>(
@@ -633,10 +634,34 @@ fn compact(v: &mut Value) {
         _ => {}
     }
 }
+// Enough of a passage to tell which ID it was given.
+fn starts(b: &Value) -> Value {
+    let words: Vec<_> = s(b, "body").split_whitespace().take(6).collect();
+    json!({"id":b["id"],"kind":b["kind"],"speaker":b["speaker"],"starts":words.join(" ")})
+}
 // A save returns the whole order for the workbench. An agent gets the placements it
-// changed, under a name that cannot be mistaken for the complete order. One card
-// comes back whole, for the IDs it was given. Several come back as a receipt.
+// changed, under a name that cannot be mistaken for the complete order. Cards come
+// back as receipts, because the agent has just written them. One card also lists
+// the passage IDs it was given. A receipt sent back as a page is refused, so it
+// cannot replace the writing.
 fn trim(name: &str, v: &mut Value) {
+    if name == "studio"
+        && let Some(out) = v.as_object_mut()
+    {
+        // read_page_kinds describes the layouts.
+        out.remove("formats");
+    }
+    if name == "read_page_kinds"
+        && let Some(list) = v.as_array_mut()
+    {
+        for x in list {
+            *x = if x["kind"] == x["layout"] {
+                json!({"kind":x["kind"],"description":x["description"]})
+            } else {
+                json!({"kind":x["kind"],"layout":x["layout"]})
+            };
+        }
+    }
     if matches!(name, "write_card" | "revise_passage" | "arrange_storyboard")
         && let Some(out) = v.as_object_mut()
     {
@@ -647,11 +672,19 @@ fn trim(name: &str, v: &mut Value) {
                 *plan = receipt(plan);
             }
         }
-        if let Some(pages) = out.get_mut("pages").and_then(Value::as_array_mut)
-            && pages.len() > 1
-        {
+        if let Some(pages) = out.get_mut("pages").and_then(Value::as_array_mut) {
+            let one = pages.len() == 1;
             for page in pages {
-                *page = receipt(page);
+                let mut short = receipt(page);
+                if one {
+                    short["passages"] = page["parts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(starts)
+                        .collect();
+                }
+                *page = short;
             }
         }
     }

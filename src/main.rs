@@ -519,8 +519,12 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .library
                 .iter()
                 .filter(|x| {
-                    page.references().any(|r| r == x.id)
-                        || world::guide_scope(x, &e.product, &e.world).is_some()
+                    let guide = world::guide_scope(x, &e.product, &e.world).is_some();
+                    if guide {
+                        a["guides"] != false
+                    } else {
+                        page.references().any(|r| r == x.id)
+                    }
                 })
                 .collect::<Vec<_>>();
             let comments = review::findings(db, e)

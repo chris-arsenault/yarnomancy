@@ -88,7 +88,23 @@ async function editorial() {
     script: "# The Pier\n\n@Sara (surprised): That's my bell.",
   });
   expected = first.head;
-  const page = first.pages[0],
+  const whole = async (id) =>
+    (await tool("read_edition", { edition })).book.pages.find(
+      (x) => x.id === id,
+    );
+  // A save names the passages without repeating them.
+  assert.deepEqual(
+    first.pages[0].passages.map((x) => [x.kind, x.speaker, x.starts]),
+    [
+      ["heading", undefined, "The Pier"],
+      ["line", character.id, "That's my bell."],
+    ],
+  );
+  assert.match(
+    await tool("write_card", { ...context(), page: first.pages[0] }, true),
+    /passages/,
+  );
+  const page = await whole(first.pages[0].id),
     part = page.parts[1],
     placement = first.placements[0].id;
   assert.equal(first.order, undefined, "a save lists only what it placed");
@@ -126,6 +142,7 @@ async function editorial() {
   await tool("revise_passage", { ...newLine, preview: true });
   const result = await tool("revise_passage", newLine);
   expected = result.head;
+  const revised = await whole(page.id);
   assert.match(await tool("revise_passage", newLine, true), /changed/);
   const findings = await tool("read_review_findings", { edition });
   assert.equal(findings[0].part, part.id);
@@ -179,7 +196,7 @@ async function editorial() {
   const restored = await tool("arrange_storyboard", {
     edition,
     expected: beside.head,
-    pages: [{ ...beside.pages[0], parts: result.pages[0].parts }],
+    pages: [{ ...(await whole(page.id)), parts: revised.parts }],
     order: (await orderNow()).slice(0, 2),
   });
   expected = restored.head;
@@ -1499,6 +1516,19 @@ async function worlds() {
   assert.deepEqual(await lore(c.edition), ["South lore"]);
   const names = (list) => list.map((g) => g.title);
   const guides = await tool("read_guides", { edition: a.edition });
+  const spot = await tool("write_card", {
+    edition: a.edition,
+    expected: (await tool("read_story", { edition: a.edition })).head,
+    page: { kind: "Prose", title: "Spot" },
+  });
+  const ready = (extra) =>
+    tool("prepare_scene", {
+      edition: a.edition,
+      placement: spot.placements[0].id,
+      ...extra,
+    });
+  assert.equal((await ready({})).references.length, 3);
+  assert.equal((await ready({ guides: false })).references, undefined);
   assert.deepEqual(names(guides), ["A guide", "North guide", "General guide"]);
   assert.equal(guides[0].text, "Advice from A guide");
   assert.deepEqual(names(await tool("read_guides", { world: south })), [
@@ -1678,13 +1708,16 @@ async function agents() {
   );
   const said = await tool("write_card", spoken);
   // Other names work, and unused fields are left out.
-  assert.deepEqual(Object.keys(said.pages[0].parts[0]).sort(), [
+  const credited = (
+    await tool("prepare_scene", { edition, placement: said.placements[0].id })
+  ).page.parts[0];
+  assert.deepEqual(Object.keys(credited).sort(), [
     "body",
     "id",
     "kind",
     "speaker",
   ]);
-  assert.equal(said.pages[0].parts[0].speaker, ibby.id);
+  assert.equal(credited.speaker, ibby.id);
   await bad(
     "write_card",
     { ...spoken, expected: said.head, script: "@Nobody: Hm." },
@@ -2296,9 +2329,12 @@ async function composition() {
 }
 
 async function formats() {
+  assert.equal((await tool("studio")).formats, undefined);
   const all = await tool("read_page_kinds");
-  for (const { kind, parts } of all) {
-    const { variants } = await tool("read_page_kinds", { kind });
+  for (const { kind, description, layout } of all) {
+    assert(description || layout, kind);
+    const { variants, format } = await tool("read_page_kinds", { kind });
+    const { parts } = format;
     assert.deepEqual(
       (variants?.oneOf ?? []).map((v) => v.properties.kind.const).sort(),
       parts.sort(),
@@ -2539,7 +2575,7 @@ async function facts() {
     page: { ...f3, parts: [] },
     script: "A boy lets go of the rope.",
   });
-  assert.equal(redraft.pages[0].parts.length, 1);
+  assert.equal(redraft.pages[0].passages.length, 1);
   assert.match(redraft.warnings[0], /Beat 2 in The bell no longer links/);
   const thread = await current("ft");
   assert.equal(thread.parts[1].destination, "f3");
@@ -2574,7 +2610,7 @@ async function facts() {
   );
   assert.equal(linked.warnings, undefined);
   assert.deepEqual((await current("ft")).parts[1].passages, [
-    linked.pages[0].parts[1].id,
+    linked.pages[0].passages[1].id,
   ]);
   // Removing an answer warns about the card elsewhere that needs it.
   const f1 = await current("f1");

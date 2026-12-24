@@ -24,7 +24,7 @@ IDs may use letters, digits, dots, dashes and underscores, up to 100 characters.
 
 `arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and optionally a replacement `order` and plan IDs in remove_plans, all or nothing. Omit order when only the writing changes. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
 
-A save returns the new `head`, the card it saved, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. A save of several cards lists only their IDs and versions. Read one with `prepare_scene` for its passage IDs.
+A save returns the new `head`, each card's ID and version, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. Saving one card also lists its `passages`, with the ID each was given and its first words. After saving several, read one with `prepare_scene` for its passage IDs.
 
 ## Read only what you need
 
@@ -42,11 +42,11 @@ Every tool that works on a story takes a manuscript ID as `manuscript`, meaning 
 
 Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
-Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
+Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Pass `guides` as false for later scenes, once you have read the guides. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
 
 ## Choose a page layout
 
-Call `read_page_kinds` to list layouts. Supply the exact kind to see the available passage fields for one layout. Each page has a title and kind. Each passage in parts has its own kind. Keep their IDs when editing. The workbench uses the same choices.
+Call `read_page_kinds` to list layouts. Supply the exact kind to see its fields and the passages it allows. Each page has a title and kind. Each passage in parts has its own kind. Keep their IDs when editing. The workbench uses the same choices.
 
 - Dialogue pairs lines with speakers and delivery directions, with action between them.
 - Interlude lays out an illustrated break with a heading, image and narrative paragraphs.
