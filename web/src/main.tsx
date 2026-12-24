@@ -575,6 +575,24 @@ function Rail() {
     </aside>
   );
 }
+// The same credit and links as the other Ahara sites.
+function Credits() {
+  const link = (path: string, name: string) => (
+    <a href={"https://ahara.io/" + path} target="_blank" rel="noreferrer">
+      {name}
+    </a>
+  );
+  return (
+    <span className="credits">
+      <span>© {new Date().getFullYear()} Ahara</span>
+      <nav aria-label="Ahara links">
+        {link("", "Ahara home")}
+        {link("projects", "Projects")}
+        {link("contact", "Contact")}
+      </nav>
+    </span>
+  );
+}
 function Status() {
   const { dirty, error, said, offer, undo, redo, state } = useStudio();
   const saving = useIsMutating({ mutationKey: ["save"] }) > 0;
@@ -630,6 +648,7 @@ function Status() {
             .join(", ")}
         </span>
       )}
+      <Credits />
     </footer>
   );
 }
@@ -856,21 +875,26 @@ function App() {
   }
   if (auth)
     return (
-      <div className="welcome">
-        <h1>Yarnomancy</h1>
-        <p>Sign in with an Ahara account that can open this studio.</p>
-        <button
-          className="go"
-          onClick={() => void signIn().catch((x) => store.fail(x))}
-        >
-          Sign in with Ahara
-        </button>
-        {config && (
-          <button className="quiet" onClick={() => void signOut()}>
-            Use another account
+      <>
+        <div className="welcome">
+          <h1>Yarnomancy</h1>
+          <p>Sign in with an Ahara account that can open this studio.</p>
+          <button
+            className="go"
+            onClick={() => void signIn().catch((x) => store.fail(x))}
+          >
+            Sign in with Ahara
           </button>
-        )}
-      </div>
+          {config && (
+            <button className="quiet" onClick={() => void signOut()}>
+              Use another account
+            </button>
+          )}
+        </div>
+        <footer>
+          <Credits />
+        </footer>
+      </>
     );
   return (
     <>
@@ -924,6 +948,11 @@ function App() {
             </>
           )}
         </div>
+      )}
+      {!state && (
+        <footer>
+          <Credits />
+        </footer>
       )}
       <PopHost />
       <Tips />

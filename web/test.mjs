@@ -387,6 +387,10 @@ async function ui() {
   try {
     await p.goto(base);
     // Deleting the only world leaves a way back.
+    assert.match(
+      await $("footer .credits").innerText(),
+      new RegExp("© " + new Date().getFullYear() + " Ahara"),
+    );
     await p.screenshot({ path: "target/first.png" });
     await field("World").fill("Solo");
     await p.keyboard.press("Enter");
@@ -693,6 +697,17 @@ async function ui() {
     await choose("Draft");
     await $("footer").filter({ hasText: "Saved" }).waitFor();
 
+    assert.deepEqual(
+      await $("footer .credits a").evaluateAll((all) =>
+        all.map((a) => a.textContent + " " + a.href),
+      ),
+      [
+        "Ahara home https://ahara.io/",
+        "Projects https://ahara.io/projects",
+        "Contact https://ahara.io/contact",
+      ],
+    );
+
     // Between phone and desktop, nothing overlaps or loses its name.
     await p.setViewportSize({ width: 900, height: 700 });
     for (const v of ["Cast", "Lore", "Guides", "Pages"]) {
@@ -724,6 +739,21 @@ async function ui() {
       await fits("Phone " + v);
       await p.screenshot({ path: `target/phone-${v.toLowerCase()}.png` });
     }
+    // Messages need the row more than the credits do.
+    assert(await $("footer .credits").isVisible());
+    await p.route("**/api/**", (r) => r.abort());
+    await $(".reload").tap();
+    await $("footer .err").waitFor();
+    assert.equal(await $("footer .credits").isVisible(), false);
+    assert.match(
+      await $(".reload").getAttribute("aria-label"),
+      /Could not reload/,
+    );
+    await p.screenshot({ path: "target/phone-error.png" });
+    await p.unroute("**/api/**");
+    await click("Dismiss");
+    await $(".reload").tap();
+    await $("footer .credits").waitFor();
     await tab("Pages");
     await p.getByRole("button", { name: "Scene list", exact: true }).tap();
     await p.screenshot({ path: "target/phone-outline.png" });
