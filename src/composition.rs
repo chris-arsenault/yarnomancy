@@ -108,6 +108,39 @@ pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// The whole manuscript as writing, every branch included.
+pub fn text(book: &Book, e: &Edition) -> Result<Value> {
+    let name = |id: &str| book.page(id).map_or("", |p| p.title.as_str());
+    let passage = |x: &Part| {
+        let image = matches!(x.kind.as_str(), "panel" | "image");
+        let speech: Vec<_> = x
+            .balloons
+            .iter()
+            .map(|l| json!({"speaker":name(&l.speaker),"text":l.body}))
+            .collect();
+        json!({"id":x.id,"kind":x.kind,"speaker":name(&x.speaker),"direction":x.direction,
+            "text":if image{&x.caption}else{&x.body},"brief":if image{&x.body}else{""},
+            "balloons":speech,"only_if":x.guard,"sets":if x.kind=="option"{&x.cue}else{""},"shows":x.destination})
+    };
+    let cards = book
+        .order
+        .iter()
+        .map(|o| {
+            let p = book.page(&o.page)?;
+            let passages: Vec<_> = p
+                .parts
+                .iter()
+                .filter(|x| x.kind != "note")
+                .map(passage)
+                .collect();
+            Ok(
+                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":p.title,
+                "only_if":book.conditions(o).join(" "),"passages":passages}),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"title":e.title,"manuscript":e.product,"edition":e.id,"head":e.head,"cards":cards}))
+}
 pub fn story(book: &Book, a: &Value) -> Result<Value> {
     let route = strings(a, "route")?;
     book.check_route(&route)?;

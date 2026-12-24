@@ -4,13 +4,13 @@ Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manus
 
 ## Choose the world and manuscript
 
-A manuscript takes place in one world, and a world can hold many manuscripts. Each edition from `studio` names its `world` and its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
+A manuscript takes place in one world, and a world can hold many manuscripts. `studio` lists each manuscript with its ID and world. Each edition names its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
 
 Every library entry says where it applies in `scopes`:
 
 | Scope | Applies to |
 | --- | --- |
-| `product=PRODUCT_ID` | One manuscript |
+| `product=MANUSCRIPT_ID` | One manuscript |
 | `world=WORLD_ID` | Every manuscript in a world |
 | `*` | Every world |
 
@@ -26,7 +26,9 @@ To add a guide, use `write_reference` with kind `Writing guide`, the task it is 
 
 ## Prepare the scene
 
-Call `read_storyboard` with an edition ID. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
+Every tool that works on a story takes a manuscript ID as `manuscript`, meaning its working edition. Supply `edition` for a particular version, or when a manuscript has several working editions.
+
+Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
 Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides and review findings. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
 
@@ -61,7 +63,7 @@ Read the audience view with `read_experience` through the intended placement and
 
 The chat client can submit a review with `comment_on_story`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
 
-Retrieve findings with `read_review_findings`. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, your explanation in `body`, status `ready` and the saved revision as `addressed`. A reviewer can resolve, reject or reopen the finding.
+Retrieve comments with `read_review_findings`. Supply `manuscript`, or leave it out for every manuscript, and set `status` to `open` for those still to address. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, how you dealt with it in `body`, status `resolved` and the saved revision as `addressed`. Do not repeat the new wording. Use `rejected` for a comment that will not be done, and `ready` only when someone asked to check it themselves. Anyone can reopen it.
 
 ## Characters, world and lore
 
@@ -95,7 +97,7 @@ To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. 
 
 Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Give each `beat` a stable ID and write what happens in its body. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
 
-Use `read_story` with the edition and optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together.
+Use `read_plans` with an optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together.
 
 ## Build the audience view
 
@@ -125,4 +127,4 @@ For comics, set panel `span` in sixths of the page width and `height` from 1 to 
 
 Use `compare_exchange` with `edition`, `page_id`, `part_id`, optional `through` and the earlier edition revision in `at`. The response includes the selected range in both versions, the cast and neighboring passages. Replace the complete page in one `write_card` call when revising several lines together.
 
-Set `scopes` to `["product=PRODUCT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. Then call `promote_reference` with the entry's version and the returned `versions` to share it and what it links to.
+Set `scopes` to `["product=MANUSCRIPT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. Then call `promote_reference` with the entry's version and the returned `versions` to share it and what it links to.

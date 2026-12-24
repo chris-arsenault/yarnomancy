@@ -53,9 +53,9 @@ export async function setStatus(f: Finding, status: string, body = "") {
 export const stateWord = (f: Finding) =>
   ({
     open: "",
-    ready: "ready to check",
-    resolved: "resolved",
-    rejected: "won’t do",
+    ready: "Ready to check",
+    resolved: "Resolved",
+    rejected: "Won’t do",
   })[f.status] || "";
 export function StateIcon({ status }: { status: string }) {
   const I =
@@ -99,15 +99,21 @@ export function Thread({ f, on }: { f: Finding; on: boolean }) {
             <span className="by">
               {[
                 first(r.author),
-                i === 0 && stateWord(f),
                 i === 0 && on && f.round !== "Editorial" && f.round,
               ]
                 .filter(Boolean)
                 .join(", ")}
-              {!on && said.length > 1 && ` +${said.length - 1}`}
+              {!on &&
+                said.length > 1 &&
+                (said.length === 2
+                  ? ", 1 reply"
+                  : `, ${said.length - 1} replies`)}
             </span>
           </div>
         ))}
+        {f.status !== "open" && (
+          <b className={"state " + f.status}>{stateWord(f)}</b>
+        )}
         {on && (
           <textarea
             ref={field}

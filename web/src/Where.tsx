@@ -103,7 +103,7 @@ async function restoreManuscript(x: Edition) {
   if (
     await change(
       "update_manuscript",
-      { product: x.product, removed: false },
+      { manuscript: x.product, removed: false },
       "",
     )
   ) {
@@ -387,7 +387,7 @@ function ManuscriptMenu({ at }: { at: Element }) {
                   done={(title) =>
                     void change(
                       "update_manuscript",
-                      { product: e.product, title },
+                      { manuscript: e.product, title },
                       "Renamed the manuscript " + title,
                     )
                   }
@@ -414,7 +414,7 @@ function ManuscriptMenu({ at }: { at: Element }) {
                           run={() =>
                             void change(
                               "update_manuscript",
-                              { product: e.product, world: w.id },
+                              { manuscript: e.product, world: w.id },
                               "Moved to " + w.title,
                             )
                           }
@@ -436,7 +436,7 @@ function ManuscriptMenu({ at }: { at: Element }) {
             run={async () => {
               const done = await change(
                 "update_manuscript",
-                { product: e.product, removed: true },
+                { manuscript: e.product, removed: true },
                 "",
               );
               if (!done) return;

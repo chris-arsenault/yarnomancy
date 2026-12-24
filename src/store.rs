@@ -38,6 +38,36 @@ pub struct Edition {
 pub async fn edition(db: &mut Db, id: &str) -> Result<Edition> {
     query_as("SELECT e.*,p.title,p.context||('world='||p.world) AS context,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id WHERE e.id=$1").bind(id).fetch_optional(db).await?.context("Choose an existing edition")
 }
+// The edition a manuscript is being worked on in. Never guess between two.
+pub async fn in_manuscript(db: &mut Db, a: &Value) -> Result<Value> {
+    let id = s(a, "manuscript");
+    let all: Vec<(String, String, bool)> =
+        query_as("SELECT id,name,frozen FROM edition WHERE product=$1 ORDER BY name,id")
+            .bind(id)
+            .fetch_all(db)
+            .await?;
+    ensure!(!all.is_empty(), "There is no manuscript with the ID {id}");
+    let mut out = a.clone();
+    let named = s(a, "edition");
+    if !named.is_empty() {
+        ensure!(
+            all.iter().any(|e| e.0 == named),
+            "That edition belongs to another manuscript"
+        );
+        return Ok(out);
+    }
+    let working: Vec<_> = all.iter().filter(|e| !e.2).collect();
+    let [one] = working.as_slice() else {
+        let names: Vec<_> = all.iter().map(|e| format!("{} ({})", e.1, e.0)).collect();
+        anyhow::bail!(
+            "This manuscript has {} working editions. Supply edition: {}",
+            working.len(),
+            names.join(", ")
+        );
+    };
+    out["edition"] = json!(one.0);
+    Ok(out)
+}
 pub async fn list(db: &mut Db, sql: &str, key: &str) -> Result<Vec<Value>> {
     Ok(query_scalar::<_, Json<Value>>(sql)
         .bind(key)
@@ -56,8 +86,11 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
         query_scalar("SELECT to_json(r) FROM relation r ORDER BY name")
             .fetch_all(&mut *db)
             .await?;
+    let manuscripts: Vec<Json<Value>> = query_scalar("SELECT to_json(t) FROM (SELECT p.id,p.title,p.world,(SELECT count(*) FROM finding f JOIN edition e ON e.id=f.edition WHERE e.product=p.id AND f.status='open') AS open_comments FROM product p WHERE NOT p.removed ORDER BY p.title,p.id) t")
+        .fetch_all(&mut *db)
+        .await?;
     Ok(
-        json!({"worlds":crate::world::list(db).await?,"editions":editions,"kinds":kinds,"relations":relations,"cards":TYPES,"blocks":BLOCKS,"plans":PLANS}),
+        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"relations":relations,"cards":TYPES,"blocks":BLOCKS,"plans":PLANS}),
     )
 }
 pub async fn pages(db: &mut Db, source: &str, revision: i64) -> Result<Vec<Page>> {
@@ -485,7 +518,7 @@ pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Va
         .await?;
     let rev = revision(db, &id, basis, author, name).await?;
     snapshot(db, &b, &id, rev).await?;
-    Ok(json!({"edition":id,"head":rev,"product":product}))
+    Ok(json!({"edition":id,"head":rev,"manuscript":product}))
 }
 pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) -> Result<Value> {
     let seen = seen(db, e, a).await?;

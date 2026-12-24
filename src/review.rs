@@ -2,11 +2,39 @@ use crate::{App, model::*, store::*};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD as B64};
 use serde_json::{Value, json};
-use sqlx::{query, query_scalar};
+use sqlx::{query, query_scalar, types::Json};
 use std::io::Cursor;
 
+const STATES: [&str; 4] = ["open", "ready", "resolved", "rejected"];
 pub async fn findings(db: &mut Db, e: &Edition) -> Result<Vec<Value>> {
     list(db,"SELECT to_json(t) FROM (SELECT f.*, (SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f WHERE edition=$1 ORDER BY revision DESC,id)t",&e.id).await
+}
+// Comments across a manuscript's editions, or across every manuscript.
+pub async fn search(db: &mut Db, a: &Value) -> Result<Vec<Value>> {
+    let (e, m, status) = (s(a, "edition"), s(a, "manuscript"), s(a, "status"));
+    if !e.is_empty() {
+        edition(db, e).await?;
+    }
+    if !m.is_empty() {
+        let known: bool = query_scalar("SELECT EXISTS(SELECT FROM product WHERE id=$1)")
+            .bind(m)
+            .fetch_one(&mut *db)
+            .await?;
+        ensure!(known, "There is no manuscript with the ID {m}");
+    }
+    ensure!(
+        status.is_empty() || STATES.contains(&status),
+        "Unknown review status"
+    );
+    Ok(query_scalar::<_, Json<Value>>("SELECT to_json(t) FROM (SELECT f.*,p.id AS manuscript,p.title AS manuscript_title,(SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f JOIN edition e ON e.id=f.edition JOIN product p ON p.id=e.product WHERE ($1='' OR e.id=$1) AND ($2='' OR p.id=$2) AND ($3='' OR f.status=$3) AND (NOT p.removed OR $1<>'' OR $2<>'') ORDER BY p.title,f.edition,f.revision DESC,f.id) t")
+        .bind(e)
+        .bind(m)
+        .bind(status)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|x| x.0)
+        .collect())
 }
 pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) -> Result<Value> {
     let msg = s(a, "body").trim();
@@ -67,10 +95,7 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
     } else {
         let id = required(a, "finding")?;
         let state = required(a, "status")?;
-        ensure!(
-            ["open", "ready", "resolved", "rejected"].contains(&state),
-            "Unknown review status"
-        );
+        ensure!(STATES.contains(&state), "Unknown review status");
         let result=query("UPDATE finding SET status=$3 WHERE edition=$1 AND id=$2 AND (SELECT max(id) FROM response WHERE finding=$2)=$4").bind(&e.id).bind(id).bind(state).bind(num(a,"last")).execute(&mut *db).await?;
         ensure!(
             result.rows_affected() == 1,

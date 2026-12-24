@@ -312,15 +312,12 @@ header nav button[aria-current="page"] {
   color: #174b44;
   font-weight: 650;
 }
+.chips button {
+  white-space: nowrap;
+}
 .chips svg {
   width: 12px;
   height: 12px;
-}
-.chips button:nth-child(1) svg {
-  color: var(--warn);
-}
-.chips button:nth-child(2) svg {
-  color: var(--info);
 }
 .rail .r {
   display: flex;
@@ -926,6 +923,17 @@ button.who:hover:not(:disabled) {
   color: var(--mute);
   font-size: 12px;
   display: block;
+}
+.c .state {
+  display: block;
+  font-size: 12px;
+  color: #174b44;
+}
+.c .state.ready {
+  color: var(--info);
+}
+.c .state.rejected {
+  color: var(--mute);
 }
 .c div > div + div {
   margin-top: var(--s2);

@@ -84,6 +84,7 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
         name,
         "studio"
             | "read_story"
+            | "read_plans"
             | "compare_exchange"
             | "review_canon"
             | "read_edition"
@@ -108,6 +109,16 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
             .execute(&mut *db)
             .await?;
     }
+    // Comments can be read across editions. Everything else works on one.
+    let scoped;
+    let a = if s(a, "manuscript").is_empty()
+        || matches!(name, "update_manuscript" | "read_review_findings")
+    {
+        a
+    } else {
+        scoped = in_manuscript(&mut db, a).await?;
+        &scoped
+    };
     let byline = actor.0.map(|account| format!("{author} · {account}"));
     let mut result = dispatch(&mut db, name, a, byline.as_deref().unwrap_or(author)).await?;
     if a["preview"] == true {
@@ -363,6 +374,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
             json!(pages(db,"SELECT id AS page,version FROM page WHERE version=$1 AND id IN (SELECT page FROM library)",rev).await?.into_iter().find(|p|p.id==s(a,"id")).context("Unknown reference revision")?)
         }
         "read_library" => json!(find_entries(db, a).await?),
+        "read_review_findings" => json!(review::search(db, a).await?),
         "define_kind" | "define_relationship" => define(db, a, name).await?,
         _ => {
             let e = edition(db, required(a, "edition")?).await?;
@@ -382,7 +394,8 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                     }
                 }
                 "compare_exchange" => composition::compare(db, &e, a).await?,
-                "read_story" => composition::story(&book(db, &e, num(a, "at")).await?, a)?,
+                "read_story" => composition::text(&book(db, &e, num(a, "at")).await?, &e)?,
+                "read_plans" => composition::story(&book(db, &e, num(a, "at")).await?, a)?,
                 "read_history" => json!(
                     list(
                         db,
@@ -391,7 +404,6 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                     )
                     .await?
                 ),
-                "read_review_findings" => json!(review::findings(db, &e).await?),
                 "comment_on_story" | "reply_to_finding" => {
                     review::discuss(db, &e, a, author, name).await?
                 }

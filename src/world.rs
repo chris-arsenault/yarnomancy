@@ -67,7 +67,7 @@ async fn update(db: &mut Db, a: &Value) -> Result<Value> {
     find(db, id).await
 }
 async fn update_manuscript(db: &mut Db, a: &Value) -> Result<Value> {
-    let id = required(a, "product")?;
+    let id = required(a, "manuscript")?;
     let title = title(a)?;
     let removed = a["removed"].as_bool();
     let current: String = query_scalar("SELECT world FROM product WHERE id=$1")
@@ -90,7 +90,7 @@ async fn update_manuscript(db: &mut Db, a: &Value) -> Result<Value> {
         .bind(removed)
         .execute(&mut *db)
         .await?;
-    Ok(json!({"product":id,"world":world}))
+    Ok(json!({"manuscript":id,"world":world}))
 }
 // Knowledge that belongs to a world as a whole, or to everything for "general".
 async fn knowledge(db: &mut Db, id: &str) -> Result<Book> {
@@ -116,7 +116,7 @@ async fn read(db: &mut Db, a: &Value) -> Result<Value> {
         find(db, id).await?
     };
     let manuscripts: Vec<Json<Value>> = query_scalar(
-        "SELECT json_build_object('product',id,'title',title) FROM product WHERE world=$1 AND NOT removed ORDER BY title",
+        "SELECT json_build_object('manuscript',id,'title',title) FROM product WHERE world=$1 AND NOT removed ORDER BY title",
     )
     .bind(id)
     .fetch_all(db)
@@ -127,7 +127,7 @@ async fn read(db: &mut Db, a: &Value) -> Result<Value> {
 // manuscript's own guide is read before the general one it refines.
 async fn guides(db: &mut Db, a: &Value) -> Result<Value> {
     let (b, product, world) = if s(a, "edition").is_empty() {
-        let id = required(a, "world").context("Supply edition or world")?;
+        let id = required(a, "world").context("Supply manuscript, edition or world")?;
         (knowledge(db, id).await?, String::new(), id.to_string())
     } else {
         let e = edition(db, s(a, "edition")).await?;

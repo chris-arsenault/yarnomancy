@@ -2,11 +2,8 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BookOpen,
-  Check,
   ChevronDown,
   ChevronRight,
-  CircleDot,
-  Circle,
   Copy,
   Globe,
   Landmark,
@@ -259,27 +256,26 @@ function Rail() {
   const chip = (
     k: "open" | "ready" | "done",
     label: string,
-    I: typeof Circle,
+    status: string,
   ) => {
     const n = findings.filter((f) => is[k](f.status)).length;
+    if (!n && u.filter !== k) return null;
     return (
       <button
         key={k}
         aria-pressed={u.filter === k}
-        aria-label={n + " " + label}
-        data-tip={n + " " + label}
         onClick={() => setUi({ filter: u.filter === k ? "" : k })}
       >
-        <I aria-hidden />
-        {n}
+        <StateIcon status={status} />
+        {n + " " + label}
       </button>
     );
   };
   const filter = findings.length > 0 && (
     <div className="chips" role="group" aria-label="Show comments">
-      {chip("open", "open comments", Circle)}
-      {chip("ready", "ready to check", CircleDot)}
-      {chip("done", "finished", Check)}
+      {chip("open", "open", "open")}
+      {chip("ready", "to check", "ready")}
+      {chip("done", "resolved", "resolved")}
     </div>
   );
   const row = (

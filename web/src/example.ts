@@ -175,17 +175,17 @@ export async function example() {
   const { world } = await api<{ world: string }>("create_world", {
     title: "Bellwater",
   });
-  const { edition, head, product } = await api<{
+  const { edition, head, manuscript } = await api<{
     edition: string;
     head: number;
-    product: string;
+    manuscript: string;
   }>("start_manuscript", {
     title: "The Last Light",
     world,
   });
   const reference = async (p: Page) => {
     p.scopes = [
-      p.kind === "Character" ? "product=" + product : "world=" + world,
+      p.kind === "Character" ? "product=" + manuscript : "world=" + world,
     ];
     await api("write_reference", { page: p });
     return p.id;

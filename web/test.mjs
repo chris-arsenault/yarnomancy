@@ -49,7 +49,7 @@ async function editorial() {
   );
   let {
     edition,
-    product,
+    manuscript: product,
     head: expected,
   } = await tool("start_manuscript", {
     title: "Harbor",
@@ -493,11 +493,16 @@ async function ui() {
     const thread = $(".c").filter({ hasText: "Let her hesitate." });
     await thread.waitFor();
     await p.screenshot({ path: "target/comments.png" });
-    await p.locator('.chips button[aria-label="1 open comments"]').click();
+    await p.locator(".chips button").filter({ hasText: "1 open" }).click();
     await $(".note").filter({ hasText: "Let her hesitate." }).click();
     await thread.getByRole("button", { name: "Resolve", exact: true }).click();
     await $(".note").waitFor({ state: "detached" });
-    await click("0 open comments");
+    await click("0 open");
+    // Resolving says so, in words, and the comment can still be found.
+    await click("1 resolved");
+    assert.match(await thread.innerText(), /Resolved/);
+    await p.screenshot({ path: "target/resolved.png" });
+    await click("1 resolved");
 
     // Comic lettering
     await outline("Six minutes");
@@ -1081,13 +1086,13 @@ async function worlds() {
         ],
       },
     });
-  await write("A lore", "product=" + a.product);
+  await write("A lore", "product=" + a.manuscript);
   await write("North lore", "world=" + north);
   await write("South lore", "world=" + south);
   for (const [title, scope] of [
     ["General guide", "*"],
     ["North guide", "world=" + north],
-    ["A guide", "product=" + a.product],
+    ["A guide", "product=" + a.manuscript],
     ["South guide", "world=" + south],
   ])
     await write(title, scope, "Writing guide");
@@ -1121,16 +1126,16 @@ async function worlds() {
     expected: b.head,
     name: "Before the move",
   });
-  await tool("update_manuscript", { product: b.product, world: south });
+  await tool("update_manuscript", { manuscript: b.manuscript, world: south });
   assert.deepEqual(await lore(b.edition), ["South lore"]);
   assert.deepEqual(await lore(frozen.edition), ["North lore"]);
 
   // A world is deleted once nothing takes place in it.
   const gone = { world: north, removed: true };
   assert.match(await tool("update_world", gone, true), /manuscripts/);
-  await tool("update_manuscript", { product: a.product, removed: true });
+  await tool("update_manuscript", { manuscript: a.manuscript, removed: true });
   await tool("update_world", gone);
-  const back = { product: a.product, removed: false };
+  const back = { manuscript: a.manuscript, removed: false };
   assert.match(await tool("update_manuscript", back, true), /Restore/);
   await tool("update_world", { ...gone, removed: false });
   await tool("update_manuscript", { ...back, title: "A again" });
@@ -1150,7 +1155,7 @@ async function agents() {
     });
   const ibby = await person(
     "Ibby Sallow",
-    "product=" + m.product,
+    "product=" + m.manuscript,
     "Miss Sallow; Ib",
   );
   const bad = (name, args, want) =>
@@ -1308,6 +1313,63 @@ async function agents() {
       (x) => x.id === place.id,
     ),
   );
+  // A manuscript ID is enough to read, comment, edit and answer.
+  const { manuscript } = m;
+  const whole = await tool("read_story", { manuscript });
+  assert.equal(whole.edition, edition);
+  assert.deepEqual(
+    whole.cards.map((x) => [x.title, x.only_if, x.passages?.at(-1).text]),
+    [
+      ["ask", undefined, "Say nothing"],
+      ["loud", "tell=aloud", "She says it."],
+      ["quiet", "tell=silent", "She does not."],
+      ["after", undefined, "The cart goes over."],
+      ["Bridge", undefined, "Mind the third plank."],
+    ],
+  );
+  assert.equal(whole.cards[4].passages[0].speaker, "Ibby Sallow");
+  const asked = await tool("comment_on_story", {
+    manuscript,
+    expected: whole.head,
+    body: "Which plank?",
+  });
+  const waiting = async () =>
+    (await tool("studio")).manuscripts.find((x) => x.id === manuscript)
+      .open_comments;
+  assert.equal(await waiting(), 1);
+  const everywhere = await tool("read_review_findings", { status: "open" });
+  assert.equal(
+    everywhere.find((f) => f.id === asked.finding).manuscript,
+    manuscript,
+  );
+  assert.deepEqual(
+    await tool("read_review_findings", { manuscript: n.manuscript }),
+    [],
+  );
+  await tool("reply_to_finding", {
+    manuscript,
+    finding: asked.finding,
+    last: asked.last,
+    status: "resolved",
+  });
+  assert.equal(await waiting(), 0);
+  assert.deepEqual(
+    await tool("read_review_findings", { manuscript, status: "open" }),
+    [],
+  );
+  await bad("read_storyboard", {}, /Supply manuscript/);
+  await bad("read_storyboard", { manuscript: "no" }, /no manuscript/);
+  await bad(
+    "read_storyboard",
+    { manuscript, edition: n.edition },
+    /another manuscript/,
+  );
+  // A frozen copy does not count as a working edition, a second draft does.
+  const at = { manuscript, expected: whole.head };
+  await tool("freeze_milestone", { ...at, name: "Copy" });
+  await tool("read_storyboard", { manuscript });
+  await tool("branch_edition", { ...at, name: "Alt" });
+  await bad("read_storyboard", { manuscript }, /2 working editions.*Alt/);
   console.log("Agent mistakes, branches, previews and promotion passed");
 }
 async function composition() {
@@ -1315,7 +1377,7 @@ async function composition() {
     title: "Pilot training",
     world: (await tool("create_world", { title: "Docks" })).world,
   });
-  const { edition, product } = draft;
+  const { edition, manuscript: product } = draft;
   const other = await tool("start_manuscript", {
     title: "Second product",
     world: (await tool("create_world", { title: "Elsewhere" })).world,
@@ -1446,7 +1508,7 @@ async function composition() {
     /route/,
   );
   assert.equal((await tool("read_storyboard", { edition })).pages.length, 3);
-  const [arc] = await tool("read_story", { edition, id: "arc" });
+  const [arc] = await tool("read_plans", { edition, id: "arc" });
   assert.equal(arc.steps[1].intervening_cards, 1);
   assert(arc.steps[0].intersections.some((p) => p.id === "thread"));
   const locked = await tool("freeze_milestone", {
@@ -1521,7 +1583,7 @@ async function composition() {
   });
   const report = await tool("review_canon", { id: mara.id });
   assert.deepEqual(report.versions, [location.version]);
-  assert(report.products.some((x) => x.id === other.product));
+  assert(report.products.some((x) => x.id === other.manuscript));
   assert.match(
     await tool("promote_reference", { id: mara.id }, true),
     /reference_version/,
