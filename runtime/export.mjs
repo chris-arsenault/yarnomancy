@@ -1,33 +1,12 @@
-// Use the same download operation as the workbench, through Streamable HTTP MCP.
+// Download one frozen campaign with the same client as yarnomancy prepare.
 import { writeFile } from "node:fs/promises";
+import { download, studio } from "./delivery/studio.mjs";
+import { parseCampaign } from "./vite.mjs";
 const [url, edition, experience, path] = process.argv.slice(2);
 if (!path)
   throw Error("Usage: node export.mjs MCP_URL EDITION EXPERIENCE OUTPUT.yarn");
-const headers = { "Content-Type": "application/json" };
-if (process.env.YARNOMANCY_TOKEN)
-  headers.Authorization = "Bearer " + process.env.YARNOMANCY_TOKEN;
-let next;
-const lines = [];
-do {
-  const r = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "export_campaign",
-        arguments: { edition, experience, ...next },
-      },
-    }),
-  });
-  if (!r.ok) throw Error(r.status + " " + r.statusText);
-  const { result, error } = await r.json();
-  if (error || result.isError)
-    throw Error(error?.message || result.content[0].text);
-  const part = JSON.parse(result.content[0].text);
-  lines.push(part.chunk);
-  next = part.next;
-} while (next);
-await writeFile(path, lines.join(""));
+const bytes = await download(studio(url), edition, experience);
+const { data } = parseCampaign(bytes);
+if (data.edition !== edition || data.experience !== experience)
+  throw Error("Wrong campaign received");
+await writeFile(path, bytes);

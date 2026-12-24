@@ -9,3 +9,4 @@
 *.tfvars
 /.ahara-tf-patterns
 /coverage
+/runtime/index.mjs

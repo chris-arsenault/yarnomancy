@@ -1,19 +1,31 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 export function readCampaign(path) {
-  const [story, ...media] = readFileSync(path, "utf8")
+  return parseCampaign(readFileSync(path));
+}
+export function parseCampaign(buffer) {
+  const [story, ...media] = buffer
+    .toString("utf8")
     .trimEnd()
     .split("\n")
     .map((row) => {
       const { id, mime, sha256, data } = JSON.parse(row);
       const bytes = Buffer.from(data, "base64");
-      if (createHash("sha256").update(bytes).digest("hex") !== sha256)
+      if (
+        typeof id !== "string" ||
+        !id ||
+        bytes.toString("base64") !== data ||
+        createHash("sha256").update(bytes).digest("hex") !== sha256
+      )
         throw Error("Damaged .yarn record " + id);
       return { id, mime, data, bytes };
     });
   const data = JSON.parse(story.bytes.toString("utf8"));
   if (
     story.id !== "campaign" ||
+    story.mime !== "application/json" ||
+    !Array.isArray(data.assets) ||
+    new Set(data.assets).size !== data.assets.length ||
     data.format !== 1 ||
     media.length !== data.assets.length ||
     media.some((m, i) => m.id !== data.assets[i])
