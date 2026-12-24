@@ -170,8 +170,9 @@ export function Compare() {
     .flatMap((p) => {
       const find = (s: State) =>
         [...s.book.pages, ...s.book.library].find((x) => x.id === p.id);
-      const was = find(old!),
-        now = find(state!);
+      const there = (x?: Page) => (x?.removed ? undefined : x);
+      const was = there(find(old!)),
+        now = there(find(state!));
       return same(core(was), core(now)) ? [] : [{ was, now }];
     });
   const moved =

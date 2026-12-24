@@ -718,6 +718,46 @@ async function ui() {
     await $(".pop .go").click();
     await p.getByRole("button", { name: "Every story", exact: true }).waitFor();
     await fits("World");
+
+    // Deleting is a new version: undo, the Deleted list and old lines all work.
+    await click("Delete Reach");
+    await $(".pop .go").click();
+    await saved();
+    assert.equal(
+      (await tool("read_library")).some((x) => x.title === "Reach"),
+      false,
+    );
+    await p.keyboard.press("Control+z");
+    await saved();
+    assert((await tool("read_library")).some((x) => x.title === "Reach"));
+    await tab("Cast");
+    await outline("Odo");
+    await click("Delete Odo");
+    await p.screenshot({ path: "target/delete.png" });
+    await $(".pop .go").click();
+    await saved();
+    await tab("Manuscript");
+    assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
+    await tab("Cast");
+    await outline("Deleted");
+    await outline("Odo");
+    assert.equal(await $('.rail [aria-current="true"]').innerText(), "Odo");
+    await p.screenshot({ path: "target/deleted.png" });
+    await click("Restore");
+    await saved();
+    await click("Delete Odo");
+    // Taking back a new entry removes it.
+    await p.keyboard.press("Escape");
+    await click("Add a character");
+    await $(".pop input").fill("Mistake");
+    await p.keyboard.press("Enter");
+    await saved();
+    await p.keyboard.press("Control+z");
+    await saved();
+    assert.equal(
+      (await tool("read_library")).some((x) => x.title === "Mistake"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log("Browser workflows passed at desktop and phone widths");
   } catch (err) {
@@ -956,6 +996,40 @@ async function composition() {
     ),
     /Relink/,
   );
+  const spare = await tool("write_reference", {
+    page: { kind: "Character", title: "Spare", scopes },
+  });
+  const spoken = await tool("write_card", {
+    edition,
+    expected: update.head,
+    page: { title: "Last word", kind: "Dialogue" },
+    script: "@Spare: Still here.",
+  });
+  const kept = await tool("freeze_milestone", {
+    edition,
+    expected: spoken.head,
+    name: "With Spare",
+  });
+  await tool("write_reference", { page: { ...spare, removed: true } });
+  assert.match(
+    await tool("write_reference", { page: { ...spare, title: "Old" } }, true),
+    /changed/,
+  );
+  const names = async (id) =>
+    (await tool("read_library", { edition: id })).map((x) => x.title);
+  assert(!(await names(edition)).includes("Spare"));
+  assert((await names(kept.edition)).includes("Spare"));
+  assert.match(
+    JSON.stringify(await tool("read_edition", { edition, view: "manuscript" })),
+    /Spare/,
+  );
+  // The story that still names a deleted character can go on being edited.
+  await tool("revise_passage", {
+    edition,
+    expected: spoken.head,
+    page_id: "intro",
+    part: { ...pages[0].parts[0], body: "Hold on." },
+  });
   const report = await tool("review_canon", { id: mara.id });
   assert.deepEqual(report.versions, [location.version]);
   assert(report.products.some((x) => x.id === other.product));

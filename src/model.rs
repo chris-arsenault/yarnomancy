@@ -67,6 +67,8 @@ pub struct Page {
     pub notes: String,
     pub cover: String,
     pub subject: String,
+    /// A deleted library entry. Lines that name it keep the name.
+    pub removed: bool,
     #[sqlx(skip)]
     pub profile: Option<Profile>,
     pub scopes: Vec<String>,
@@ -261,6 +263,16 @@ impl Book {
             .find(|p| p.id == id)
             .ok_or_else(|| anyhow::anyhow!("Unknown card or library entry {id}"))
     }
+    pub fn forget_removed(&mut self) {
+        let used: HashSet<String> = self
+            .pages
+            .iter()
+            .chain(self.library.iter().filter(|p| !p.removed))
+            .flat_map(Page::references)
+            .map(String::from)
+            .collect();
+        self.library.retain(|p| !p.removed || used.contains(&p.id));
+    }
     pub fn scope(&mut self, product: &str, context: &[String]) {
         let mut keep: HashSet<&str> = self
             .library
@@ -315,6 +327,7 @@ impl Book {
             for id in p.references() {
                 ensure!(lib.contains_key(id), "Missing reference {id}")
             }
+            ensure!(!p.removed, "Take a card off the storyboard to remove it");
             ensure!(p.profile.is_none(), "Profiles belong to library entries");
             if !p.subject.is_empty() {
                 let is_person = lib[p.subject.as_str()].kind == "Character";
@@ -427,6 +440,7 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
                 .iter()
                 .filter(|p| {
                     p.kind == "Character"
+                        && !p.removed
                         && (p.id == name.trim() || p.title.eq_ignore_ascii_case(name.trim()))
                 })
                 .collect();

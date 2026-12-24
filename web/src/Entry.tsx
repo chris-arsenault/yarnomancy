@@ -114,6 +114,54 @@ function create(kind: string, title: string) {
   store.edit("Added " + title, { library: [p] });
   openEntry(p.id);
 }
+const restoreEntry = (p: Page) =>
+  store.patch(p.id, (x) => ({ ...x, removed: false }), "Restored " + p.title);
+// Say what else a delete touches. When nothing else is involved, just do it.
+function removeEntry(at: Element, p: Page) {
+  const story = scenes(store.book);
+  const lines = story.reduce((n, s) => n + spoken(s.card, p.id), 0);
+  const used = story.filter((s) => uses(s.card, p.id)).length;
+  const shared = !p.scopes.every(
+    (g) => g === "product=" + store.get().state!.edition.product,
+  );
+  const drop = () => {
+    store.patch(p.id, (x) => ({ ...x, removed: true }), "Deleted " + p.title);
+    setUi(p.kind === "Character" ? { cast: "" } : { world: "" });
+  };
+  if (!used && !lines && !shared) return drop();
+  pop(
+    at,
+    "Delete " + p.title,
+    <div className="card">
+      {lines > 0 ? (
+        <p>
+          {lines === 1 ? "1 line stays" : lines + " lines stay"} in the story,
+          still under this name.
+        </p>
+      ) : (
+        used > 0 && (
+          <p>
+            {used === 1 ? "1 scene mentions" : used + " scenes mention"} it. The
+            writing stays as it is.
+          </p>
+        )
+      )}
+      {shared && (
+        <p>It also disappears from the other stories that share it.</p>
+      )}
+      <button
+        className="go bad"
+        data-first
+        onClick={() => {
+          shut();
+          drop();
+        }}
+      >
+        Delete {p.title}
+      </button>
+    </div>,
+  );
+}
 async function borrow(at: Element) {
   const all = await api<Page[]>("read_library").catch((x) => {
     store.fail(x);
@@ -295,7 +343,8 @@ function relate(at: Element, p: Page, old?: { verb: string; target: string }) {
         <Pick
           label="Find an entry"
           items={store.book.library.filter(
-            (x) => x.id !== p.id && (!r.target || r.target === x.kind),
+            (x) =>
+              x.id !== p.id && !x.removed && (!r.target || r.target === x.kind),
           )}
           text={(x) => x.title}
           row={(x) => ({
@@ -460,12 +509,15 @@ export function Entry({ person }: { person: boolean }) {
   const { library } = book;
   const tones = useTones(library);
   const [query, setQuery] = useState("");
-  const readOnly = edition.frozen;
   const all = library
-    .filter((p) => (p.kind === "Character") === person)
+    .filter((p) => (p.kind === "Character") === person && !p.removed)
     .sort((a, b) => a.title.localeCompare(b.title));
   const id = person ? u.cast : u.world;
-  const p = all.find((x) => x.id === id) || all[0];
+  // A deleted entry can still be opened from a line that names it.
+  const p =
+    library.find((x) => x.id === id && (x.kind === "Character") === person) ||
+    all[0];
+  const readOnly = edition.frozen || !!p?.removed;
   useEffect(() => setQuery(""), [p?.id]);
   if (!p)
     return (
@@ -523,11 +575,11 @@ export function Entry({ person }: { person: boolean }) {
   const bonds = [
     ...p.links.flatMap((l) => {
       const other = library.find((x) => x.id === l.target);
-      return other ? [{ ...l, other, outgoing: true }] : [];
+      return other && !other.removed ? [{ ...l, other, outgoing: true }] : [];
     }),
     ...library.flatMap((x) =>
       x.links
-        .filter((l) => l.target === p.id && x.id !== p.id)
+        .filter((l) => l.target === p.id && x.id !== p.id && !x.removed)
         .map((l) => ({ ...l, other: x, outgoing: false })),
     ),
   ];
@@ -552,6 +604,17 @@ export function Entry({ person }: { person: boolean }) {
     });
   return (
     <div className="ct">
+      {p.removed && (
+        <div className="clash" role="status">
+          <span>
+            {p.title} was deleted.
+            {lines.length > 0 && " The lines below keep this name."}
+          </span>
+          {!edition.frozen && (
+            <button onClick={() => restoreEntry(p)}>Restore</button>
+          )}
+        </div>
+      )}
       <div className="id">
         <Portrait
           asset={p.cover}
@@ -682,6 +745,13 @@ export function Entry({ person }: { person: boolean }) {
                   store.edit("Copied " + p.title, { library: [copy] });
                   openEntry(copy.id);
                 }}
+              />
+            )}
+            {!readOnly && (
+              <Glyph
+                icon={Trash2}
+                tip={"Delete " + p.title}
+                run={(el) => removeEntry(el, p)}
               />
             )}
           </div>

@@ -218,6 +218,9 @@ async fn main() -> Result<()> {
         sqlx::raw_sql(include_str!("../db/migrations/002_composition.sql"))
             .execute(&mut *tx)
             .await?;
+        sqlx::raw_sql(include_str!("../db/migrations/003_removed.sql"))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         pool
     };
@@ -297,6 +300,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
             json!(
                 items
                     .iter()
+                    .filter(|x| !x.removed)
                     .filter(|x| json!(x).to_string().to_lowercase().contains(&q))
                     .collect::<Vec<_>>()
             )
@@ -381,7 +385,10 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
             let refs = b
                 .library
                 .iter()
-                .filter(|x| page.references().any(|r| r == x.id) || x.kind == "Writing guide")
+                .filter(|x| {
+                    page.references().any(|r| r == x.id)
+                        || (x.kind == "Writing guide" && !x.removed)
+                })
                 .collect::<Vec<_>>();
             let comments = review::findings(db, e)
                 .await?
@@ -406,6 +413,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 b.pages.retain(|p| !p.plan());
             }
             if !editorial {
+                b.forget_removed();
                 for page in &mut b.pages {
                     page.notes.clear();
                     page.synopsis.clear();

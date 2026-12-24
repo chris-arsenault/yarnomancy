@@ -134,6 +134,12 @@ blockquote {
 .go:hover:not(:disabled) {
   background: #1c4f49;
 }
+.go.bad {
+  background: var(--bad);
+}
+.go.bad:hover {
+  background: #84291f;
+}
 .go:disabled {
   background: #d9d5da;
   color: #777079;

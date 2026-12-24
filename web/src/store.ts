@@ -385,7 +385,9 @@ export class Store {
       const was = start.get(id),
         now = this.page(id);
       if (!want) {
-        if (now && plans.includes(now.kind)) drop.push(id);
+        if (now && s.book.library.includes(now))
+          library.push({ ...now, removed: true });
+        else if (now && plans.includes(now.kind)) drop.push(id);
         return;
       }
       // Reverse only this step, keeping whatever an agent changed since.

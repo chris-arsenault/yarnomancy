@@ -329,18 +329,20 @@ function Finder() {
       note: cardName(card.kind),
       run: () => jump(place.id),
     }));
-    const entries: Hit[] = book.library.map((p) => ({
-      key: p.id,
-      mark:
-        p.kind === "Character" ? (
-          <Face p={p} tone={tones[p.id]} />
-        ) : (
-          <Icon kind={p.kind} />
-        ),
-      text: p.title,
-      note: p.profile?.role || p.kind,
-      run: () => openEntry(p.id),
-    }));
+    const entries: Hit[] = book.library
+      .filter((p) => !p.removed)
+      .map((p) => ({
+        key: p.id,
+        mark:
+          p.kind === "Character" ? (
+            <Face p={p} tone={tones[p.id]} />
+          ) : (
+            <Icon kind={p.kind} />
+          ),
+        text: p.title,
+        note: p.profile?.role || p.kind,
+        run: () => openEntry(p.id),
+      }));
     if (!words) return [...cards.slice(0, 6), ...entries.slice(0, 6)];
     const lines: Hit[] = story.flatMap(({ place, card }) =>
       card.parts.flatMap((b) => {
@@ -534,9 +536,11 @@ function Rail() {
     );
   } else if (u.view === "Cast") {
     const cast = book.library
-      .filter((p) => p.kind === "Character")
+      .filter((p) => p.kind === "Character" && !p.removed)
       .sort((a, b) => a.title.localeCompare(b.title));
-    const now = cast.some((p) => p.id === u.cast) ? u.cast : cast[0]?.id;
+    const now = book.library.some((p) => p.id === u.cast)
+      ? u.cast
+      : cast[0]?.id;
     const story = scenes(book);
     body = cast.map((p) => {
       const n = story.reduce((s, x) => s + spoken(x.card, p.id), 0);
@@ -551,12 +555,12 @@ function Rail() {
     });
   } else if (u.view === "World") {
     const all = book.library
-      .filter((p) => p.kind !== "Character")
+      .filter((p) => p.kind !== "Character" && !p.removed)
       .sort((a, b) => a.title.localeCompare(b.title));
     const story = scenes(book);
     const kinds = [...new Set(all.map((p) => p.kind))].sort();
     const first = all[0]?.id;
-    const now = all.some((p) => p.id === u.world) ? u.world : first;
+    const now = book.library.some((p) => p.id === u.world) ? u.world : first;
     body = kinds.map((k) => (
       <div key={k}>
         <button
@@ -667,6 +671,12 @@ function Rail() {
       });
   }
   const person = u.view === "Cast";
+  const gone =
+    u.filter || (!person && u.view !== "World")
+      ? []
+      : book.library
+          .filter((p) => p.removed && (p.kind === "Character") === person)
+          .sort((a, b) => a.title.localeCompare(b.title));
   return (
     <aside className={"rail" + (u.drawer ? " open" : "")} aria-label="Outline">
       <div className="railTop">
@@ -679,7 +689,39 @@ function Rail() {
           />
         )}
       </div>
-      <nav aria-label="Contents">{body}</nav>
+      <nav aria-label="Contents">
+        {body}
+        {gone.length > 0 && (
+          <>
+            <button
+              className="r act"
+              aria-expanded={fold.includes("gone")}
+              onClick={() => toggle("gone")}
+            >
+              {fold.includes("gone") ? (
+                <ChevronDown aria-hidden />
+              ) : (
+                <ChevronRight aria-hidden />
+              )}
+              <span>Deleted</span>
+              <b className="n">{gone.length}</b>
+            </button>
+            {fold.includes("gone") &&
+              gone.map((p) =>
+                row(
+                  p.id,
+                  p.id === (person ? u.cast : u.world),
+                  <Icon kind={p.kind} />,
+                  p.title,
+                  null,
+                  () => openEntry(p.id),
+                  undefined,
+                  1,
+                ),
+              )}
+          </>
+        )}
+      </nav>
     </aside>
   );
 }

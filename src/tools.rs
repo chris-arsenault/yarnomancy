@@ -98,7 +98,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "write_reference",
-        "Write a complete character or world entry. Use profile for aliases, character role and voice or historical era. Put biography or article in parts. Give scopes as alternative groups of space-separated key=value terms, product=ID or *. Keep ID and version on revisions.",
+        "Write a complete character or world entry. Use profile for aliases, character role and voice or historical era. Put biography or article in parts. Give scopes as alternative groups of space-separated key=value terms, product=ID or *. Keep ID and version on revisions. To delete an entry, send it back with removed true; false restores it. Lines that name a deleted entry keep the name.",
         "!page",
     ),
     (
@@ -154,7 +154,7 @@ fn schema(k: &str) -> Value {
             json!({"type":"integer"})
         }
         "view" => json!({"type":"string","enum":["manuscript","continuity","editorial"]}),
-        "preview" => json!({"type":"boolean"}),
+        "preview" | "removed" => json!({"type":"boolean"}),
         "passages" | "context" | "refs" | "scopes" | "route" => {
             json!({"type":"array","items":{"type":"string"}})
         }
@@ -168,7 +168,7 @@ fn schema(k: &str) -> Value {
             json!({"type":"string","description":"Character ID on a Dossier card, world entry ID on a Lore card. These cards add their visible passages to the reader journal at this placement."})
         }
         "page" => fields(
-            "id version !kind !title synopsis notes cover scopes parts links profile subject",
+            "id version !kind !title synopsis notes cover scopes parts links profile subject removed",
         ),
         "part" => {
             let mut v = fields(

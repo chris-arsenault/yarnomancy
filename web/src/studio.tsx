@@ -207,7 +207,7 @@ export function Face({ p, tone }: { p?: Page; tone?: string }) {
 }
 export const people = (b: Book) =>
   b.library
-    .filter((p) => p.kind === "Character")
+    .filter((p) => p.kind === "Character" && !p.removed)
     .sort((a, c) => a.title.localeCompare(c.title));
 export function newEntry(kind: string, title: string) {
   const p = page(kind, title);
@@ -673,11 +673,13 @@ export function LinkMenu({
     <Pick
       label="Find a person, place or lore"
       stay
-      items={[...state!.book.library].sort(
-        (a, b) =>
-          Number(now.includes(b.id)) - Number(now.includes(a.id)) ||
-          a.title.localeCompare(b.title),
-      )}
+      items={state!.book.library
+        .filter((p) => !p.removed || now.includes(p.id))
+        .sort(
+          (a, b) =>
+            Number(now.includes(b.id)) - Number(now.includes(a.id)) ||
+            a.title.localeCompare(b.title),
+        )}
       text={(p) => p.title}
       row={(p) => ({ mark: <Icon kind={p.kind} />, on: now.includes(p.id) })}
       choose={(p) =>

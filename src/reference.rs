@@ -18,13 +18,17 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
         for edge in &from.links {
             if from.id == id || edge.target == id {
                 let to = book.page(&edge.target)?;
+                if from.removed || to.removed {
+                    continue;
+                }
                 connections.push(json!({"from":from.id,"source":from.title,"verb":edge.verb,"to":to.id,"target":to.title,"detail":edge.detail}));
             }
         }
-        if from
-            .parts
-            .iter()
-            .any(|p| p.refs.iter().any(|r| r == id) || p.speaker == id)
+        if !from.removed
+            && from
+                .parts
+                .iter()
+                .any(|p| p.refs.iter().any(|r| r == id) || p.speaker == id)
         {
             connections.push(json!({"from":from.id,"source":from.title,"verb":"mentions","to":id,"target":entry.title}));
         }
@@ -77,6 +81,7 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
         .find(|p| p.id == s(a, "id"))
         .context("Choose a library entry")?
         .clone();
+    ensure!(!page.removed, "Restore this entry before sharing it");
     ensure!(
         !page.scopes.iter().any(|x| x == "*"),
         "This entry is already shared"
@@ -107,13 +112,19 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
     let dependencies: Vec<_> = lib
         .iter()
         .filter(|p| {
-            p.id != page.id && ids.contains(p.id.as_str()) && !p.scopes.iter().any(|x| x == "*")
+            !p.removed
+                && p.id != page.id
+                && ids.contains(p.id.as_str())
+                && !p.scopes.iter().any(|x| x == "*")
         })
         .collect();
     let conflicts = lib
         .iter()
         .filter(|x| {
-            x.id != page.id && x.kind == page.kind && x.title.eq_ignore_ascii_case(&page.title)
+            !x.removed
+                && x.id != page.id
+                && x.kind == page.kind
+                && x.title.eq_ignore_ascii_case(&page.title)
         })
         .collect::<Vec<_>>();
     let versions: Vec<_> = dependencies.iter().map(|p| p.version).collect();

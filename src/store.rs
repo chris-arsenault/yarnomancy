@@ -58,7 +58,7 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
 }
 pub async fn pages(db: &mut Db, source: &str, revision: i64) -> Result<Vec<Page>> {
     let q=format!("SELECT to_json(t) FROM (
- SELECT p.id,p.version,p.kind,p.title,p.synopsis,p.notes,p.scopes,p.subject,
+ SELECT p.id,p.version,p.kind,p.title,p.synopsis,p.notes,p.scopes,p.subject,p.removed,
  (SELECT json_build_object('aliases',aliases,'role',role,'voice',voice,'era',era) FROM profile WHERE version=p.version AND page=p.id) profile,coalesce(p.cover,'') AS cover,
  coalesce((SELECT json_agg(to_json(b)) FROM (
  SELECT id,kind,body,speaker,direction,coalesce(art,'') art,crop,caption,cue,guard,refs,destination,passages,event,span,height,
@@ -138,7 +138,7 @@ async fn revision(
  .bind(edition).bind(basis).bind(author).bind(summary).fetch_one(db).await?)
 }
 async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
-    query("INSERT INTO page VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9)")
+    query("INSERT INTO page VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10)")
         .bind(p.version)
         .bind(&p.id)
         .bind(&p.kind)
@@ -148,6 +148,7 @@ async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
         .bind(&p.cover)
         .bind(&p.scopes)
         .bind(&p.subject)
+        .bind(p.removed)
         .execute(&mut *db)
         .await?;
     if let Some(profile) = &p.profile {

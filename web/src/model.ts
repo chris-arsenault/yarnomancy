@@ -31,6 +31,7 @@ export type Page = {
   scopes: string[];
   links: { verb: string; target: string; detail?: string }[];
   subject?: string;
+  removed?: boolean;
   profile?: {
     aliases?: string;
     role?: string;
@@ -125,6 +126,7 @@ export const page = (kind: string, title = ""): Page => ({
   scopes: ["*"],
   links: [],
   parts: [],
+  removed: false,
 });
 export const placement = (page: string, parent = ""): Place => ({
   id: id(),

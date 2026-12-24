@@ -43,7 +43,7 @@ Retrieve findings with `read_review_findings`. Reply using `reply_to_finding` wi
 
 ## Characters, world and lore
 
-Create named objects with `write_reference`. A character’s page ID survives changes to their name, profile, relationships and artwork. Use that ID for dialogue and speaking panels. Preserve the returned version on edits. For example, a character living in a previously authored Place can use this page.
+Create named objects with `write_reference`. A character’s page ID survives changes to their name, profile, relationships and artwork. Use that ID for dialogue and speaking panels. Preserve the returned version on edits. To delete an entry, send it back with `removed` set to `true`. Lines that name it keep the name, frozen editions are unchanged, and `false` restores it. For example, a character living in a previously authored Place can use this page.
 
 ```json
 {
