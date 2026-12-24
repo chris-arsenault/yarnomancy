@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { type Finding, type Page } from "./model";
-import { store } from "./store";
+import { store, useStudio } from "./store";
 import { Glyph, Item, pop } from "./ui";
 import { Formatted } from "./Text";
 import { getUi, go, live, setUi, useUi } from "./studio";
@@ -300,7 +300,7 @@ export function Margin({
     const rows = [...m.children].flatMap((el) => {
       if (!(el instanceof HTMLElement)) return [];
       const id = el.dataset.comment;
-      const f = store.get().state?.findings.find((x) => x.id === id);
+      const f = useStudio.getState().state?.findings.find((x) => x.id === id);
       const t =
         id === "draft"
           ? draft

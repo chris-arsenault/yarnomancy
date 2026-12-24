@@ -14,7 +14,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, block, page, type Page, GUIDE } from "./model";
-import { store, useStudio } from "./store";
+import { useQuery } from "@tanstack/react-query";
+import { client, libraryQuery } from "./query";
+import { catalogNow, store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
 import { Plain } from "./Text";
 import {
@@ -67,9 +69,9 @@ export function addEntry(
         </Item>
       </>,
     );
-  const kinds = store
-    .get()
-    .cat!.kinds.filter((k) => !["Character", "World", GUIDE].includes(k));
+  const kinds = catalogNow().kinds.filter(
+    (k) => !["Character", "World", GUIDE].includes(k),
+  );
   pop(
     at,
     "Add lore",
@@ -147,12 +149,11 @@ export function removeEntry(at: Element, p: Page) {
   const story = scenes(store.book);
   const lines = story.reduce((n, s) => n + spoken(s.card, p.id), 0);
   const used = story.filter((s) => uses(s.card, p.id)).length;
-  const { cat, state } = store.get();
+  const cat = catalogNow();
+  const { state } = useStudio.getState();
   const e = state!.edition;
   const level = levelOf(p);
-  const others = manuscripts(cat!, e.world).some(
-    (x) => x.product !== e.product,
-  );
+  const others = manuscripts(cat, e.world).some((x) => x.product !== e.product);
   const shared =
     level === "general"
       ? "It also disappears from every other world."
@@ -200,7 +201,7 @@ export function removeEntry(at: Element, p: Page) {
   );
 }
 export async function borrow(at: Element, shelf: Shelf, level: Level) {
-  const all = await api<Page[]>("read_library").catch((x) => {
+  const all = await client.fetchQuery(libraryQuery).catch((x) => {
     store.fail(x);
     return [];
   });
@@ -241,14 +242,18 @@ type Report = {
 };
 // Making an entry general also shares whatever the entry links to, so say so.
 function Share({ p }: { p: Page }) {
-  const [report, setReport] = useState<Report>();
+  const { data: report, error } = useQuery({
+    queryKey: ["canon", p.id],
+    queryFn: async () => {
+      await store.flush();
+      return api<Report>("review_canon", { id: p.id });
+    },
+    staleTime: 0,
+    gcTime: 0,
+  });
   useEffect(() => {
-    void store
-      .flush()
-      .then(() => api<Report>("review_canon", { id: p.id }))
-      .then(setReport)
-      .catch((x) => store.fail(x));
-  }, [p.id]);
+    if (error) store.fail(error);
+  }, [error]);
   const n = (report?.dependencies.length || 0) + 1;
   return (
     <div className="card">
@@ -305,17 +310,18 @@ function Share({ p }: { p: Page }) {
   );
 }
 function scopeWord(p: Page) {
-  const { cat, state } = store.get();
+  const cat = catalogNow();
+  const { state } = useStudio.getState();
   const name = (t: string) => {
     const [k, v] = t.split("=");
     if (k === "product") {
-      const e = cat!.editions.find((x) => x.product === v);
+      const e = cat.editions.find((x) => x.product === v);
       return "Only " + (e?.title || "another manuscript");
     }
     if (k === "world")
       return (
         "All of " +
-        (cat!.worlds.find((x) => x.id === v)?.title ||
+        (cat.worlds.find((x) => x.id === v)?.title ||
           (v === state!.edition.world && state!.edition.world_title) ||
           "another world")
       );
@@ -332,7 +338,8 @@ const setScope = (p: Page, scope: string) =>
   );
 // From a wider place, choose the one world or manuscript an entry belongs to.
 function narrow(at: Element, p: Page) {
-  const { cat, state } = store.get();
+  const cat = catalogNow();
+  const { state } = useStudio.getState();
   const e = state!.edition;
   const general = e.world === "general";
   pop(
@@ -342,10 +349,10 @@ function narrow(at: Element, p: Page) {
       <h4>{p.title} applies only to</h4>
       <div className="list">
         {(general
-          ? cat!.worlds
+          ? cat.worlds
               .filter((w) => !w.removed)
               .map((w) => ["world=" + w.id, w.title])
-          : manuscripts(cat!, e.world).map((x) => [
+          : manuscripts(cat, e.world).map((x) => [
               "product=" + x.product,
               x.title,
             ])
@@ -423,7 +430,7 @@ export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
   );
 }
 export function entryMenu(at: Element, p: Page, readOnly: boolean) {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   pop(
     at,
     "Entry actions",
@@ -456,7 +463,7 @@ export function entryMenu(at: Element, p: Page, readOnly: boolean) {
   );
 }
 function separate(p: Page) {
-  const { edition } = store.get().state!;
+  const { edition } = useStudio.getState().state!;
   const copy = {
     ...p,
     id: page(p.kind).id,
@@ -485,9 +492,9 @@ export function Deleted({ p, lines = 0 }: { p: Page; lines?: number }) {
   );
 }
 function relate(at: Element, p: Page, old?: { verb: string; target: string }) {
-  const verbs = store
-    .get()
-    .cat!.relations.filter((r) => !r.source || r.source === p.kind);
+  const verbs = catalogNow().relations.filter(
+    (r) => !r.source || r.source === p.kind,
+  );
   const write = (verb: string, target: string) =>
     store.patch(
       p.id,

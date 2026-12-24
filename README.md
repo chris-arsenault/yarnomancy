@@ -31,7 +31,7 @@ Writing saves as you type. The status bar shows whether everything is saved and 
 9. **Guides** hold style rules, voice notes and review checklists. Write one or bring in a text or Markdown file. Agents call `read_guides` to get the ones that apply. The studio comes with none of its own.
 10. The version menu in the header holds earlier and alternate versions. **See what changed** compares now with any earlier sitting, how this version began, or another version. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
 
-When someone else, or an agent, changes the same story, their changes appear alongside yours. If you both changed the same line, the line shows both and asks which to keep. Unsaved writing is kept in the browser and restored when the story is next opened there.
+When someone else, or an agent, changes the same story, their changes appear alongside yours. The studio checks every ten minutes, and as soon as something you do meets a newer version. If you both changed the same line, the line shows both and asks which to keep. Unsaved writing is kept in the browser and restored when the story is next opened there.
 
 ## Review from chat
 

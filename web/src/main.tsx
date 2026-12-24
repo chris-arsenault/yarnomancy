@@ -1,6 +1,11 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  QueryClientProvider,
+  useIsMutating,
+  useQuery,
+} from "@tanstack/react-query";
+import {
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -25,7 +30,8 @@ import {
 } from "lucide-react";
 import { config, connect, signIn, signOut } from "./session";
 import { depth, children, type Page, type Place } from "./model";
-import { store, useStudio } from "./store";
+import { catalogQuery, client, editionQuery, POLL } from "./query";
+import { store, useCatalog, useStudio } from "./store";
 import {
   cardName,
   Glyph,
@@ -569,7 +575,8 @@ function Rail() {
   );
 }
 function Status() {
-  const { saving, dirty, error, said, offer, undo, redo, state } = useStudio();
+  const { dirty, error, said, offer, undo, redo, state } = useStudio();
+  const saving = useIsMutating({ mutationKey: ["save"] }) > 0;
   const { findings, edition } = state!;
   const open = findings.filter((f) => f.status === "open").length;
   const ready = findings.filter((f) => f.status === "ready").length;
@@ -630,17 +637,19 @@ function Studio() {
   const u = useUi();
   const e = state!.edition;
   const full = ["Read", "Compare", "Overview"].includes(u.view);
+  // Pick up work saved by agents and other writers. Hidden tabs wait, and catch
+  // up when they are next looked at.
+  const { data: fresh } = useQuery({
+    ...editionQuery(e.id),
+    refetchInterval: POLL,
+  });
+  useQuery({ ...catalogQuery, refetchInterval: POLL });
   useEffect(() => {
-    const pull = () =>
-      document.visibilityState === "visible" && void store.refresh();
-    const t = setInterval(pull, 15000);
-    document.addEventListener("visibilitychange", pull);
+    if (fresh) store.receive(fresh);
+  }, [fresh]);
+  useEffect(() => {
     addEventListener("pagehide", store.keep);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-      removeEventListener("pagehide", store.keep);
-    };
+    return () => removeEventListener("pagehide", store.keep);
   }, []);
   useEffect(() => {
     const key = (ev: KeyboardEvent) => {
@@ -765,7 +774,8 @@ function jumpBack() {
   else jump(place);
 }
 function App() {
-  const { cat, state, loading, error } = useStudio();
+  const { state, loading, error } = useStudio();
+  const cat = useCatalog();
   const [auth, setAuth] = useState(false);
   const [busy, setBusy] = useState(false);
   const u = useUi();
@@ -868,4 +878,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={client}>
+    <App />
+  </QueryClientProvider>,
+);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -18,7 +18,9 @@ import {
   Undo2,
 } from "lucide-react";
 import { api, type Catalog, type Edition } from "./model";
-import { store, useStudio, worldKey } from "./store";
+import { useQuery } from "@tanstack/react-query";
+import { catalogQuery, worldKey } from "./query";
+import { store, useCatalog, useStudio } from "./store";
 import { Ask, Item, pop, shut } from "./ui";
 import { go, levelOf } from "./studio";
 import { example } from "./example";
@@ -73,7 +75,7 @@ async function createWorld(title: string) {
 }
 // The first screen: name a world and the manuscript that takes place in it.
 export function GoneWorlds() {
-  const gone = useStudio().cat!.worlds.filter((w) => w.removed);
+  const gone = useCatalog()!.worlds.filter((w) => w.removed);
   if (!gone.length) return null;
   return (
     <section className="gone">
@@ -112,7 +114,7 @@ async function restoreManuscript(x: Edition) {
   }
 }
 export function newManuscript(at: Element) {
-  const world = store.get().state!.edition.world;
+  const world = useStudio.getState().state!.edition.world;
   pop(
     at,
     "New manuscript",
@@ -179,14 +181,13 @@ export function Begin() {
     </form>
   );
 }
-function useCatalog() {
+function useWhere() {
   // Agents can add worlds and manuscripts while this window is open.
-  useEffect(() => void store.catalog().catch((x) => store.fail(x)), []);
-  const { cat, state } = useStudio();
-  return { cat: cat!, e: state!.edition };
+  const { data } = useQuery({ ...catalogQuery, refetchOnMount: "always" });
+  return { cat: data!, e: useStudio().state!.edition };
 }
 function WorldMenu({ at }: { at: Element }) {
-  const { cat, e } = useCatalog();
+  const { cat, e } = useWhere();
   const worlds = cat.worlds.filter((w) => !w.removed);
   const gone = cat.worlds.filter((w) => w.removed);
   const inside = manuscripts(cat, e.world).length;
@@ -342,7 +343,7 @@ function WorldMenu({ at }: { at: Element }) {
   );
 }
 function ManuscriptMenu({ at }: { at: Element }) {
-  const { cat, e } = useCatalog();
+  const { cat, e } = useWhere();
   const here = manuscripts(cat, e.world);
   const gone = manuscripts(cat, e.world, true);
   const others = cat.worlds.filter((w) => !w.removed && w.id !== e.world);
@@ -481,7 +482,7 @@ function ManuscriptMenu({ at }: { at: Element }) {
   );
 }
 function VersionMenu({ at }: { at: Element }) {
-  const { cat, e } = useCatalog();
+  const { cat, e } = useWhere();
   const create = (op: string, name: string) =>
     void store.call<{ edition: string }>(op, { name }).then(
       (x) => store.open(x.edition),

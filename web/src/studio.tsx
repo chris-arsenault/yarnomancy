@@ -1,4 +1,5 @@
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { create } from "zustand";
 import { Eye, GitBranch, UserRoundPlus } from "lucide-react";
 import {
   GUIDE,
@@ -55,7 +56,7 @@ type Ui = {
   since: number;
   back: View;
 };
-let ui: Ui = {
+export const useUi = create<Ui>()(() => ({
   view: "Storyboard",
   place: "",
   cast: "",
@@ -69,12 +70,12 @@ let ui: Ui = {
   drawer: false,
   since: 0,
   back: "Storyboard",
-};
-const subs = new Set<() => void>();
-export const getUi = () => ui;
+}));
+export const getUi = useUi.getState;
 export function setUi(change: Partial<Ui>) {
-  ui = { ...ui, ...change };
-  const e = store.get().state?.edition.id;
+  useUi.setState(change);
+  const ui = getUi();
+  const e = useStudio.getState().state?.edition.id;
   if (e && ui.view !== "Compare")
     localStorage.setItem(
       "where/" + e,
@@ -86,16 +87,7 @@ export function setUi(change: Partial<Ui>) {
         guide: ui.guide,
       }),
     );
-  subs.forEach((f) => f());
 }
-export const useUi = () =>
-  useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => ui,
-  );
 export function restore(edition: string) {
   let was = {};
   try {
@@ -104,7 +96,7 @@ export function restore(edition: string) {
     // An unreadable position only means starting at the storyboard.
   }
   scrolls.clear();
-  const at = store.get().state?.edition;
+  const at = useStudio.getState().state?.edition;
   setUi({
     // Without a manuscript there is only knowledge to show.
     view: at?.product ? "Storyboard" : "World",
@@ -130,6 +122,7 @@ export function restore(edition: string) {
 const scrolls = new Map<View, number>();
 const main = () => document.querySelector("main");
 export function go(view: View, change: Partial<Ui> = {}) {
+  const ui = getUi();
   if (main()) scrolls.set(ui.view, main()!.scrollTop);
   const back = ui.view === "Read" || ui.view === "Compare" ? ui.back : ui.view;
   setUi({ view, back, drawer: false, draft: undefined, ...change });
@@ -170,7 +163,7 @@ export const shelfOf = (p: Page): Shelf =>
 export type Level = "manuscript" | "world" | "general";
 // Entries can also arrive because something here refers to them.
 export function levelOf(p: Page): Level | "linked" {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   if (p.scopes.includes("*")) return "general";
   if (e.product && p.scopes.includes("product=" + e.product))
     return "manuscript";
@@ -179,7 +172,7 @@ export function levelOf(p: Page): Level | "linked" {
 }
 // The levels that apply here, from the nearest out.
 export function levels(): Level[] {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   return [
     ...(e.product ? (["manuscript"] as const) : []),
     ...(e.world === "general" ? [] : (["world"] as const)),
@@ -187,7 +180,7 @@ export function levels(): Level[] {
   ];
 }
 export function levelName(level: Level) {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   return {
     manuscript: e.title,
     world: "All of " + e.world_title,
@@ -210,12 +203,12 @@ export const onShelf = (b: Book, shelf: Shelf, level?: Level | "linked") =>
 // Cast belongs to the manuscript and the rest to its world, unless someone
 // adds to another level.
 export function levelFor(kind: string): Level {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   if (e.world === "general") return "general";
   return kind === "Character" && e.product ? "manuscript" : "world";
 }
 export function scopeAt(level: Level): string {
-  const e = store.get().state!.edition;
+  const e = useStudio.getState().state!.edition;
   return level === "general"
     ? "*"
     : level === "manuscript"

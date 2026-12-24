@@ -480,6 +480,25 @@ async function ui() {
       "Anyone left?",
     );
 
+    // Work saved elsewhere arrives on the ten minute poll, and not before.
+    const other = await browser.newPage();
+    await other.clock.install();
+    await other.goto(base);
+    await other.locator(".k").first().waitFor();
+    await other
+      .locator("header nav button")
+      .filter({ hasText: "Pages" })
+      .click();
+    const eda = other.locator(".p textarea").filter({ hasText: "Eda steers" });
+    await revise(signal.parts[1], "Eda steers for the light.");
+    await other.clock.runFor(9 * 60 * 1000);
+    await other.waitForTimeout(500);
+    assert.equal(await eda.count(), 0);
+    await other.clock.runFor(61 * 1000);
+    await eda.waitFor();
+    await other.close();
+    await revise(signal.parts[1], "Eda swings the ferry wide.");
+
     // Comments sit beside the line and move through the outline filter.
     const line = $(".p")
       .filter({ has: p.locator("textarea") })

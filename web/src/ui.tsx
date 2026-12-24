@@ -3,10 +3,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { create } from "zustand";
 import {
   BookMarked,
   BookOpen,
@@ -92,22 +92,19 @@ type Open = {
   label: string;
   from: HTMLElement | null;
 };
-let open: Open | undefined;
-const watchers = new Set<() => void>();
-const tell = () => watchers.forEach((f) => f());
+const usePop = create<{ open?: Open }>()(() => ({}));
 export function pop(at: Spot, label: string, body: ReactNode) {
   const active = document.activeElement as HTMLElement | null;
   const inside = active?.closest(".pop");
-  open = { at, body, label, from: inside ? open?.from || null : active };
-  tell();
+  const from = inside ? usePop.getState().open?.from || null : active;
+  usePop.setState({ open: { at, body, label, from } });
 }
 export function shut(refocus = false) {
-  const from = open?.from;
-  open = undefined;
-  tell();
+  const from = usePop.getState().open?.from;
+  usePop.setState({ open: undefined });
   if (refocus && from?.isConnected) from.focus({ preventScroll: true });
 }
-export const popped = () => !!open;
+export const popped = () => !!usePop.getState().open;
 function place(el: HTMLElement, at: Spot) {
   const r =
     at instanceof Element
@@ -121,13 +118,7 @@ function place(el: HTMLElement, at: Spot) {
   el.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
 }
 export function PopHost() {
-  const now = useSyncExternalStore(
-    (f) => {
-      watchers.add(f);
-      return () => watchers.delete(f);
-    },
-    () => open,
-  );
+  const now = usePop((s) => s.open);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -393,7 +384,7 @@ export function Tips() {
     const on = (e: Event) => {
       const t = (e.target as Element | null)?.closest?.("[data-tip]");
       off();
-      if (!t || (open && !t.closest(".pop"))) return;
+      if (!t || (popped() && !t.closest(".pop"))) return;
       if (e.type === "focusin" && !t.matches(":focus-visible")) return;
       timer = window.setTimeout(() => {
         if (!t.isConnected) return;

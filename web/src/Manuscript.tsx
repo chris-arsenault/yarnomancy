@@ -388,7 +388,7 @@ export function cardMenu(
   const act = p.kind === "Sequence";
   const has = children(store.book.order, place).length > 1;
   const again = store.book.order.filter((x) => x.page === p.id).length > 1;
-  const link = store.get().state!.book.library;
+  const link = useStudio.getState().state!.book.library;
   const talk = (
     <Item
       icon={MessageSquare}

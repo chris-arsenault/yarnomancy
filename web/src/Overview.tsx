@@ -1,5 +1,5 @@
 import { BookOpen, Plus } from "lucide-react";
-import { store, useStudio } from "./store";
+import { store, useCatalog, useStudio } from "./store";
 import { Glyph } from "./ui";
 import { go, onShelf, type Shelf } from "./studio";
 import { manuscripts, newManuscript } from "./Where";
@@ -11,7 +11,8 @@ const shelves: [Shelf, string][] = [
 ];
 // A world's own page: what takes place in it, and what those manuscripts share.
 export function Overview() {
-  const { cat, state } = useStudio();
+  const cat = useCatalog();
+  const { state } = useStudio();
   const { edition: e, book } = state!;
   const here = manuscripts(cat!, e.world);
   return (

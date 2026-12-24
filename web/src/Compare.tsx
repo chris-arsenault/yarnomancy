@@ -11,8 +11,11 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { api, type Block, type Page, type Revision, type State } from "./model";
-import { same, store, useStudio } from "./store";
+import { type Block, type Page, type Revision, type State } from "./model";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { same } from "./merge";
+import { historyQuery, revisionQuery } from "./query";
+import { store, useCatalog, useStudio } from "./store";
 import { Art, Ask, cardName, Glyph, Icon, Item, pop } from "./ui";
 import { getUi, go, toneMap, useUi } from "./studio";
 import { kinds } from "./Passage";
@@ -109,26 +112,24 @@ const text = (b?: Block) =>
         .join("\n")
     : "";
 const core = (p?: Page) => p && { ...p, version: 0 };
+const none: Revision[] = [];
 export function Compare() {
   const { state } = useStudio();
   const u = useUi();
   const { edition, book } = state!;
-  const [history, setHistory] = useState<Revision[]>([]);
-  const [old, setOld] = useState<State>();
   const [pick, setPick] = useState(u.since);
   const [other, setOther] = useState("");
-  const cat = useStudio().cat!;
+  const cat = useCatalog()!;
   const versions = cat.editions.filter(
     (x) => x.product === edition.product && x.id !== edition.id,
   );
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    void store
-      .flush()
-      .then(() => api<Revision[]>("read_history", { edition: edition.id }))
-      .then(setHistory)
-      .catch((x) => store.fail(x));
-  }, [edition.id, edition.head]);
+  useEffect(() => void store.flush(), []);
+  const past = useQuery({
+    ...historyQuery(edition.id, edition.head),
+    placeholderData: keepPreviousData,
+  });
+  const history = past.data || none;
   const groups = useMemo(() => sittings(history), [history]);
   // A comment points at an exact revision, which can sit inside a sitting.
   const stops = useMemo(() => {
@@ -158,19 +159,17 @@ export function Compare() {
   }, [groups, history, u.since]);
   const at = pick || stops.at(-1)?.id || 0;
   const shown = stops.find((s) => s.id === at);
+  const then = useQuery({
+    ...revisionQuery(other || edition.id, other ? 0 : at),
+    enabled: !!(at || other),
+    staleTime: 0,
+    placeholderData: keepPreviousData,
+  });
+  const old = then.data;
+  const error = past.error || then.error;
   useEffect(() => {
-    let live = true;
-    if (at || other)
-      api<State>(
-        "read_edition",
-        other ? { edition: other } : { edition: edition.id, at },
-      )
-        .then((x) => live && setOld(x))
-        .catch((x) => store.fail(x));
-    return () => {
-      live = false;
-    };
-  }, [at, other, edition.id]);
+    if (error) store.fail(error);
+  }, [error]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) =>
       e.key === "Escape" && !document.querySelector(".pop") && go(getUi().back);
