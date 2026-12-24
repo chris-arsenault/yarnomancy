@@ -967,9 +967,15 @@ async function ui() {
     await $(".det .tools").getByText("Raises: Who is below?").waitFor();
     await tab("Pages");
     await outline("Six minutes");
+    // An ordinary page has nothing between its title and its writing.
+    assert.equal(
+      await scene("Six minutes").locator(".page-details").count(),
+      0,
+    );
     await scene("Six minutes")
-      .getByRole("button", { name: "Add purpose" })
+      .getByRole("button", { name: "Scene actions" })
       .click();
+    await choose("Add purpose");
     await field("What changes").fill("They have to choose");
     await saved();
     assert.equal(
@@ -1497,6 +1503,70 @@ async function ui() {
     await $(".find .say-field").filter({ hasText: "Pier forty" }).waitFor();
     await click("Journal: what the audience knows so far");
     assert.match(await $(".journal").innerText(), /Pier forty/);
+    await p.keyboard.press("Escape");
+    await click("Stop reading  Esc").catch(() => {});
+
+    // Neighbouring reveals fold into one row and one card, in their own order.
+    const open = async () => {
+      const { editions } = await tool("studio");
+      const v = await call("/api/read_edition", {
+        edition: editions.find((e) => e.title === "New story" && !e.frozen).id,
+      });
+      return { ...v.book, id: v.edition.id, head: v.edition.head };
+    };
+    const told = await open();
+    let expected = told.head;
+    const people = told.library.filter((x) => x.kind === "Character");
+    assert(people.length > 1);
+    for (const who of people.slice(0, 2)) {
+      const v = await tool("write_card", {
+        edition: told.id,
+        expected,
+        page: {
+          kind: "Dossier",
+          title: "Meet " + who.title,
+          subject: who.id,
+          parts: [{ kind: "paragraph", body: "Seen at the pier." }],
+        },
+      });
+      expected = v.head;
+    }
+    await p.reload();
+    await tab("Storyboard");
+    await $(".orders button").filter({ hasText: "Story order" }).click();
+    const fold = $(".rail .fold").filter({ hasText: "Reveals · 2 characters" });
+    const pile = $('.k[aria-label="Reveals · 2 characters"]');
+    const meet = $(".k").filter({ hasText: "Meet " });
+    await pile.waitFor();
+    assert.equal(await meet.count(), 1);
+    assert.equal(await $(".rail .r").filter({ hasText: "Meet " }).count(), 0);
+    await p.screenshot({ path: "target/reveals.png" });
+    await fold.click();
+    assert.equal(await meet.count(), 3);
+    assert.equal(await $(".rail .r").filter({ hasText: "Meet " }).count(), 2);
+    await pile.press("Enter");
+    assert.equal(await meet.count(), 1);
+    // Dropping on the near side of the group places a card before all of it.
+    const lead = $('.k[aria-label="Words"]');
+    await lead.dragTo(pile, { targetPosition: { x: 5, y: 40 } });
+    await saved();
+    const titles = async () => {
+      const b = await open();
+      return b.order.map((o) => b.pages.find((x) => x.id === o.page).title);
+    };
+    const first = (await titles()).findIndex((x) => x.startsWith("Meet "));
+    assert.equal((await titles())[first - 1], "Words");
+    await lead.dragTo(pile, { targetPosition: { x: 175, y: 40 } });
+    await saved();
+    const moved = await titles();
+    assert.equal(moved[moved.indexOf("Words") - 1], "Meet " + people[1].title);
+    // Placement opens from a right-click too.
+    await $(".rail .r").filter({ hasText: "Words" }).click({
+      button: "right",
+    });
+    await choose("Placement…");
+    await $(".pop .kind-form").getByText("Level or section").waitFor();
+    await p.keyboard.press("Escape");
     assert.deepEqual(errors, []);
     console.log("Browser workflows passed at desktop and phone widths");
   } catch (err) {

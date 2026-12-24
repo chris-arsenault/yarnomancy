@@ -46,9 +46,12 @@ import {
   Tips,
 } from "./ui";
 import {
+  describeReveals,
   Face,
+  foldReveals,
   getUi,
   go,
+  groupReveals,
   isShelf,
   jump,
   levelName,
@@ -63,6 +66,7 @@ import {
   scenes,
   setUi,
   spoken,
+  unfolded,
   uses,
   useTones,
   useUi,
@@ -480,73 +484,108 @@ function Rail() {
         (f) =>
           live(f) && f.page === p.id && (!f.placement || f.placement === o.id),
       ).length;
-    body = book.order
-      .filter((o) => !hidden.has(o.id))
-      .map((o) => {
-        const p = book.pages.find((x) => x.id === o.page);
-        if (!p) return null;
-        const d = depth(book.order, o);
-        if (p.kind === "Sequence")
-          return (
-            <div
-              key={o.id}
-              className="r act"
-              style={{ paddingLeft: 4 + d * 12 }}
-              aria-current={o.id === u.place}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                cardMenu(
-                  { x: e.clientX, y: e.clientY },
-                  o.id,
-                  readOnly,
-                  "Storyboard",
-                );
+    const line = (o: Place, inset = 0) => {
+      const p = book.pages.find((x) => x.id === o.page);
+      if (!p) return null;
+      const d = depth(book.order, o);
+      if (p.kind === "Sequence")
+        return (
+          <div
+            key={o.id}
+            className="r act"
+            style={{ paddingLeft: 4 + d * 12 }}
+            aria-current={o.id === u.place}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              cardMenu(
+                { x: e.clientX, y: e.clientY },
+                o.id,
+                readOnly,
+                "Storyboard",
+              );
+            }}
+          >
+            <button
+              className="twist"
+              aria-expanded={!fold.includes(o.id)}
+              aria-label={"Contents of " + p.title}
+              onClick={() => toggle(o.id)}
+            >
+              {fold.includes(o.id) ? (
+                <ChevronRight aria-hidden />
+              ) : (
+                <ChevronDown aria-hidden />
+              )}
+            </button>
+            <button
+              className="into"
+              onClick={() => {
+                setUi({ drawer: false });
+                jump(o.id);
               }}
             >
-              <button
-                className="twist"
-                aria-expanded={!fold.includes(o.id)}
-                aria-label={"Contents of " + p.title}
-                onClick={() => toggle(o.id)}
-              >
-                {fold.includes(o.id) ? (
-                  <ChevronRight aria-hidden />
-                ) : (
-                  <ChevronDown aria-hidden />
-                )}
-              </button>
-              <button
-                className="into"
-                onClick={() => {
-                  setUi({ drawer: false });
-                  jump(o.id);
-                }}
-              >
-                {p.title}
-              </button>
-            </div>
-          );
-        const n = open(o, p);
-        return row(
-          o.id,
-          o.id === u.place,
-          <Icon kind={p.kind} />,
-          (o.mode === "unordered"
-            ? "◇ "
-            : o.mode === "unplaced"
-              ? "Unplaced · "
-              : "") + p.title,
-          n > 0 && (
-            <b className="n o" aria-label={n + " open comments"}>
-              <MessageSquare aria-hidden />
-              {n}
-            </b>
-          ),
-          () => jump(o.id),
-          (at) => cardMenu(at, o.id, readOnly, "Storyboard"),
-          d,
+              {p.title}
+            </button>
+          </div>
         );
-      });
+      const n = open(o, p);
+      return row(
+        o.id,
+        o.id === u.place,
+        <Icon kind={p.kind} />,
+        (o.mode === "unordered"
+          ? "◇ "
+          : o.mode === "unplaced"
+            ? "Unplaced · "
+            : "") + p.title,
+        n > 0 && (
+          <b className="n o" aria-label={n + " open comments"}>
+            <MessageSquare aria-hidden />
+            {n}
+          </b>
+        ),
+        () => jump(o.id),
+        (at) => cardMenu(at, o.id, readOnly, "Storyboard"),
+        d + inset,
+      );
+    };
+    body = groupReveals(
+      book,
+      book.order.filter((o) => !hidden.has(o.id)),
+    ).map((x) => {
+      if (!Array.isArray(x)) return line(x);
+      const shown = unfolded(x, u.reveals);
+      const n = x.reduce(
+        (sum, o) =>
+          sum +
+          open(
+            o,
+            book.pages.find((p) => p.id === o.page)!,
+          ),
+        0,
+      );
+      return (
+        <Fragment key={"reveals-" + x[0].id}>
+          <button
+            className="r fold"
+            style={{ paddingLeft: 8 + depth(book.order, x[0]) * 12 }}
+            aria-expanded={shown}
+            aria-current={!shown && x.some((o) => o.id === u.place)}
+            onClick={() => foldReveals(x)}
+          >
+            {shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            <span>{describeReveals(book, x)}</span>
+            {!shown && n > 0 && (
+              <b className="n o" aria-label={n + " open comments"}>
+                <MessageSquare aria-hidden />
+                {n}
+              </b>
+            )}
+          </button>
+          {shown && x.map((o) => line(o, 1))}
+        </Fragment>
+      );
+    });
   }
   const gone = !shelf
     ? []

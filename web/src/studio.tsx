@@ -67,7 +67,10 @@ type Ui = {
   draft?: Draft;
   filter: "" | "open" | "ready" | "done";
   drawer: boolean;
-
+  // Runs of reveals stay folded until one of their cards is listed here.
+  reveals: string[];
+  // The card whose empty purpose is being filled in.
+  purpose: string;
   back: View;
 };
 export const useUi = create<Ui>()(() => ({
@@ -84,7 +87,8 @@ export const useUi = create<Ui>()(() => ({
   comment: "",
   filter: "",
   drawer: false,
-
+  reveals: [],
+  purpose: "",
   back: "Storyboard",
 }));
 export const getUi = useUi.getState;
@@ -130,7 +134,8 @@ export function restore(edition: string) {
     draft: undefined,
     filter: "",
     drawer: false,
-
+    reveals: [],
+    purpose: "",
     ...was,
     // A world opens on its own page, with its manuscripts.
     ...(at && !at.product && at.world !== "general"
@@ -175,7 +180,13 @@ const inView = (place: string) =>
 export function jump(place: string, part = "", comment = "", stay = false) {
   const { open } = getUi();
   const keep = stay && !!open && inView(place);
-  go("Manuscript", { place, comment, naming: "", open: keep ? open : place });
+  go("Manuscript", {
+    place,
+    comment,
+    naming: "",
+    purpose: "",
+    open: keep ? open : place,
+  });
   if (!keep) scrolls.set("Manuscript", 0);
   if (!keep && !part) return;
   requestAnimationFrame(() =>
@@ -457,6 +468,46 @@ export function pickScene(
 }
 export const layoutOf = (kind: string) =>
   catalogNow().formats.find((f) => f.kind === kind)?.layout ?? kind;
+// Cards that add an entry to the audience's journal.
+export const isReveal = (p?: Page) =>
+  !!p && ["Dossier", "Lore"].includes(layoutOf(p.kind));
+// Neighbouring reveals become one group, so they do not bury the scenes.
+export function groupReveals(b: Book, list: Place[]): (Place | Place[])[] {
+  const out: Place[][] = [];
+  const folds = (o: Place) =>
+    ordered(o) && isReveal(b.pages.find((p) => p.id === o.page));
+  for (const o of list) {
+    const last = out.at(-1)?.[0];
+    if (last && last.parent === o.parent && folds(last) && folds(o))
+      out.at(-1)!.push(o);
+    else out.push([o]);
+  }
+  return out.map((g) => (g.length > 1 ? g : g[0]));
+}
+export function describeReveals(b: Book, group: Place[]) {
+  const n = group.length;
+  const people = group.filter(
+    (o) => layoutOf(b.pages.find((p) => p.id === o.page)!.kind) === "Dossier",
+  ).length;
+  return (
+    "Reveals · " +
+    n +
+    (people === n ? " characters" : people ? " entries" : " lore entries")
+  );
+}
+export const unfolded = (group: Place[], open: string[]) =>
+  group.some((o) => open.includes(o.id));
+export function foldReveals(group: Place[]) {
+  const { reveals } = getUi();
+  const ids = group.map((o) => o.id);
+  setUi({
+    reveals: unfolded(group, reveals)
+      ? reveals.filter((id) => !ids.includes(id))
+      : [...reveals, ...ids],
+  });
+}
+export const showReveal = (place: string) =>
+  setUi({ reveals: [...getUi().reveals, place] });
 export function cardKinds(current?: Page) {
   return catalogNow()
     .formats.filter(
@@ -560,6 +611,7 @@ export function addCard(
     order: ordered(o) ? insert(b.order, [o], parent, before) : [...b.order, o],
   });
   setUi({ place: o.id });
+  if (isReveal(p)) showReveal(o.id);
   if (kind !== "Sequence") rename(o.id);
   return o.id;
 }

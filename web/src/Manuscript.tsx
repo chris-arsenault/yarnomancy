@@ -12,11 +12,13 @@ import {
   LayoutGrid,
   MessageSquare,
   MoveLeft,
+  MapPin,
   MoveRight,
   Pencil,
   Plus,
   Repeat2,
   StickyNote,
+  Target,
   Trash2,
 } from "lucide-react";
 import {
@@ -37,7 +39,7 @@ import {
 } from "./model";
 import { store, useStudio } from "./store";
 import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
-import { focusAfter, Plain } from "./Text";
+import { focusAfter, focusOn, Plain } from "./Text";
 import {
   addCard,
   addPart as add,
@@ -57,6 +59,7 @@ import {
   setGuard,
   setUi,
   shift,
+  showReveal,
   speakers,
   useTones,
   useUi,
@@ -64,7 +67,7 @@ import {
 } from "./studio";
 import { addMenu, fresh, Passage, startComment } from "./Passage";
 import { Comic } from "./Comic";
-import { PageDetails } from "./Placement";
+import { lacksPurpose, PageDetails, placementMenu } from "./Placement";
 import { Margin } from "./Comments";
 
 type Shared = {
@@ -470,6 +473,7 @@ export function cardMenu(
         <Item
           icon={LayoutGrid}
           run={() => {
+            showReveal(place);
             go("Storyboard", { place, plan: ordered(o) ? "" : "/" + o.mode });
             requestAnimationFrame(() =>
               requestAnimationFrame(() =>
@@ -495,6 +499,19 @@ export function cardMenu(
       >
         Synopsis and notes…
       </Item>
+      {lacksPurpose(p) && (
+        <Item
+          icon={Target}
+          tip="Private notes on who wants what, what is in the way and what changes"
+          run={() => {
+            if (from === "Storyboard") jump(place);
+            setUi({ purpose: place });
+            focusOn("purpose-wants-" + p.id);
+          }}
+        >
+          Add purpose
+        </Item>
+      )}
       {!act && (
         <Item
           icon={ImagePlus}
@@ -581,6 +598,15 @@ export function cardMenu(
       >
         Show only if…
       </Item>
+      {!act && (
+        <Item
+          icon={MapPin}
+          tip="In story order, as an optional discovery, or unplaced"
+          run={() => placementMenu(at, o)}
+        >
+          Placement…
+        </Item>
+      )}
       <hr />
       {ordered(o) && (
         <>

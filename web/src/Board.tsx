@@ -1,10 +1,12 @@
 import { ExportButton, GameLink } from "./Game";
-import { useState, type DragEvent } from "react";
+import { Fragment, useState, type DragEvent, type KeyboardEvent } from "react";
 import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   Ellipsis,
   GitBranch,
   ListChecks,
@@ -35,8 +37,11 @@ import { Plain } from "./Text";
 import {
   addCard,
   Conditions,
+  describeReveals,
   Face,
+  foldReveals,
   go,
+  groupReveals,
   jump,
   cardKinds,
   layoutOf,
@@ -47,6 +52,7 @@ import {
   setUi,
   shift,
   speakers,
+  unfolded,
   useTones,
   useUi,
   when,
@@ -336,13 +342,32 @@ function LoosePages({
     </section>
   );
 }
+const GROUP = "reveals:";
+// The arrow keys walk from card to card.
+function stepCard(e: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const all = [...document.querySelectorAll<HTMLElement>(".k")];
+  all[all.indexOf(e.currentTarget) + step]?.focus();
+}
 function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
   const { findings } = useStudio().state!;
-  const { place: current, naming } = useUi();
+  const { place: current, naming, reveals: open } = useUi();
   const tones = useTones(book.library);
   const card = (o: Place) => book.pages.find((p) => p.id === o.page)!;
   const drop = useDrop((id, target, after) => {
     const order = book.order;
+    if (target.startsWith(GROUP)) {
+      const first = target.slice(GROUP.length);
+      const group = groupReveals(book, order)
+        .filter(Array.isArray)
+        .find((g) => g[0].id === first)!;
+      // The far side of a folded group is after its last reveal.
+      after &&= !unfolded(group, open);
+      target = after ? group.at(-1)!.id : first;
+      if (target === id) return;
+    }
     const t = order.find((o) => o.id === target)!;
     const act =
       card(t).kind === "Sequence" &&
@@ -403,6 +428,191 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         )}
       </div>
     );
+  const reveals = (group: Place[]) => {
+    const shown = unfolded(group, open);
+    const notes = findings.filter(
+      (f) =>
+        live(f) &&
+        group.some((o) =>
+          f.placement ? f.placement === o.id : f.page === o.page,
+        ),
+    ).length;
+    const key = GROUP + group[0].id;
+    return (
+      <article
+        className={"k sub" + drop.mark(key)}
+        tabIndex={0}
+        role="button"
+        aria-expanded={shown}
+        aria-label={describeReveals(book, group)}
+        aria-current={!shown && group.some((o) => o.id === current)}
+        {...(readOnly ? {} : drop.on(key))}
+        onClick={() => foldReveals(group)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            foldReveals(group);
+          } else if (!e.altKey) stepCard(e);
+        }}
+      >
+        <div className="t">
+          <span>
+            {shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+          </span>
+          <span>{describeReveals(book, group)}</span>
+        </div>
+        <p>{group.map(name).join(", ")}</p>
+        <div className="f">
+          <span className="n">Added to the audience’s journal</span>
+          {!shown && notes > 0 && (
+            <span className="n o" data-tip={say(notes, "open comment")}>
+              <MessageSquare aria-hidden />
+              {notes}
+            </span>
+          )}
+        </div>
+      </article>
+    );
+  };
+  const tile = (o: Place) => {
+    const c = card(o);
+    const notes = findings.filter(
+      (f) =>
+        live(f) && f.page === c.id && (!f.placement || f.placement === o.id),
+    ).length;
+    const routes = c.parts.some(
+      (b) => b.kind === "option" || b.kind === "success",
+    );
+    const repeats = book.order.filter((x) => x.page === c.id).length;
+    return (
+      <article
+        key={o.id}
+        className={
+          "k" + drop.mark(o.id) + (c.kind === "Sequence" ? " sub" : "")
+        }
+        tabIndex={0}
+        role="button"
+        aria-label={c.title}
+        aria-current={o.id === current}
+        draggable={!readOnly}
+        onDragStart={() => (carried = o.id)}
+        onDragEnd={() => (carried = "")}
+        {...(readOnly ? {} : drop.on(o.id))}
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest("textarea")) jump(o.id);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setUi({ place: o.id });
+          cardMenu(
+            { x: e.clientX, y: e.clientY },
+            o.id,
+            readOnly,
+            "Storyboard",
+          );
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter") jump(o.id);
+          const by =
+            e.altKey && !readOnly ? { ArrowLeft: -1, ArrowRight: 1 }[e.key] : 0;
+          if (by) {
+            e.preventDefault();
+            shift(o.id, by);
+          }
+          if (!e.altKey) stepCard(e);
+        }}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) setUi({ place: o.id });
+        }}
+      >
+        {c.cover && (
+          <div className="pic">
+            <Art asset={c.cover} />
+          </div>
+        )}
+        <div className="t">
+          <span data-tip={cardName(c.kind)}>
+            <Icon kind={c.kind} />
+          </span>
+          {o.id === naming && !readOnly ? (
+            <Plain
+              single
+              value={c.title}
+              label="Card title"
+              owner={"title-" + o.id}
+              onBlur={() => setUi({ naming: "" })}
+              change={(title) =>
+                store.patch(
+                  c.id,
+                  (x) => ({ ...x, title }),
+                  "Renamed a scene",
+                  c.id + "t",
+                )
+              }
+            />
+          ) : (
+            <span>{c.title}</span>
+          )}
+        </div>
+        <p>{c.synopsis}</p>
+        {c.purpose?.change && (
+          <p className="change" data-tip="What changes">
+            <ArrowRight aria-hidden />
+            {c.purpose.change}
+          </p>
+        )}
+        <div className="f">
+          <span className="n">
+            {c.kind === "Sequence" ? say(within(book, o.id), "card") : count(c)}
+          </span>
+          {notes > 0 && (
+            <span className="n o" data-tip={say(notes, "open comment")}>
+              <MessageSquare aria-hidden />
+              {notes}
+            </span>
+          )}
+          {(routes || o.guard) && (
+            <span
+              className="n branch"
+              data-tip={
+                o.guard
+                  ? "Only if " + when(book, o.guard)
+                  : "The story can go two ways from here"
+              }
+            >
+              <GitBranch aria-hidden />
+            </span>
+          )}
+          {repeats > 1 && (
+            <span className="n" data-tip={"Shown " + repeats + " times"}>
+              <Repeat2 aria-hidden />
+            </span>
+          )}
+          <span className="avs">
+            {speakers(c)
+              .slice(0, 5)
+              .map((s) => (
+                <Face
+                  key={s}
+                  p={book.library.find((x) => x.id === s)}
+                  tone={tones[s]}
+                />
+              ))}
+          </span>
+        </div>
+        <Glyph
+          className="menu"
+          icon={Ellipsis}
+          tip="Card actions"
+          run={(el) => {
+            setUi({ place: o.id });
+            cardMenu(el, o.id, readOnly, "Storyboard");
+          }}
+        />
+      </article>
+    );
+  };
   return (
     <>
       {lanes.map(({ act, cards }, n) => {
@@ -463,173 +673,16 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               )}
             </div>
             <div className="cards">
-              {cards.map((o) => {
-                const c = card(o);
-                const open = findings.filter(
-                  (f) =>
-                    live(f) &&
-                    f.page === c.id &&
-                    (!f.placement || f.placement === o.id),
-                ).length;
-                const routes = c.parts.some(
-                  (b) => b.kind === "option" || b.kind === "success",
-                );
-                const repeats = book.order.filter(
-                  (x) => x.page === c.id,
-                ).length;
-                return (
-                  <article
-                    key={o.id}
-                    className={
-                      "k" +
-                      drop.mark(o.id) +
-                      (c.kind === "Sequence" ? " sub" : "")
-                    }
-                    tabIndex={0}
-                    role="button"
-                    aria-label={c.title}
-                    aria-current={o.id === current}
-                    draggable={!readOnly}
-                    onDragStart={() => (carried = o.id)}
-                    onDragEnd={() => (carried = "")}
-                    {...(readOnly ? {} : drop.on(o.id))}
-                    onClick={(e) => {
-                      if (!(e.target as HTMLElement).closest("textarea"))
-                        jump(o.id);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setUi({ place: o.id });
-                      cardMenu(
-                        { x: e.clientX, y: e.clientY },
-                        o.id,
-                        readOnly,
-                        "Storyboard",
-                      );
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === "Enter") jump(o.id);
-                      const by =
-                        e.altKey && !readOnly
-                          ? { ArrowLeft: -1, ArrowRight: 1 }[e.key]
-                          : 0;
-                      if (by) {
-                        e.preventDefault();
-                        shift(o.id, by);
-                      }
-                      const step =
-                        !e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-                      if (step) {
-                        e.preventDefault();
-                        const all = [
-                          ...document.querySelectorAll<HTMLElement>(".k"),
-                        ];
-                        all[all.indexOf(e.currentTarget) + step]?.focus();
-                      }
-                    }}
-                    onFocus={(e) => {
-                      if (e.target === e.currentTarget) setUi({ place: o.id });
-                    }}
-                  >
-                    {c.cover && (
-                      <div className="pic">
-                        <Art asset={c.cover} />
-                      </div>
-                    )}
-                    <div className="t">
-                      <span data-tip={cardName(c.kind)}>
-                        <Icon kind={c.kind} />
-                      </span>
-                      {o.id === naming && !readOnly ? (
-                        <Plain
-                          single
-                          value={c.title}
-                          label="Card title"
-                          owner={"title-" + o.id}
-                          onBlur={() => setUi({ naming: "" })}
-                          change={(title) =>
-                            store.patch(
-                              c.id,
-                              (x) => ({ ...x, title }),
-                              "Renamed a scene",
-                              c.id + "t",
-                            )
-                          }
-                        />
-                      ) : (
-                        <span>{c.title}</span>
-                      )}
-                    </div>
-                    <p>{c.synopsis}</p>
-                    {c.purpose?.change && (
-                      <p className="change" data-tip="What changes">
-                        <ArrowRight aria-hidden />
-                        {c.purpose.change}
-                      </p>
-                    )}
-                    <div className="f">
-                      <span className="n">
-                        {c.kind === "Sequence"
-                          ? say(within(book, o.id), "card")
-                          : count(c)}
-                      </span>
-                      {open > 0 && (
-                        <span
-                          className="n o"
-                          data-tip={
-                            open +
-                            (open === 1 ? " open comment" : " open comments")
-                          }
-                        >
-                          <MessageSquare aria-hidden />
-                          {open}
-                        </span>
-                      )}
-                      {(routes || o.guard) && (
-                        <span
-                          className="n branch"
-                          data-tip={
-                            o.guard
-                              ? "Only if " + when(book, o.guard)
-                              : "The story can go two ways from here"
-                          }
-                        >
-                          <GitBranch aria-hidden />
-                        </span>
-                      )}
-                      {repeats > 1 && (
-                        <span
-                          className="n"
-                          data-tip={"Shown " + repeats + " times"}
-                        >
-                          <Repeat2 aria-hidden />
-                        </span>
-                      )}
-                      <span className="avs">
-                        {speakers(c)
-                          .slice(0, 5)
-                          .map((s) => (
-                            <Face
-                              key={s}
-                              p={book.library.find((x) => x.id === s)}
-                              tone={tones[s]}
-                            />
-                          ))}
-                      </span>
-                    </div>
-                    <Glyph
-                      className="menu"
-                      icon={Ellipsis}
-                      tip="Card actions"
-                      run={(el) => {
-                        setUi({ place: o.id });
-                        cardMenu(el, o.id, readOnly, "Storyboard");
-                      }}
-                    />
-                  </article>
-                );
-              })}
+              {groupReveals(book, cards).map((x) =>
+                Array.isArray(x) ? (
+                  <Fragment key={"reveals-" + x[0].id}>
+                    {reveals(x)}
+                    {unfolded(x, open) && x.map(tile)}
+                  </Fragment>
+                ) : (
+                  tile(x)
+                ),
+              )}
               {!readOnly && (
                 <button
                   className="add"

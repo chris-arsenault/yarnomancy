@@ -1561,6 +1561,9 @@ div.hh[tabindex]:hover,
 .k.sub {
   background: #f3f0ee;
 }
+.rail .r.fold[aria-expanded] > svg:first-child {
+  margin-right: -4px;
+}
 .add {
   border: 1px dashed #cfc7cf;
   border-radius: 6px;
@@ -3040,6 +3043,7 @@ legend {
 .page-details {
   font: 13px var(--sans);
   color: var(--soft);
+  padding: 0 var(--s4) 0 40px;
   margin-bottom: var(--s3);
 }
 .page-details button,
@@ -3200,9 +3204,6 @@ audio {
   width: 14px;
   height: 14px;
   margin-top: 2px;
-}
-.page-details .purpose-add {
-  margin-left: var(--s3);
 }
 .page-fields.purpose label .ta {
   color: var(--ink);

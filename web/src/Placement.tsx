@@ -2,8 +2,8 @@ import { useState } from "react";
 import { ordered, upload, insert, type Place, type Page } from "./model";
 import { store, catalogNow } from "./store";
 import { Plain } from "./Text";
-import { cardName, pop, shut, Recording } from "./ui";
-import { name, jump, layoutOf } from "./studio";
+import { pop, shut, Recording } from "./ui";
+import { name, jump, layoutOf, useUi } from "./studio";
 
 export function Placement({ place }: { place: Place }) {
   const { order, pages } = store.book;
@@ -143,17 +143,33 @@ const purposes = [
   ["obstacle", "In the way", "What makes it hard?"],
   ["change", "What changes", "What is different at the end?"],
 ] as const;
+const purposeful = [
+  "Scene",
+  "Dialogue",
+  "Comic",
+  "Mission",
+  "Mission briefing",
+  "Choice",
+];
+const written = (p: Page) => Object.values(p.purpose || {}).some(Boolean);
+export const lacksPurpose = (p: Page) =>
+  purposeful.includes(layoutOf(p.kind)) && !written(p);
+export const placementMenu = (
+  at: Element | { x: number; y: number },
+  place: Place,
+) => pop(at, "Page placement", <Placement place={place} />);
+// Where a page sits, when that is not simply its turn in the story.
+function whereabouts(place: Place) {
+  if (ordered(place)) return "";
+  if (place.mode === "unplaced") return "Unplaced";
+  const parent = store.book.order.find((o) => o.id === place.parent);
+  return (
+    (place.game?.banter ? "Banter" : "Discovery") +
+    (parent ? " in " + name(parent) : ", anywhere")
+  );
+}
 function ScenePurpose({ p, readOnly }: { p: Page; readOnly: boolean }) {
   const now = p.purpose || { wants: "", obstacle: "", change: "" };
-  const written = Object.values(now).some(Boolean);
-  const [open, show] = useState(false);
-  if (p.kind === "Sequence" || (readOnly && !written)) return null;
-  if (!written && !open)
-    return (
-      <button className="purpose-add" onClick={() => show(true)}>
-        Add purpose
-      </button>
-    );
   return (
     <div className="page-fields purpose">
       {purposes.map(([key, label, hint]) => (
@@ -162,6 +178,7 @@ function ScenePurpose({ p, readOnly }: { p: Page; readOnly: boolean }) {
           <Plain
             value={now[key]}
             label={label}
+            owner={"purpose-" + key + "-" + p.id}
             placeholder={hint}
             readOnly={readOnly}
             change={(v) =>
@@ -197,35 +214,33 @@ export function PageDetails({
   readOnly: boolean;
 }) {
   const [error, fail] = useState("");
+  const opening = useUi((u) => u.purpose === place.id);
   const fields =
     catalogNow().formats.find((f) => f.kind === p.kind)?.fields ?? [];
-  const parent = store.book.order.find((o) => o.id === place.parent);
+  const where = whereabouts(place);
+  const purpose = written(p) || (!readOnly && opening);
   const layout = layoutOf(p.kind);
   const extra =
     fields.length > 0 ||
-    !ordered(place) ||
+    where ||
     ["Generic", "Dossier", "Lore"].includes(layout) ||
     p.audio ||
     p.subject;
   const setAudio = (audio: string) =>
     store.patch(p.id, (x) => ({ ...x, audio }), "Changed recording");
+  if (!where && !purpose && !extra) return null;
   return (
     <div className="page-details">
-      <button
-        disabled={readOnly}
-        onClick={(e) =>
-          pop(e.currentTarget, "Page placement", <Placement place={place} />)
-        }
-      >
-        {cardName(p.kind)} ·{" "}
-        {ordered(place)
-          ? "Story order"
-          : parent
-            ? "Discovery in " + name(parent)
-            : "Unplaced"}
-        {!readOnly && " ▾"}
-      </button>
-      <ScenePurpose p={p} readOnly={readOnly} />
+      {where && (
+        <button
+          disabled={readOnly}
+          onClick={(e) => placementMenu(e.currentTarget, place)}
+        >
+          {where}
+          {!readOnly && " ▾"}
+        </button>
+      )}
+      {purpose && <ScenePurpose p={p} readOnly={readOnly} />}
       {extra && (
         <>
           <div className="page-fields">

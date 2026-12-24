@@ -26,7 +26,7 @@ Bind Mission placements and Experience screens to game keys in the workbench. Th
 
 Writing saves in place as you type. Name a version when you want to keep or compare it. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
 
-Use **Discoveries** on the storyboard for pages that belong somewhere in a level and **Unplaced** for drafts awaiting a home. Choose the placement under a page title to move it or add a condition. In the reader, open a discovery to add it to the journal for this reading session.
+Use **Discoveries** on the storyboard for pages that belong somewhere in a level and **Unplaced** for drafts awaiting a home. Choose **Placement** in a page's menu to move it or add a condition. The same menu has **Add purpose**, private notes on what a scene is for. Neighbouring character and lore reveals fold into one **Reveals** row in the outline and on the storyboard. In the reader, open a discovery to add it to the journal for this reading session.
 
 Use **Define page kind** in the page menu to reuse a layout with your own text fields. **Generic** combines writing, pictures, panels and dialogue. A level can contain an ordered introduction alongside independent discoveries such as Dog tag and Oral history. Link both to the same character to keep the biography and spoken account separate. Use Illustration for a complete printed page with its own alt text and Comic for individually editable panels.
 
