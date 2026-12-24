@@ -32,13 +32,14 @@ export function GameLink({ page, b }: { page: string; b: Block }) {
       }}
     >
       <label>
-        Stable key
+        Name in the game’s code
         <input name="key" defaultValue={g?.key} />
+        <small>Keep it the same when the writing changes.</small>
       </label>
       {screen ? (
         <>
           <label>
-            Level key
+            Level in the game
             <input name="level" defaultValue={g?.level} />
           </label>
           <label>
@@ -61,19 +62,19 @@ export function GameLink({ page, b }: { page: string; b: Block }) {
         </>
       ) : (
         <label>
-          Gameplay trigger
+          What in the game starts this
           <input name="trigger" defaultValue={g?.trigger} />
         </label>
       )}
       <label>
-        Facts supplied by the game
+        What the game reports
         <input name="inputs" defaultValue={g?.inputs?.join(" ")} />
       </label>
       <label>
-        Outcomes used by the game
+        Choices the game acts on
         <input name="consumes" defaultValue={g?.consumes?.join(" ")} />
       </label>
-      <small>Separate key=value terms with spaces.</small>
+      <small>Write each as name=value, with spaces between.</small>
       <button>Apply game binding</button>
     </form>
   );

@@ -575,7 +575,7 @@ async function ui() {
       );
     await tab("Storyboard");
     for (const k of await $(".k").all())
-      assert(await k.getByRole("button", { name: "Card actions" }).isVisible());
+      assert(await k.getByRole("button", { name: "Page actions" }).isVisible());
     await $(".k").filter({ hasText: "Six minutes" }).click();
     await scene("Six minutes").waitFor();
     assert.deepEqual(await pages(), ["Six minutes"]);
@@ -585,7 +585,7 @@ async function ui() {
     // The menu does not open the card behind it.
     await tab("Storyboard");
     const corner = $(".k").filter({ hasText: "Six minutes" });
-    await corner.getByRole("button", { name: "Card actions" }).click();
+    await corner.getByRole("button", { name: "Page actions" }).click();
     await p.screenshot({ path: "target/card-menu.png" });
     await choose("Rename");
     await p.keyboard.type("Seven minutes");
@@ -775,7 +775,7 @@ async function ui() {
     await tab("Storyboard");
     const six = $(".k").filter({ hasText: "Six minutes" });
     await six.hover();
-    await six.getByRole("button", { name: "Card actions" }).click();
+    await six.getByRole("button", { name: "Page actions" }).click();
     await choose("Move earlier");
     assert.match(await $(".k").nth(1).innerText(), /Six minutes/);
     await saved();
@@ -870,6 +870,13 @@ async function ui() {
     await choose("Optional goal");
     await p.keyboard.press("ControlOrMeta+A");
     await p.keyboard.type("Bring the bell home.");
+    // The stakes stay out of sight until they are asked for.
+    assert.equal(await field("What is at stake").count(), 0);
+    await goals
+      .locator(".p.optional")
+      .getByRole("button", { name: "Line type and actions" })
+      .click();
+    await choose("Say what is at stake");
     await goals
       .getByRole("textbox", { name: "What is at stake" })
       .fill("It rides low.");
@@ -973,7 +980,7 @@ async function ui() {
       0,
     );
     await scene("Six minutes")
-      .getByRole("button", { name: "Scene actions" })
+      .getByRole("button", { name: "Page actions" })
       .click();
     await choose("Add purpose");
     await field("What changes").fill("They have to choose");
@@ -1045,7 +1052,7 @@ async function ui() {
     await $("footer").filter({ hasText: "read only" }).waitFor();
     await tab("Pages");
     assert.equal(await $(".page textarea:not([readonly])").count(), 0);
-    assert.equal(await p.getByLabel("Add to this scene").count(), 0);
+    assert.equal(await p.getByLabel("Add to this page").count(), 0);
     await $(".version").click();
     await choose("Draft");
     await $("footer").filter({ hasText: "Saved" }).waitFor();
@@ -1116,7 +1123,7 @@ async function ui() {
     await $(".reload").tap();
     await $("footer .credits").waitFor();
     await tab("Pages");
-    await p.getByRole("button", { name: "Scene list", exact: true }).tap();
+    await p.getByRole("button", { name: "Page list", exact: true }).tap();
     await p.screenshot({ path: "target/phone-outline.png" });
     await $(".rail button").filter({ hasText: "Six minutes" }).tap();
     assert.equal(await $(".rail").isVisible(), false);
@@ -1145,7 +1152,7 @@ async function ui() {
     });
     await $(".start button").filter({ hasText: "Prose" }).click();
     await p.keyboard.type("First page");
-    assert.equal(await field("Scene title").inputValue(), "First page");
+    assert.equal(await field("Page title").inputValue(), "First page");
     const para = $('[aria-label="Paragraph"]').first();
     await para.click();
     await p.keyboard.type("The first sentence.");
@@ -1159,7 +1166,7 @@ async function ui() {
     await tab("Pages");
     await $(".page strong").first().waitFor();
     assert.match(await $(".page").innerText(), /second sentence/);
-    await click("Add scene after this");
+    await click("Add page after this");
     await choose("Dialogue");
     await p.keyboard.type("Words");
     await saved();
@@ -1181,7 +1188,7 @@ async function ui() {
     assert.match(await scene("Words").innerText(), /Nobody answers/);
 
     // A writer who never leaves the keyboard: every word has to land somewhere.
-    await click("Add scene after this");
+    await click("Add page after this");
     await choose("Scene");
     await p.keyboard.type("The boathouse");
     await p.keyboard.press("Enter");
@@ -1240,7 +1247,7 @@ async function ui() {
     // Emphasis reads as type until the caret is in the line.
     const rain = scene("The boathouse").locator(".p.action textarea").first();
     await rain.fill("Rain on the *tin* roof.");
-    await scene("The boathouse").getByLabel("Scene title").focus();
+    await scene("The boathouse").getByLabel("Page title").focus();
     assert.equal(
       await scene("The boathouse").locator(".p.action em").innerText(),
       "tin",
@@ -1446,7 +1453,7 @@ async function ui() {
     );
     await tab("Pages");
     await outline("Words");
-    await click("Add scene after this");
+    await click("Add page after this");
     await choose("Interlude");
     await p.keyboard.type("Across the water");
     const interlude = scene("Across the water");
@@ -1454,7 +1461,7 @@ async function ui() {
     await interlude.locator(".p.heading textarea").fill("Harbour");
     await interlude.locator(".p.paragraph").waitFor();
     await saved();
-    await click("Add scene after this");
+    await click("Add page after this");
     await choose("Mission briefing");
     await p.keyboard.type("Disembark");
     const briefing = scene("Disembark");
@@ -1466,7 +1473,7 @@ async function ui() {
       "Instructions",
     ]);
     await briefing.locator(".objective textarea").fill("Find the ferry");
-    await click("Add to this scene");
+    await click("Add to this page");
     assert.match(await $(".pop").innerText(), /Optional goal/);
     assert.doesNotMatch(await $(".pop").innerText(), /Dialogue|Comic panel/);
     await p.keyboard.press("Escape");
@@ -1479,7 +1486,16 @@ async function ui() {
       "Find the ferry",
     );
     await tab("Storyboard");
-    await $(".orders button").filter({ hasText: "Unplaced" }).click();
+    // Empty shelves are offered by name instead of standing empty.
+    assert.equal(
+      await $(".orders")
+        .getByText(/Unplaced|Banter/)
+        .count(),
+      0,
+    );
+    await $(".orders button").filter({ hasText: "More" }).click();
+    await p.screenshot({ path: "target/more.png" });
+    await choose("Unplaced");
     await click("Add unplaced page");
     await choose("Define page kind");
     await $(".kind-form input[name=name]").fill("Field notebook");
@@ -1560,12 +1576,34 @@ async function ui() {
     await saved();
     const moved = await titles();
     assert.equal(moved[moved.indexOf("Words") - 1], "Meet " + people[1].title);
+    // Threads only make room for a reveal when a beat happens in it.
+    await tab("Threads");
+    assert.equal(await $(".col").filter({ hasText: "Meet " }).count(), 0);
+    await tab("Cast");
+    await outline(people[1].title);
+    await $(".ln").getByText("After “The boathouse”").first().waitFor();
+    await tab("Storyboard");
+    // Conditions open from a right-click, and take facts only the game knows.
+    await $(".rail .r").filter({ hasText: "Words" }).click({ button: "right" });
+    await choose("Show only if…");
+    await $(".pop .fact summary").click();
+    await $(".pop input[name=fact]").fill("pilot");
+    await $(".pop input[name=is]").fill("safe");
+    await click("Add condition");
+    await saved();
+    assert.equal(
+      (await open()).order.find((o) => o.guard)?.guard,
+      "pilot=safe",
+    );
+    await choose("Always show");
+    await saved();
     // Placement opens from a right-click too.
     await $(".rail .r").filter({ hasText: "Words" }).click({
       button: "right",
     });
     await choose("Placement…");
-    await $(".pop .kind-form").getByText("Level or section").waitFor();
+    await $(".pop .kind-form").getByText("Inside").waitFor();
+    assert.equal(await $(".pop [name=guard]").count(), 0);
     await p.keyboard.press("Escape");
     assert.deepEqual(errors, []);
     console.log("Browser workflows passed at desktop and phone widths");

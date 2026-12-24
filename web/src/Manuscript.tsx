@@ -39,12 +39,13 @@ import {
 } from "./model";
 import { store, useStudio } from "./store";
 import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
-import { focusAfter, focusOn, Plain } from "./Text";
+import { focusAfter, Plain } from "./Text";
 import {
   addCard,
   addPart as add,
   Conditions,
   Face,
+  fill,
   go,
   jump,
   KindMenu,
@@ -56,6 +57,7 @@ import {
   remove,
   rename,
   scenes,
+  sectionWord,
   setGuard,
   setUi,
   shift,
@@ -67,7 +69,12 @@ import {
 } from "./studio";
 import { addMenu, fresh, Passage, startComment } from "./Passage";
 import { Comic } from "./Comic";
-import { lacksPurpose, PageDetails, placementMenu } from "./Placement";
+import {
+  lacksPurpose,
+  PageDetails,
+  pageExtras,
+  placementMenu,
+} from "./Placement";
 import { Margin } from "./Comments";
 
 type Shared = {
@@ -155,7 +162,7 @@ function SceneBody({
           <Plain
             single
             value={p.title}
-            label="Scene title"
+            label="Page title"
             owner={"title-" + place.id}
             placeholder="Untitled"
             readOnly={readOnly}
@@ -169,7 +176,7 @@ function SceneBody({
               store.patch(
                 p.id,
                 (x) => ({ ...x, title }),
-                "Renamed a scene",
+                "Renamed a page",
                 p.id + "t",
               )
             }
@@ -199,7 +206,7 @@ function SceneBody({
         </span>
         <Glyph
           icon={Ellipsis}
-          tip="Scene actions"
+          tip="Page actions"
           run={(el) => cardMenu(el, place.id, readOnly, "Manuscript")}
         />
       </div>
@@ -237,7 +244,7 @@ function SceneBody({
           <Glyph
             icon={Plus}
             tip={
-              layoutOf(p.kind) === "Comic" ? "Add a panel" : "Add to this scene"
+              layoutOf(p.kind) === "Comic" ? "Add a panel" : "Add to this page"
             }
             run={(el) =>
               layoutOf(p.kind) === "Comic"
@@ -381,12 +388,15 @@ function Mission({
     </div>
   );
 }
-export function guardMenu(at: Element, place: string) {
+export function guardMenu(
+  at: Element | { x: number; y: number },
+  place: string,
+) {
   pop(
     at,
-    "When this card appears",
+    "When this page appears",
     <Conditions
-      subject="scene"
+      subject="page"
       guard={() => store.book.order.find((o) => o.id === place)?.guard || ""}
       set={(g) => setGuard(place, g)}
     />,
@@ -459,7 +469,7 @@ export function cardMenu(
   if (readOnly)
     return pop(
       at,
-      "Scene actions",
+      act ? "Section actions" : "Page actions",
       <>
         {open}
         {!act && talk}
@@ -467,7 +477,7 @@ export function cardMenu(
     );
   pop(
     at,
-    "Scene actions",
+    act ? "Section actions" : "Page actions",
     <>
       {open || (
         <Item
@@ -505,8 +515,7 @@ export function cardMenu(
           tip="Private notes on who wants what, what is in the way and what changes"
           run={() => {
             if (from === "Storyboard") jump(place);
-            setUi({ purpose: place });
-            focusOn("purpose-wants-" + p.id);
+            fill("purpose-wants-" + p.id);
           }}
         >
           Add purpose
@@ -582,7 +591,7 @@ export function cardMenu(
                           .map((target) => ({ verb: "set in", target })),
                       ],
                     }),
-                    "Changed where a scene is set",
+                    "Changed where a page is set",
                   )
                 }
               />,
@@ -592,10 +601,7 @@ export function cardMenu(
           Set in…
         </Item>
       )}
-      <Item
-        icon={GitBranch}
-        run={() => at instanceof Element && guardMenu(at, place)}
-      >
+      <Item icon={GitBranch} run={() => guardMenu(at, place)}>
         Show only if…
       </Item>
       {!act && (
@@ -607,6 +613,7 @@ export function cardMenu(
           Placement…
         </Item>
       )}
+      {!act && pageExtras(at, p, o)}
       <hr />
       {ordered(o) && (
         <>
@@ -633,7 +640,7 @@ export function cardMenu(
                   )
             }
           >
-            {act ? "Add act after" : "Add after this…"}
+            {act ? "Add " + sectionWord(o) + " after" : "Add after this…"}
           </Item>
         </>
       )}
@@ -672,10 +679,10 @@ export function cardMenu(
       {act && has ? (
         <>
           <Item icon={Trash2} run={() => remove(place, true)}>
-            Remove act, keep its scenes
+            Remove {sectionWord(o)}, keep its pages
           </Item>
           <Item icon={Trash2} bad run={() => remove(place)}>
-            Remove act and its scenes
+            Remove {sectionWord(o)} and its pages
           </Item>
         </>
       ) : (
@@ -691,7 +698,7 @@ function repeat(place: string) {
   const o = order.find((x) => x.id === place)!;
   const next = placement(o.page, o.parent, newId(o.page));
   const before = afterTree(order, place);
-  store.edit("Placed a scene again", {
+  store.edit("Placed a page again", {
     order: insert(order, [next], o.parent, before),
   });
   setUi({ place: next.id });
@@ -787,14 +794,14 @@ export function Manuscript() {
               <Plain
                 single
                 value={act.title}
-                label="Act title"
+                label={at.parent ? "Section title" : "Act title"}
                 owner={"title-" + at.id}
                 readOnly={!!edition.frozen}
                 change={(title) =>
                   store.patch(
                     act.id,
                     (x) => ({ ...x, title }),
-                    "Renamed an act",
+                    "Renamed " + act.title,
                     act.id + "t",
                   )
                 }
@@ -803,7 +810,7 @@ export function Manuscript() {
             {!edition.frozen && (
               <Glyph
                 icon={Ellipsis}
-                tip="Act actions"
+                tip={at.parent ? "Section actions" : "Act actions"}
                 run={(el) => cardMenu(el, at.id, false, "Manuscript")}
               />
             )}
@@ -820,7 +827,7 @@ export function Manuscript() {
               <button className="sub" key={o.id} onClick={() => jump(o.id)}>
                 <Icon kind={p.kind} />
                 <span>{p.title}</span>
-                <small>{all + (all === 1 ? " card" : " cards")}</small>
+                <small>{all + (all === 1 ? " page" : " pages")}</small>
                 <ChevronRight aria-hidden />
               </button>
             );
@@ -866,14 +873,14 @@ export function Manuscript() {
             >
               <Plus aria-hidden />
               {!at
-                ? "First scene"
+                ? "First page"
                 : section
-                  ? "Add scene here"
+                  ? "Add page here"
                   : at.mode === "unordered"
                     ? "Add another discovery"
                     : at.mode === "unplaced"
                       ? "Add another unplaced page"
-                      : "Add scene after this"}
+                      : "Add page after this"}
             </button>
           </div>
         )}

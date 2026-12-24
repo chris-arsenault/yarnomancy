@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   StickyNote,
+  Tags,
   Trash2,
 } from "lucide-react";
 import { api, toWire, block, page, type Page, GUIDE } from "./model";
@@ -21,7 +22,9 @@ import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
 import { Plain } from "./Text";
 import {
   addCard,
+  fill,
   getUi,
+  isReveal,
   jump,
   live,
   newEntry,
@@ -181,7 +184,7 @@ export function removeEntry(at: Element, p: Page) {
       ) : (
         used > 0 && (
           <p>
-            {used === 1 ? "1 scene mentions" : used + " scenes mention"} it. The
+            {used === 1 ? "1 page mentions" : used + " pages mention"} it. The
             writing stays as it is.
           </p>
         )
@@ -357,44 +360,47 @@ export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
   );
   const general = e.world === "general";
   return (
-    <div className="seg" role="group" aria-label="Where this applies">
-      {e.product &&
-        step(
-          "manuscript",
-          now === "manuscript",
-          "This manuscript",
-          "Only " + e.title,
-          () => setScope(p, "product=" + e.product),
+    <div className="used">
+      <span>Used in</span>
+      <div className="seg" role="group" aria-label="Where this applies">
+        {e.product &&
+          step(
+            "manuscript",
+            now === "manuscript",
+            "This manuscript",
+            "Only " + e.title,
+            () => setScope(p, "product=" + e.product),
+          )}
+        {!general &&
+          step(
+            "world",
+            now === "world",
+            "This world",
+            "Every manuscript in " + e.world_title,
+            () => setScope(p, "world=" + e.world),
+          )}
+        {step(
+          "general",
+          now === "general",
+          "Everywhere",
+          "Every manuscript in every world",
+          (el) => shareEverywhere(el, p),
         )}
-      {!general &&
-        step(
-          "world",
-          now === "world",
-          "This world",
-          "Every manuscript in " + e.world_title,
-          () => setScope(p, "world=" + e.world),
-        )}
-      {step(
-        "general",
-        now === "general",
-        "Everywhere",
-        "Every manuscript in every world",
-        (el) => shareEverywhere(el, p),
-      )}
-      <button
-        disabled={readOnly}
-        data-tip={scopeWord(p)}
-        aria-pressed={now === "several" || now === "linked"}
-        onClick={(e) =>
-          pop(e.currentTarget, "Where this applies", <Destinations p={p} />)
-        }
-      >
-        {now === "several"
-          ? p.scopes.length + " scopes…"
-          : now === "linked"
-            ? scopeWord(p) + "…"
-            : "Choose…"}
-      </button>
+        <button
+          disabled={readOnly}
+          data-tip={scopeWord(p)}
+          aria-pressed={now === "several" || now === "linked"}
+          onClick={(e) =>
+            pop(e.currentTarget, "Where this applies", <Destinations p={p} />)
+          }
+        >
+          {now === "several"
+            ? p.scopes.length + " scopes…"
+            : now === "linked"
+              ? scopeWord(p) + "…"
+              : "Choose…"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -410,6 +416,15 @@ export function entryMenu(at: Element, p: Page, readOnly: boolean) {
       >
         {p.notes ? "Notes…" : "Add notes…"}
       </Item>
+      {!readOnly && p.kind !== GUIDE && !p.profile?.aliases && (
+        <Item
+          icon={Tags}
+          tip="So lines and searches that use another name find this entry"
+          run={() => fill("aka-" + p.id)}
+        >
+          Add other names
+        </Item>
+      )}
       {e.product && (
         <Item icon={MessageSquare} run={() => startComment({ page: p.id })}>
           Comment
@@ -829,15 +844,18 @@ export function Entry({ person }: { person: boolean }) {
               change={(v) => profile("voice", v)}
             />
           )}
-          <Plain
-            single
-            className="soft aka"
-            value={p.profile?.aliases || ""}
-            label="Also known as"
-            placeholder="Other names"
-            readOnly={readOnly}
-            change={(v) => profile("aliases", v)}
-          />
+          {(p.profile?.aliases || u.filling === "aka-" + p.id) && (
+            <Plain
+              single
+              owner={"aka-" + p.id}
+              className="soft aka"
+              value={p.profile?.aliases || ""}
+              label="Also known as"
+              placeholder="Other names"
+              readOnly={readOnly}
+              change={(v) => profile("aliases", v)}
+            />
+          )}
         </div>
         <div className="rel">
           {bonds.map((l, i) => (
@@ -876,7 +894,7 @@ export function Entry({ person }: { person: boolean }) {
         <div
           className="strip"
           role="group"
-          aria-label={person ? "Lines by scene" : "Scenes that use this"}
+          aria-label={person ? "Lines by page" : "Pages that use this"}
           style={{ color: tones[p.id] || "#2b7a6b" }}
         >
           <b>Appears in</b>
@@ -935,7 +953,7 @@ export function Entry({ person }: { person: boolean }) {
             {!readOnly && (
               <Glyph
                 icon={Plus}
-                tip="Reveal something after a scene"
+                tip="Reveal something after a page"
                 run={reveal}
               />
             )}
@@ -1022,7 +1040,7 @@ export function Entry({ person }: { person: boolean }) {
                 <Glyph
                   className="hov"
                   icon={BookOpen}
-                  tip="See it in the scene"
+                  tip="See it on the page"
                   run={() => jump(place.id, b.id)}
                 />
                 <Glyph
@@ -1053,5 +1071,8 @@ export function Entry({ person }: { person: boolean }) {
 const after = (place: string) => {
   const all = scenes(store.book);
   const i = all.findIndex((s) => s.place.id === place);
-  return i > 0 ? "After " + all[i - 1].card.title : "At the start";
+  if (i < 0) return "Found as a discovery";
+  // Another reveal says nothing about where the story has got to.
+  const before = all.slice(0, i).findLast((s) => !isReveal(s.card));
+  return before ? "After “" + before.card.title + "”" : "At the start";
 };

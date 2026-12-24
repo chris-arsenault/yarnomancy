@@ -12,7 +12,8 @@ import { client } from "./query";
 import { config } from "./session";
 import { store, useStudio } from "./store";
 import { Glyph, pop, shut } from "./ui";
-import { go, jump, openEntry } from "./studio";
+import { go, jump, openEntry, outcomes, when } from "./studio";
+import { Route } from "./Read";
 
 const say = (n: number, w: string) =>
   n.toLocaleString() + " " + w + (n === 1 ? "" : "s");
@@ -20,10 +21,10 @@ const later = (n: number | null) =>
   n === null
     ? "a discovery or draft"
     : n === 0
-      ? "in this card"
+      ? "on this page"
       : n < 0
-        ? say(-n, "card") + " earlier"
-        : say(n, "card") + " later";
+        ? say(-n, "page") + " earlier"
+        : say(n, "page") + " later";
 
 // Ask the server about the edition as it stands, saving what was typed first.
 function useAnswer<T>(op: string, args: Record<string, unknown> = {}) {
@@ -197,7 +198,7 @@ export function Check() {
         {spots(data.empty)}
       </Part>
       <Part
-        title="Beats no scene shows yet"
+        title="Beats no page shows yet"
         n={data.beats_without_a_scene.length}
       >
         {data.beats_without_a_scene.map((b) => (
@@ -228,7 +229,7 @@ export function Check() {
                 ? ", answered in " + q.answered[0].title
                 : ", not answered"}
               {q.cards_open !== null &&
-                ", " + say(q.cards_open, "card") + " between"}
+                ", " + say(q.cards_open, "page") + " between"}
               .
             </small>
             {q.answered.map(
@@ -287,7 +288,7 @@ export function Check() {
                 <td>{c.optional}</td>
                 <td>
                   {c.longest_silence &&
-                    say(c.longest_silence.cards, "card") +
+                    say(c.longest_silence.cards, "page") +
                       " after " +
                       c.longest_silence.after}
                 </td>
@@ -314,7 +315,7 @@ function Readings() {
   const { book } = state!;
   const plans = book.pages.filter((p) => p.kind === "Experience");
   const [experience, select] = useState("");
-  const [route, setRoute] = useState("");
+  const [route, setRoute] = useState<string[]>([]);
   const [schedule, setSchedule] = useState<Record<string, string>>({});
   const screens =
     plans
@@ -328,7 +329,7 @@ function Readings() {
         if (screen) (encounters[screen] ??= []).push(id);
       const r = await api<{ reading: string }>("start_reading", {
         edition: state!.key,
-        ...(route.trim() ? { route: route.trim().split(/\s+/) } : {}),
+        ...(route.length ? { route } : {}),
         ...(experience ? { experience, encounters } : {}),
       });
       await client.invalidateQueries({ queryKey: ["read_readings"] });
@@ -359,14 +360,28 @@ function Readings() {
               ))}
             </select>
           </label>
-          <label>
-            Route
-            <input
-              value={route}
-              onChange={(e) => setRoute(e.target.value)}
-              placeholder="Space-separated key=value terms or leave blank for longest"
-            />
-          </label>
+          {outcomes(book).size > 0 && (
+            <div className="answers">
+              <span>Choices the reader makes</span>
+              <button
+                type="button"
+                onClick={(e) =>
+                  pop(
+                    e.currentTarget,
+                    "Choices the reader makes",
+                    <Route route={route} set={setRoute} />,
+                  )
+                }
+              >
+                {route.length ? "Change choices…" : "Choose…"}
+              </button>
+              <small>
+                {route.length
+                  ? route.map((t) => when(book, t)).join(", and ") + "."
+                  : "Follows the longest route unless you choose."}
+              </small>
+            </div>
+          )}
           {experience && (
             <details>
               <summary>

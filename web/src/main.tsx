@@ -98,7 +98,7 @@ const views: [View, string, LucideIcon, boolean][] = [
   ["Check", "Check", ListChecks, true],
   ["Guides", "Guides", ScrollText, false],
 ];
-const listName = (v: View) => (isShelf(v) ? title(v) + " list" : "Scene list");
+const listName = (v: View) => (isShelf(v) ? title(v) + " list" : "Page list");
 const title = (v: View) => views.find((x) => x[0] === v)?.[1] || v;
 
 function Account() {
@@ -224,7 +224,7 @@ function Finder() {
         className="find"
         data-first
         aria-label="Find anything"
-        placeholder="Find a scene, a line, a character or a place"
+        placeholder="Find a page, a line, a character or a place"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
@@ -396,7 +396,7 @@ function Rail() {
         shelf === "Cast"
           ? story.reduce((s, x) => s + spoken(x.card, p.id), 0)
           : story.filter((s) => uses(s.card, p.id)).length;
-      const what = shelf === "Cast" ? "line" : "scene";
+      const what = shelf === "Cast" ? "line" : "page";
       return row(
         p.id,
         p.id === now,
@@ -533,17 +533,24 @@ function Rail() {
         o.id,
         o.id === u.place,
         <Icon kind={p.kind} />,
-        (o.mode === "unordered"
-          ? "◇ "
-          : o.mode === "unplaced"
-            ? "Unplaced · "
-            : "") + p.title,
-        n > 0 && (
-          <b className="n o" aria-label={n + " open comments"}>
-            <MessageSquare aria-hidden />
-            {n}
-          </b>
-        ),
+        p.title,
+        <>
+          {o.mode && o.mode !== "ordered" && (
+            <small>
+              {o.game?.banter
+                ? "Banter"
+                : o.mode === "unordered"
+                  ? "Discovery"
+                  : "Unplaced"}
+            </small>
+          )}
+          {n > 0 && (
+            <b className="n o" aria-label={n + " open comments"}>
+              <MessageSquare aria-hidden />
+              {n}
+            </b>
+          )}
+        </>,
         () => jump(o.id),
         (at) => cardMenu(at, o.id, readOnly, "Storyboard"),
         d + inset,

@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { AudioLines, NotebookText } from "lucide-react";
 import { ordered, upload, insert, type Place, type Page } from "./model";
 import { store, catalogNow } from "./store";
 import { Plain } from "./Text";
-import { pop, shut, Recording } from "./ui";
-import { name, jump, layoutOf, useUi } from "./studio";
+import { Icon, Item, Pick, pop, shut, Recording } from "./ui";
+import { isReveal, jump, layoutOf, name, useUi } from "./studio";
 
 export function Placement({ place }: { place: Place }) {
   const { order, pages } = store.book;
@@ -20,7 +21,6 @@ export function Placement({ place }: { place: Place }) {
       className="kind-form"
       onSubmit={(e) => {
         e.preventDefault();
-        const guard = String(new FormData(e.currentTarget).get("guard")).trim();
         const val = (k: string) =>
           String(new FormData(e.currentTarget).get(k) ?? "").trim();
         const next = {
@@ -37,7 +37,6 @@ export function Placement({ place }: { place: Place }) {
           },
           mode,
           parent: mode === "unplaced" ? "" : parent,
-          guard,
         };
         const rest = order.filter((o) => o.id !== place.id);
         const moved =
@@ -60,17 +59,19 @@ export function Placement({ place }: { place: Place }) {
           value={mode}
           onChange={(e) => setMode(e.target.value as typeof mode)}
         >
-          <option value="ordered">Story order</option>
-          <option value="unordered">Discovery</option>
-          <option value="unplaced">Unplaced</option>
+          <option value="ordered">In story order</option>
+          <option value="unordered">Discovery, found by exploring</option>
+          <option value="unplaced">Unplaced, not in the story yet</option>
         </select>
       </label>
       {blocked ? (
-        <small>Move linked scenes and discoveries first.</small>
+        <small>
+          Other pages sit inside or link to this one. Move them first.
+        </small>
       ) : (
         mode !== "unplaced" && (
           <label>
-            Level or section
+            Inside
             <select value={parent} onChange={(e) => setParent(e.target.value)}>
               <option value="">
                 {mode === "ordered" ? "Top level" : "Anywhere"}
@@ -84,17 +85,6 @@ export function Placement({ place }: { place: Place }) {
           </label>
         )
       )}
-      <label>
-        Condition
-        <input
-          name="guard"
-          pattern="\s*(!?[a-zA-Z0-9_.\-]+=([a-zA-Z0-9_.\-]+)(\|!?([a-zA-Z0-9_.\-]+=)?[a-zA-Z0-9_.\-]+)*(\s+|$))*"
-          title="Use key=value, with spaces between conditions."
-          defaultValue={place.guard}
-          placeholder="Always available"
-        />
-      </label>
-      <small>Use key=value. Separate conditions with spaces.</small>
       {mode === "unordered" && (
         <>
           {store.page(place.page)?.kind === "Dialogue" && (
@@ -108,28 +98,36 @@ export function Placement({ place }: { place: Place }) {
             </label>
           )}
           <label>
-            Fixed discovery location key
+            Spot on the game map
             <input name="site" defaultValue={place.game?.site} />
+            <small>The game’s name for the one place it can be found.</small>
           </label>
         </>
       )}
       <details>
-        <summary>Game presentation</summary>
+        <summary>Game settings</summary>
+        <small>Only needed when a game plays this story.</small>
         <label>
-          After level key
+          Available after level
           <input name="after" defaultValue={place.game?.after} />
+          <small>The game’s name for a level to finish first.</small>
         </label>
 
         <label>
-          Game key
+          Name in the game’s code
           <input name="key" defaultValue={place.game?.key} />
+          <small>How the game refers to this page.</small>
         </label>
         <label>
-          Public title
-          <input name="title" defaultValue={place.game?.title} />
+          Title players see
+          <input
+            name="title"
+            defaultValue={place.game?.title}
+            placeholder={name(place)}
+          />
         </label>
         <label>
-          Location
+          Location players see
           <input name="location" defaultValue={place.game?.location} />
         </label>
       </details>
@@ -154,10 +152,8 @@ const purposeful = [
 const written = (p: Page) => Object.values(p.purpose || {}).some(Boolean);
 export const lacksPurpose = (p: Page) =>
   purposeful.includes(layoutOf(p.kind)) && !written(p);
-export const placementMenu = (
-  at: Element | { x: number; y: number },
-  place: Place,
-) => pop(at, "Page placement", <Placement place={place} />);
+export const placementMenu = (at: Spot, place: Place) =>
+  pop(at, "Page placement", <Placement place={place} />);
 // Where a page sits, when that is not simply its turn in the story.
 function whereabouts(place: Place) {
   if (ordered(place)) return "";
@@ -204,6 +200,82 @@ function ScenePurpose({ p, readOnly }: { p: Page; readOnly: boolean }) {
     </div>
   );
 }
+const setAudio = (p: Page, audio: string) =>
+  store.patch(p.id, (x) => ({ ...x, audio }), "Changed recording");
+function chooseRecording(p: Page) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "audio/mpeg,audio/wav,audio/ogg";
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    store.say("Adding recording…");
+    try {
+      setAudio(p, await upload(f, "upload_audio"));
+    } catch (x) {
+      store.say("");
+      store.fail(x);
+    }
+  };
+  input.click();
+}
+type Spot = Element | { x: number; y: number };
+function journalMenu(at: Spot, p: Page) {
+  const layout = layoutOf(p.kind);
+  const set = (subject: string) =>
+    store.patch(
+      p.id,
+      (x) => ({ ...x, subject }),
+      "Changed what a page reveals",
+    );
+  pop(
+    at,
+    "Journal entry",
+    <Pick
+      label="Whose journal entry this adds to"
+      items={store.book.library.filter(
+        (x) =>
+          !x.removed &&
+          (layout === "Dossier"
+            ? x.kind === "Character"
+            : layout !== "Lore" || x.kind !== "Character"),
+      )}
+      text={(x) => x.title}
+      row={(x) => ({ mark: <Icon kind={x.kind} />, on: x.id === p.subject })}
+      choose={(x) => set(x.id)}
+      extra={() =>
+        p.subject && <Item run={() => set("")}>Not in the journal</Item>
+      }
+    />,
+  );
+}
+// Uncommon additions wait in the page menu until they are wanted.
+export function pageExtras(at: Spot, p: Page, place: Place) {
+  const custom = !!catalogNow().formats.find((f) => f.kind === p.kind)?.fields
+    .length;
+  if (
+    !custom &&
+    ordered(place) &&
+    !["Generic", "Dossier", "Lore"].includes(layoutOf(p.kind))
+  )
+    return null;
+  return (
+    <>
+      {!p.subject && !isReveal(p) && (
+        <Item
+          icon={NotebookText}
+          tip="Reading this page adds it to a character or lore entry in the journal"
+          run={() => journalMenu(at, p)}
+        >
+          Add to the journal…
+        </Item>
+      )}
+      <Item icon={AudioLines} run={() => chooseRecording(p)}>
+        {p.audio ? "Replace recording…" : "Attach recording…"}
+      </Item>
+    </>
+  );
+}
 export function PageDetails({
   p,
   place,
@@ -213,21 +285,14 @@ export function PageDetails({
   place: Place;
   readOnly: boolean;
 }) {
-  const [error, fail] = useState("");
-  const opening = useUi((u) => u.purpose === place.id);
+  const opening = useUi((u) => u.filling === "purpose-wants-" + p.id);
   const fields =
     catalogNow().formats.find((f) => f.kind === p.kind)?.fields ?? [];
   const where = whereabouts(place);
   const purpose = written(p) || (!readOnly && opening);
-  const layout = layoutOf(p.kind);
-  const extra =
-    fields.length > 0 ||
-    where ||
-    ["Generic", "Dossier", "Lore"].includes(layout) ||
-    p.audio ||
-    p.subject;
-  const setAudio = (audio: string) =>
-    store.patch(p.id, (x) => ({ ...x, audio }), "Changed recording");
+  const about = store.book.library.find((x) => x.id === p.subject)?.title;
+  const reveal = isReveal(p);
+  const extra = fields.length > 0 || p.audio || p.subject || reveal;
   if (!where && !purpose && !extra) return null;
   return (
     <div className="page-details">
@@ -243,87 +308,55 @@ export function PageDetails({
       {purpose && <ScenePurpose p={p} readOnly={readOnly} />}
       {extra && (
         <>
-          <div className="page-fields">
-            {fields.map((label) => (
-              <label key={label}>
-                {label}
-                <input
-                  readOnly={readOnly}
-                  value={p.fields?.[label] ?? ""}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    store.patch(
-                      p.id,
-                      (x) => {
-                        const fields = { ...x.fields, [label]: value };
-                        if (!value) delete fields[label];
-                        return { ...x, fields };
-                      },
-                      "Edited " + label,
-                      p.id + "field" + label,
-                    );
-                  }}
-                />
-              </label>
-            ))}
-            <label>
-              Journal subject
-              <select
-                disabled={readOnly}
-                value={p.subject ?? ""}
-                onChange={(e) => {
-                  const subject = e.target.value;
-                  store.patch(
-                    p.id,
-                    (x) => ({ ...x, subject }),
-                    "Changed journal subject",
-                  );
-                }}
-              >
-                <option value="">None</option>
-                {store.book.library
-                  .filter(
-                    (x) =>
-                      !x.removed &&
-                      (layout === "Dossier"
-                        ? x.kind === "Character"
-                        : layout === "Lore"
-                          ? x.kind !== "Character"
-                          : true),
-                  )
-                  .map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.title}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </div>
-          {p.audio && <Recording asset={p.audio} />}
-          {!readOnly &&
-            (p.audio ? (
-              <button onClick={() => setAudio("")}>Remove recording</button>
-            ) : (
-              <label className="attach">
-                Attach recording
-                <input
-                  type="file"
-                  accept="audio/mpeg,audio/wav,audio/ogg"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    e.target.value = "";
-                    fail("");
-                    try {
-                      setAudio(await upload(f, "upload_audio"));
-                    } catch (err) {
-                      fail(String(err));
-                    }
-                  }}
-                />
-              </label>
-            ))}
-          {error && <span role="alert">{error}</span>}
+          {(reveal || p.subject) && (
+            <button
+              disabled={readOnly}
+              onClick={(e) => journalMenu(e.currentTarget, p)}
+            >
+              {reveal
+                ? about
+                  ? "Reveals " + about
+                  : "Choose what this reveals"
+                : "Adds to the journal entry for " + about}
+              {!readOnly && " ▾"}
+            </button>
+          )}
+          {fields.length > 0 && (
+            <div className="page-fields">
+              {fields.map((label) => (
+                <label key={label}>
+                  {label}
+                  <input
+                    readOnly={readOnly}
+                    value={p.fields?.[label] ?? ""}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      store.patch(
+                        p.id,
+                        (x) => {
+                          const fields = { ...x.fields, [label]: value };
+                          if (!value) delete fields[label];
+                          return { ...x, fields };
+                        },
+                        "Edited " + label,
+                        p.id + "field" + label,
+                      );
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          {p.audio && (
+            <>
+              <Recording asset={p.audio} />
+              {!readOnly && (
+                <button onClick={() => setAudio(p, "")}>
+                  Remove recording
+                </button>
+              )}
+            </>
+          )}
         </>
       )}
     </div>

@@ -34,6 +34,8 @@ import {
   Zap,
   FastForward,
   type LucideIcon,
+  Captions,
+  Scale,
 } from "lucide-react";
 import {
   newId,
@@ -60,6 +62,7 @@ import {
   alsoAfter,
   Conditions,
   dropPart,
+  fill,
   findPerson,
   jump,
   LinkMenu,
@@ -74,6 +77,7 @@ import {
   setUi,
   shiftPart,
   splitScene,
+  useFilled,
   when,
 } from "./studio";
 
@@ -95,7 +99,7 @@ export const kinds: Record<string, [string, LucideIcon, string?]> = {
   option: ["Player choice", Signpost, "o"],
   optional: ["Optional goal", ListTodo],
   outcome: ["Result", Equal],
-  slot: ["Another scene", Link2],
+  slot: ["Another page", Link2],
   screen: ["New screen", SquareSplitVertical],
   note: ["Writer’s note", StickyNote, "n"],
 };
@@ -194,7 +198,7 @@ export function KindList({
 export function addMenu(at: Element, p: Page, after = "") {
   pop(
     at,
-    "Add to this scene",
+    "Add to this page",
     <KindList
       p={p}
       choose={(k) => {
@@ -207,7 +211,7 @@ export function addMenu(at: Element, p: Page, after = "") {
                 p.id,
                 after,
                 { ...block("slot"), destination: o.id },
-                "Linked a scene",
+                "Linked a page",
               ),
             "",
             (x) => layoutOf(x.kind) !== "Mission" && x.id !== p.id,
@@ -387,6 +391,15 @@ export function partMenu(
           Show only if…
         </Item>
       )}
+      {(b.kind === "option" || b.kind === "optional") && !b.caption && (
+        <Item
+          icon={Scale}
+          tip="Shown to readers under the choice"
+          run={() => fill("caption-" + b.id)}
+        >
+          Say what is at stake
+        </Item>
+      )}
       <Item
         icon={BookMarked}
         run={() =>
@@ -417,7 +430,7 @@ export function partMenu(
       </Item>
       {single && i > 0 && (
         <Item icon={Scissors} run={() => splitScene(place.id, b.id)}>
-          Start a new scene here
+          Start a new page here
         </Item>
       )}
       <hr />
@@ -437,7 +450,7 @@ function addMenuFor(at: Element, page: Page, after: string, k: string) {
           page.id,
           after,
           { ...block("slot"), destination: o.id },
-          "Linked a scene",
+          "Linked a page",
         ),
       "",
       (x) => layoutOf(x.kind) !== "Mission" && x.id !== page.id,
@@ -622,7 +635,7 @@ function Passages({ p, part }: { p: string; part: string }) {
   return (
     <>
       <Item stay on={!b.passages.length} run={() => set([])}>
-        The whole scene
+        The whole page
       </Item>
       <hr />
       <div className="list">
@@ -724,6 +737,8 @@ export const Passage = memo(function Passage({
     });
     focusOn(parts.at(-1)!.id);
   };
+  const captionShown = useFilled("caption-" + b.id, b.caption);
+  const altShown = useFilled("alt-" + b.id, b.alt);
   let content: ReactNode;
   if (b.kind === "image")
     content = (
@@ -743,9 +758,10 @@ export const Passage = memo(function Passage({
             change={set}
           />
         )}
-        {(b.art || b.alt) && (
+        {altShown && (
           <Plain
             className="caption"
+            owner={"alt-" + b.id}
             value={b.alt}
             label="Alternative text"
             placeholder="Alternative text for screen readers"
@@ -761,16 +777,25 @@ export const Passage = memo(function Passage({
             }
           />
         )}
-        <Plain
-          className="caption"
-          value={b.caption}
-          label="Caption"
-          placeholder="Caption"
-          readOnly={readOnly}
-          change={(caption) =>
-            store.part(p.id, b.id, { caption }, "Typing a caption", b.id + "c")
-          }
-        />
+        {captionShown && (
+          <Plain
+            className="caption"
+            owner={"caption-" + b.id}
+            value={b.caption}
+            label="Caption"
+            placeholder="Caption"
+            readOnly={readOnly}
+            change={(caption) =>
+              store.part(
+                p.id,
+                b.id,
+                { caption },
+                "Typing a caption",
+                b.id + "c",
+              )
+            }
+          />
+        )}
       </figure>
     );
   else if (b.kind === "slot") {
@@ -784,7 +809,7 @@ export const Passage = memo(function Passage({
             onClick={() => src && jump(src.at.id, b.passages[0])}
           >
             {src ? <Icon kind={src.card.kind} /> : <Link2 />}
-            {src?.card.title || "Missing scene"}
+            {src?.card.title || "Missing page"}
           </button>
           {src && !readOnly && (
             <button
@@ -796,7 +821,7 @@ export const Passage = memo(function Passage({
                   " of " +
                   slotText(book!, { ...b, passages: [] }).length +
                   " lines"
-                : "Whole scene"}
+                : "Whole page"}
             </button>
           )}
         </div>
@@ -917,9 +942,10 @@ export const Passage = memo(function Passage({
           <span className="delivery">{b.direction}</span>
         )}
         {content}
-        {(b.kind === "option" || b.kind === "optional") && (
+        {(b.kind === "option" || b.kind === "optional") && captionShown && (
           <Plain
             className="caption"
+            owner={"caption-" + b.id}
             value={b.caption}
             label="What is at stake"
             placeholder="What is at stake, if readers should know"
@@ -1018,6 +1044,20 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
           run={() => pop(at, "Art brief", <Brief p={p} part={b.id} />)}
         >
           {b.kind === "panel" ? "Art brief and shot" : "Art brief"}
+        </Item>
+      )}
+      {b.kind === "image" && !b.caption && (
+        <Item icon={Captions} run={() => fill("caption-" + b.id)}>
+          Add caption
+        </Item>
+      )}
+      {b.kind === "image" && b.art && !b.alt && (
+        <Item
+          icon={Captions}
+          tip="Read aloud to people who cannot see the picture"
+          run={() => fill("alt-" + b.id)}
+        >
+          Describe for screen readers
         </Item>
       )}
       {b.art && (
@@ -1253,7 +1293,7 @@ function Leads({
                     )
                   }
                 >
-                  Lead to a scene…
+                  Lead to a page…
                 </Item>
                 <hr />
                 <h4>Value the game receives</h4>

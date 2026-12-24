@@ -26,7 +26,15 @@ import {
 import { store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
-import { jump, live, people, pickScene, scenes, setUi, useUi } from "./studio";
+import {
+  jump,
+  live,
+  people,
+  pickScene,
+  threadScenes,
+  setUi,
+  useUi,
+} from "./studio";
 import { choosePassages, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
 
@@ -50,7 +58,7 @@ export function Threads() {
   const u = useUi();
   const { book, selection: edition, findings } = state!;
   const readOnly = !!edition.frozen;
-  const story = scenes(book);
+  const story = threadScenes(book);
   const col = new Map(story.map((s, i) => [s.place.id, i]));
   const plans = book.pages
     .filter((p) => tale.includes(p.kind))
@@ -98,7 +106,7 @@ export function Threads() {
       <div className="blank">
         <h2>Follow a question through the story</h2>
         <p>
-          A thread marks each scene where the audience learns something, so long
+          A thread marks each page where the audience learns something, so long
           gaps are easy to see.
         </p>
         {!readOnly && (
@@ -187,6 +195,7 @@ export function Threads() {
         ))}
         <div className="col still" data-tip="Beats the audience never sees">
           <EyeOff aria-hidden />
+          Not shown
         </div>
         {plans.map((p) => {
           const spots = p.parts.map(position).filter((i) => i >= 0);
@@ -492,7 +501,7 @@ function Beat({
   position: (b: Block) => number;
 }) {
   const { book } = useStudio().state!;
-  const story = scenes(book);
+  const story = threadScenes(book);
   const at = position(b);
   const src = story[at];
   const i = p.parts.indexOf(b);
@@ -533,7 +542,7 @@ function Beat({
                 : gap === 0
                   ? "Right after the last beat"
                   : gap +
-                    (gap === 1 ? " scene" : " scenes") +
+                    (gap === 1 ? " page" : " pages") +
                     " since the last beat"}
         </span>
         {(p.kind === "Event" || b.cue) && (
@@ -585,7 +594,7 @@ function Beat({
                 }
               >
                 <BookOpen aria-hidden />
-                Show it in a scene…
+                Show it on a page…
               </button>
             )
           )}
@@ -680,7 +689,7 @@ function Beat({
                           )
                         }
                       >
-                        Move to another scene…
+                        Move to another page…
                       </Item>
                     )}
                     {src && (

@@ -1561,9 +1561,6 @@ div.hh[tabindex]:hover,
 .k.sub {
   background: #f3f0ee;
 }
-.rail .r.fold[aria-expanded] > svg:first-child {
-  margin-right: -4px;
-}
 .add {
   border: 1px dashed #cfc7cf;
   border-radius: 6px;
@@ -2960,8 +2957,7 @@ legend {
 .loose p {
   color: var(--soft);
 }
-.kind-form [role="alert"],
-.page-details [role="alert"] {
+.kind-form [role="alert"] {
   color: var(--bad);
 }
 .kind-form input,
@@ -3046,8 +3042,7 @@ legend {
   padding: 0 var(--s4) 0 40px;
   margin-bottom: var(--s3);
 }
-.page-details button,
-.attach {
+.page-details button {
   color: var(--acc);
   font-weight: 600;
 }
@@ -3056,20 +3051,6 @@ legend {
   grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: var(--s2);
   margin: var(--s3) 0;
-}
-.attach {
-  cursor: pointer;
-  position: relative;
-}
-.attach input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  cursor: pointer;
-}
-.attach:focus-within {
-  outline: 2px solid var(--acc);
 }
 audio {
   display: block;
@@ -3236,4 +3217,52 @@ audio {
   color: var(--soft);
   border-left: 2px solid var(--rule);
   padding-left: var(--s3);
+}
+.rail .r small {
+  flex: none;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 400;
+}
+.used {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--soft);
+  font-size: 13px;
+}
+.used > span {
+  flex: none;
+}
+.fact summary {
+  cursor: pointer;
+  padding: 6px var(--s3);
+  color: var(--soft);
+}
+.kind-form label small {
+  display: block;
+  font-weight: 400;
+}
+.answers {
+  display: grid;
+  gap: var(--s1);
+}
+.answers button {
+  justify-self: start;
+  background: none;
+  color: var(--acc);
+  padding: 0;
+}
+.kind-form details > label {
+  margin-top: var(--s3);
+}
+.orders .more-orders {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+.orders .more-orders svg {
+  width: 14px;
+  height: 14px;
 }

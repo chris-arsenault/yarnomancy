@@ -7,10 +7,13 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Compass,
   Ellipsis,
   GitBranch,
+  Inbox,
   ListChecks,
   MessageSquare,
+  MessagesSquare,
   Play,
   Plus,
   Repeat2,
@@ -32,7 +35,7 @@ import {
   type Place,
 } from "./model";
 import { store, useStudio } from "./store";
-import { Art, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
+import { Art, Ask, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { Plain } from "./Text";
 import {
   addCard,
@@ -49,6 +52,7 @@ import {
   live,
   name,
   scenes,
+  sectionWord,
   setUi,
   shift,
   speakers,
@@ -112,6 +116,76 @@ function useDrop(drop: (id: string, target: string, after: boolean) => void) {
       over === id + "<" ? " before" : over === id + ">" ? " after" : "",
   };
 }
+const shelves = ["unordered", "banter", "unplaced"] as const;
+const shelfNames = {
+  unordered: "Discoveries",
+  banter: "Banter",
+  unplaced: "Unplaced",
+};
+const onBoard = (b: Book, shelf: string) =>
+  b.order.filter((o) => (o.game?.banter ? "banter" : o.mode) === shelf).length;
+// Ways to hold pages outside story order, offered by name until they are used.
+function moreOrders(at: Element, book: Book) {
+  const about = {
+    unordered: "Optional pages the audience finds by exploring",
+    banter: "Short exchanges that play when their speakers are around",
+    unplaced: "Drafts kept out of the story until you place them",
+  };
+  pop(
+    at,
+    "More ways to arrange pages",
+    <>
+      {shelves
+        .filter((mode) => !onBoard(book, mode))
+        .map((mode) => (
+          <Item
+            key={mode}
+            tip={about[mode]}
+            icon={
+              { unordered: Compass, banter: MessagesSquare, unplaced: Inbox }[
+                mode
+              ]
+            }
+            run={() => setUi({ plan: "/" + mode })}
+          >
+            {shelfNames[mode]}
+          </Item>
+        ))}
+      <Item
+        icon={Rows3}
+        tip="The same pages, arranged screen by screen for one audience or playthrough"
+        run={() =>
+          pop(
+            at,
+            "Another order",
+            <>
+              <h4>Another order for the same pages</h4>
+              <p className="none">
+                Arrange pages screen by screen for one audience or playthrough.
+                Story order stays as it is.
+              </p>
+              <Ask
+                label="Name, such as Player view"
+                go="Create"
+                done={(title) => {
+                  const p = {
+                    ...page("Experience", title),
+                    scopes: [],
+                    parts: [block("screen", "First screen")],
+                  };
+                  store.edit("Added " + title, { pages: [p] });
+                  setUi({ plan: p.id });
+                }}
+              />
+            </>,
+          )
+        }
+      >
+        Another order…
+      </Item>
+    </>,
+  );
+}
 export function Board() {
   const { state } = useStudio();
   const { plan } = useUi();
@@ -136,25 +210,17 @@ export function Board() {
           >
             Story order
           </button>
-          {(["unordered", "banter", "unplaced"] as const).map((mode) => (
-            <button
-              key={mode}
-              aria-pressed={shelf === mode}
-              onClick={() => setUi({ plan: "/" + mode })}
-            >
-              {mode === "banter"
-                ? "Banter"
-                : mode === "unordered"
-                  ? "Discoveries"
-                  : "Unplaced"}{" "}
-              ·{" "}
-              {
-                book.order.filter(
-                  (o) => (o.game?.banter ? "banter" : o.mode) === mode,
-                ).length
-              }
-            </button>
-          ))}
+          {shelves
+            .filter((mode) => shelf === mode || onBoard(book, mode) > 0)
+            .map((mode) => (
+              <button
+                key={mode}
+                aria-pressed={shelf === mode}
+                onClick={() => setUi({ plan: "/" + mode })}
+              >
+                {shelfNames[mode]} · {onBoard(book, mode)}
+              </button>
+            ))}
           {shown && edition.frozen && (
             <ExportButton edition={state!.key} experience={shown.id} />
           )}
@@ -168,19 +234,12 @@ export function Board() {
             </button>
           ))}
           {!edition.frozen && (
-            <Glyph
-              icon={Plus}
-              tip="Arrange the same scenes for a different audience"
-              run={() => {
-                const p = {
-                  ...page("Experience", "Another order"),
-                  scopes: [],
-                  parts: [block("screen", "First screen")],
-                };
-                store.edit("Added an audience order", { pages: [p] });
-                setUi({ plan: p.id });
-              }}
-            />
+            <button
+              className="more-orders"
+              onClick={(e) => moreOrders(e.currentTarget, book)}
+            >
+              <Plus aria-hidden /> More
+            </button>
           )}
         </div>
       )}
@@ -224,19 +283,19 @@ function LoosePages({
       </h2>
       <p>
         {banter
-          ? "Short exchanges for available speakers. Edit placement to restrict when they play."
+          ? "Short exchanges for available speakers. Choose Show only if… in a page’s menu to restrict when they play."
           : discovery
-            ? "Readers can find these pages anywhere in their level or section."
+            ? "Readers can find these pages anywhere in the act or section they belong to."
             : "These pages stay out of the reader until you place them."}
       </p>
       <div>
         {discovery && (
           <select
-            aria-label="Level or section"
+            aria-label="Act or section"
             value={parent}
             onChange={(e) => select(e.target.value)}
           >
-            <option value="">All levels and sections</option>
+            <option value="">All acts and sections</option>
             {targets.map((o) => (
               <option key={o.id} value={o.id}>
                 {name(o)}
@@ -278,7 +337,7 @@ function LoosePages({
               else
                 pop(
                   at,
-                  "Choose level or section",
+                  "Choose act or section",
                   <>
                     {" "}
                     <Item run={() => choose("")}>Anywhere</Item>
@@ -399,8 +458,8 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
   if (!lanes.length)
     return (
       <div className="blank">
-        <h2>Start with a scene</h2>
-        <p>Every scene you add shows up here in story order.</p>
+        <h2>Start with a page</h2>
+        <p>Every page you add shows up here in story order.</p>
         {!readOnly && (
           <div className="start">
             {cardKinds()
@@ -532,21 +591,29 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
           </div>
         )}
         <div className="t">
-          <span data-tip={cardName(c.kind)}>
+          <span
+            data-tip={
+              c.kind === "Sequence"
+                ? sectionWord(o) === "act"
+                  ? "Act"
+                  : "Section"
+                : cardName(c.kind)
+            }
+          >
             <Icon kind={c.kind} />
           </span>
           {o.id === naming && !readOnly ? (
             <Plain
               single
               value={c.title}
-              label="Card title"
+              label="Page title"
               owner={"title-" + o.id}
               onBlur={() => setUi({ naming: "" })}
               change={(title) =>
                 store.patch(
                   c.id,
                   (x) => ({ ...x, title }),
-                  "Renamed a scene",
+                  "Renamed a page",
                   c.id + "t",
                 )
               }
@@ -564,7 +631,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         )}
         <div className="f">
           <span className="n">
-            {c.kind === "Sequence" ? say(within(book, o.id), "card") : count(c)}
+            {c.kind === "Sequence" ? say(within(book, o.id), "page") : count(c)}
           </span>
           {notes > 0 && (
             <span className="n o" data-tip={say(notes, "open comment")}>
@@ -604,7 +671,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         <Glyph
           className="menu"
           icon={Ellipsis}
-          tip="Card actions"
+          tip={c.kind === "Sequence" ? "Section actions" : "Page actions"}
           run={(el) => {
             setUi({ place: o.id });
             cardMenu(el, o.id, readOnly, "Storyboard");
@@ -621,7 +688,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
           <section
             className="lane"
             key={act?.id || "loose" + n}
-            aria-label={p?.title || "Scenes"}
+            aria-label={p?.title || "Pages"}
           >
             <div
               className={"head" + (act ? drop.mark(act.id) : "")}
@@ -651,7 +718,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                     }
                   />
                   <span className="under">
-                    <small>{say(within(book, act.id), "card")}</small>
+                    <small>{say(within(book, act.id), "page")}</small>
                     {act.guard && (
                       <GitBranch
                         aria-hidden
@@ -690,7 +757,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                   onClick={(e) =>
                     pop(
                       e.currentTarget,
-                      "Add a card",
+                      "Add a page",
                       <KindMenu
                         act
                         choose={(k) =>
@@ -761,7 +828,7 @@ function Audience({
         if (i >= 0) slots.splice(after ? i + 1 : i, 0, slot);
         return { ...g, slots };
       }),
-      "Moved a scene",
+      "Moved a page",
     );
   });
   const notes = findings.filter(
@@ -770,9 +837,9 @@ function Audience({
   const addTo = (at: Element, n: number) =>
     pop(
       at,
-      "Add a scene to this screen",
+      "Add a page to this screen",
       <Pick
-        label="Find a scene"
+        label="Find a page"
         items={scenes(book)}
         text={(x) => x.card.title}
         row={(x) => ({ mark: <Icon kind={x.card.kind} /> })}
@@ -824,7 +891,7 @@ function Audience({
         {!readOnly && (
           <Glyph
             icon={Trash2}
-            tip="Delete this order. The scenes stay."
+            tip="Delete this order. The pages stay."
             run={() => {
               setUi({ plan: "" });
               store.edit("Deleted " + p.title, { drop: [p.id] });
@@ -1011,7 +1078,7 @@ function Audience({
                     >
                       {b.passages.length
                         ? `${text.length} of ${all} lines`
-                        : "Whole scene"}
+                        : "Whole page"}
                     </button>
                     <span className="avs">
                       {speakers({ ...src.card, parts: text }).map((s) => (
@@ -1026,11 +1093,11 @@ function Audience({
                   <Glyph
                     className="menu"
                     icon={Ellipsis}
-                    tip="Card actions"
+                    tip="Page actions"
                     run={(el) =>
                       pop(
                         el,
-                        "Card actions",
+                        "Page actions",
                         <>
                           <Item
                             icon={BookOpen}
@@ -1074,7 +1141,7 @@ function Audience({
             {!readOnly && (
               <button
                 className="add"
-                aria-label={"Add a scene to screen " + (n + 1)}
+                aria-label={"Add a page to screen " + (n + 1)}
                 onClick={(e) => addTo(e.currentTarget, n)}
               >
                 <Plus aria-hidden />

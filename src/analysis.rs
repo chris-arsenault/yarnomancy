@@ -220,6 +220,20 @@ fn cards(book: &Book) -> Vec<&Place> {
         })
         .collect()
 }
+/// Journal reveals come between pages without lengthening the wait for a scene.
+fn reveals(book: &Book, o: &Place) -> bool {
+    book.page(&o.page)
+        .is_ok_and(|p| matches!(p.kind.as_str(), "Dossier" | "Lore"))
+}
+/// Cards strictly between two positions, leaving out reveals.
+fn passed(book: &Book, story: &[&Place], from: usize, to: usize) -> usize {
+    story
+        .get(from + 1..to)
+        .unwrap_or_default()
+        .iter()
+        .filter(|o| !reveals(book, o))
+        .count()
+}
 struct Effect<'a> {
     place: &'a Place,
     page: &'a Page,
@@ -313,7 +327,10 @@ pub fn follow(book: &Book, a: &Value) -> Result<Value> {
                         let inside = book.within(&e.place.id).ok()?;
                         story.iter().position(|o| inside.contains(o.id.as_str()))
                     });
-                    let later = from.zip(to).map(|(a, b)| b as i64 - a as i64);
+                    let later = from.zip(to).map(|(a, b)| {
+                        let far = passed(book, &story, a.min(b), a.max(b)) as i64 + 1;
+                        far * (b as i64 - a as i64).signum()
+                    });
                     (
                         later,
                         json!({"placement":e.place.id,"title":e.page.title,"kind":match e.part { Some(p) => p.kind(), None => e.page.kind.as_str() },
@@ -524,8 +541,8 @@ fn between(book: &Book, walk: &Walk, from: usize, to: usize) -> usize {
         .iter()
         .skip(1)
         .filter(|n| {
-            book.page(&book.order[**n].page)
-                .is_ok_and(|p| p.kind != "Sequence")
+            let o = &book.order[**n];
+            !reveals(book, o) && book.page(&o.page).is_ok_and(|p| p.kind != "Sequence")
         })
         .count()
 }
@@ -901,7 +918,7 @@ fn people(book: &Book) -> Vec<Value> {
             let optional=spots.iter().filter(|i|**i>=ordered).count();
             let away = spots[..spots.len()-optional]
                 .windows(2)
-                .map(|w| (w[1] - w[0] - 1, w[0], w[1]))
+                .map(|w| (passed(book, &story, w[0], w[1]), w[0], w[1]))
                 .max_by_key(|x| x.0)
                 .filter(|x| x.0 > 0);
             Some((
@@ -1055,6 +1072,20 @@ mod tests {
             follow(&b, &json!({"choice":"door"})).unwrap()["answers"][0]["gameplay"][0],
             "door=open"
         );
+    }
+    #[test]
+    fn reveals_do_not_lengthen_a_silence() {
+        let line = json!({"id":"l","kind":"line","speaker":"mara","body":"Hello."});
+        let mut b = story(
+            json!([{"parts":[line]},{"parts":[say("one", "")]},{"parts":[say("two", "")]},{"parts":[line]}]),
+            json!([]),
+        );
+        b.library.push(
+            serde_json::from_value(json!({"id":"mara","kind":"Character","title":"Mara"})).unwrap(),
+        );
+        assert_eq!(people(&b)[0]["longest_silence"]["cards"], 2);
+        b.pages[1].kind = "Dossier".into();
+        assert_eq!(people(&b)[0]["longest_silence"]["cards"], 1);
     }
     #[test]
     fn every_route_is_played() {

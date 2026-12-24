@@ -1,6 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { create } from "zustand";
-import { Ban, Eye, GitBranch, UserRoundPlus } from "lucide-react";
+import {
+  Ban,
+  Ellipsis,
+  Eye,
+  GitBranch,
+  Plus,
+  UserRoundPlus,
+} from "lucide-react";
 import {
   GUIDE,
   block,
@@ -69,8 +76,8 @@ type Ui = {
   drawer: boolean;
   // Runs of reveals stay folded until one of their cards is listed here.
   reveals: string[];
-  // The card whose empty purpose is being filled in.
-  purpose: string;
+  // An empty field that was asked for, such as a caption. Others stay out of sight.
+  filling: string;
   back: View;
 };
 export const useUi = create<Ui>()(() => ({
@@ -88,7 +95,7 @@ export const useUi = create<Ui>()(() => ({
   filter: "",
   drawer: false,
   reveals: [],
-  purpose: "",
+  filling: "",
   back: "Storyboard",
 }));
 export const getUi = useUi.getState;
@@ -135,7 +142,7 @@ export function restore(edition: string) {
     filter: "",
     drawer: false,
     reveals: [],
-    purpose: "",
+    filling: "",
     ...was,
     // A world opens on its own page, with its manuscripts.
     ...(at && !at.product && at.world !== "general"
@@ -149,7 +156,14 @@ export function go(view: View, change: Partial<Ui> = {}) {
   const ui = getUi();
   if (main()) scrolls.set(ui.view, main()!.scrollTop);
   const back = ui.view === "Read" || ui.view === "Compare" ? ui.back : ui.view;
-  setUi({ view, back, drawer: false, draft: undefined, ...change });
+  setUi({
+    view,
+    back,
+    drawer: false,
+    draft: undefined,
+    filling: "",
+    ...change,
+  });
   requestAnimationFrame(() => {
     if (main()) main()!.scrollTop = scrolls.get(view) || 0;
   });
@@ -184,7 +198,6 @@ export function jump(place: string, part = "", comment = "", stay = false) {
     place,
     comment,
     naming: "",
-    purpose: "",
     open: keep ? open : place,
   });
   if (!keep) scrolls.set("Manuscript", 0);
@@ -508,6 +521,24 @@ export function foldReveals(group: Place[]) {
 }
 export const showReveal = (place: string) =>
   setUi({ reveals: [...getUi().reveals, place] });
+export function fill(field: string) {
+  setUi({ filling: field });
+  focusOn(field);
+}
+// An empty field shows once it is asked for.
+export const useFilled = (field: string, value: string) =>
+  useUi((u) => u.filling === field) || !!value;
+// Reveals get a column only when a beat happens in one.
+export function threadScenes(b: Book) {
+  const used = new Set(
+    b.pages.flatMap((p) =>
+      p.parts.map((x) => x.kind === "beat" && x.destination),
+    ),
+  );
+  return scenes(b).filter((s) => !isReveal(s.card) || used.has(s.place.id));
+}
+export const sectionWord = (o: { parent: string }) =>
+  o.parent ? "section" : "act";
 export function cardKinds(current?: Page) {
   return catalogNow()
     .formats.filter(
@@ -584,18 +615,20 @@ export function addCard(
   change: Partial<Page> = {},
 ) {
   const b = store.book;
+  const at = b.order.find((o) => o.id === where.after);
+  const parent = at ? at.parent : where.parent || "";
   const p = {
     ...page(
       kind,
-      kind === "Sequence" ? "New act" : "New " + cardName(kind).toLowerCase(),
+      kind === "Sequence"
+        ? "New " + sectionWord({ parent })
+        : "New " + cardName(kind).toLowerCase(),
       kind === "Sequence" ? "act" : cardName(kind),
     ),
     parts: starter(kind),
     scopes: [],
     ...change,
   };
-  const at = b.order.find((o) => o.id === where.after);
-  const parent = at ? at.parent : where.parent || "";
   const o = {
     ...placement(p.id, parent),
     mode: where.mode ?? at?.mode ?? "ordered",
@@ -630,6 +663,17 @@ export function KindMenu({
 }) {
   const [defining, define] = useState(false);
   const [filter, search] = useState("");
+  const [all, showAll] = useState(false);
+  // Kinds made for other manuscripts wait behind a click or a search.
+  const used = new Set(store.book.pages.map((p) => p.kind));
+  const elsewhere = (k: string) => {
+    const f = catalogNow().formats.find((x) => x.kind === k);
+    return !!f && f.kind !== f.layout && !used.has(k);
+  };
+  const matching = cardKinds(current).filter((k) =>
+    cardName(k).toLowerCase().includes(filter.toLowerCase()),
+  );
+  const listed = matching.filter((k) => all || filter || !elsewhere(k));
   if (defining) return <DefineKind choose={choose} />;
   const row = (k: string) => (
     <Item
@@ -651,14 +695,20 @@ export function KindMenu({
         value={filter}
         onChange={(e) => search(e.target.value)}
       />
-      {!current && (
-        <Item stay run={() => define(true)}>
-          Define page kind…
+      {listed.map(row)}
+      {listed.length < matching.length && (
+        <Item stay icon={Ellipsis} run={() => showAll(true)}>
+          Kinds from other manuscripts ({matching.length - listed.length})
         </Item>
       )}
-      {cardKinds(current)
-        .filter((k) => cardName(k).toLowerCase().includes(filter.toLowerCase()))
-        .map(row)}
+      {!current && (
+        <>
+          <hr />
+          <Item stay icon={Plus} run={() => define(true)}>
+            Define page kind…
+          </Item>
+        </>
+      )}
       {act && (
         <>
           <hr />
@@ -748,7 +798,7 @@ export function shift(place: string, by: number) {
     order: move(order, place, next.id, by > 0 ? first?.id : undefined),
   });
 }
-export const name = (o: Place) => store.page(o.page)?.title || "card";
+export const name = (o: Place) => store.page(o.page)?.title || "Untitled";
 export function remove(place: string, keepScenes = false) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
@@ -767,7 +817,7 @@ export function remove(place: string, keepScenes = false) {
   store.edit(label, { order: next });
 }
 export function setGuard(place: string, guard: string) {
-  store.edit("Changed when a card appears", {
+  store.edit("Changed when a page appears", {
     order: store.book.order.map((o) => (o.id === place ? { ...o, guard } : o)),
   });
 }
@@ -987,7 +1037,7 @@ export function Conditions({
       <div className="list">
         {!groups.length && (
           <p className="none">
-            Add a player choice to the story first. Its options appear here.
+            No choices yet. Add a player choice and its options appear here.
           </p>
         )}
         {groups.map(([key, g]) => {
@@ -1053,6 +1103,14 @@ export function Conditions({
           </section>
         ))}
       </div>
+      <hr />
+      <GameFact
+        add={(key, value) => {
+          const had = asked(now, key) || { not: false, values: [] };
+          const term = key + "=" + value;
+          set(ask(now, key, [...new Set([...had.values, term])], had.not));
+        }}
+      />
       {!!now && (
         <>
           <hr />
@@ -1062,6 +1120,45 @@ export function Conditions({
         </>
       )}
     </>
+  );
+}
+// Something only the game knows, which no choice in the story sets.
+function GameFact({ add }: { add: (key: string, value: string) => void }) {
+  return (
+    <details className="fact">
+      <summary>Something the game reports…</summary>
+      <form
+        className="kind-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          add(String(data.get("fact")).trim(), String(data.get("is")).trim());
+          e.currentTarget.reset();
+        }}
+      >
+        <label>
+          Name
+          <input
+            name="fact"
+            required
+            pattern="\s*[a-zA-Z0-9_.\-]+\s*"
+            title="Letters, numbers, dots and dashes"
+            placeholder="pilot"
+          />
+        </label>
+        <label>
+          Is
+          <input
+            name="is"
+            required
+            pattern="\s*[a-zA-Z0-9_.\-]+\s*"
+            title="Letters, numbers, dots and dashes"
+            placeholder="safe"
+          />
+        </label>
+        <button>Add condition</button>
+      </form>
+    </details>
   );
 }
 export function LinkMenu({

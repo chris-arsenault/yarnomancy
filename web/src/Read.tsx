@@ -235,7 +235,7 @@ export function Read() {
           !reading.isPending && (
             <p>
               {reading.error?.message ||
-                "There is nothing to read yet. Write a scene first."}
+                "There is nothing to read yet. Write a page first."}
             </p>
           )
         )}
@@ -406,7 +406,7 @@ export function Read() {
     </div>
   );
 }
-function Route({
+export function Route({
   route,
   set,
 }: {
