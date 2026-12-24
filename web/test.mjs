@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { lastLight } from "./fixtures/lastLight.mjs";
 const child = spawn("target/debug/yarnomancy", [], {
   env: {
     PORT: "0",
@@ -413,7 +414,10 @@ async function ui() {
     await click("Restore");
     await $(".ov").getByText("Pier").waitFor();
     await dropSolo();
-    await $(".sample").click();
+    // Only what people wrote is offered. The story below is a test fixture.
+    assert.equal(await $(".welcome button").count(), 2);
+    await lastLight(p, (name, args) => call("/api/" + name, args));
+    await p.reload();
     await $(".k").first().waitFor();
     assert.equal(await $(".k").count(), 6);
     for (const v of ["Storyboard", "Pages", "Cast", "Lore", "Threads"]) {

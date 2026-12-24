@@ -8,7 +8,7 @@ Install Rust with edition 2024 support, Node 24 with pnpm 10.29.3, Make and Dock
 
 This starts a passwordless PostgreSQL 16 instance on loopback port 55427 with a named Docker volume. The server binds to the private IPv4 address selected by the default route on Linux. Supply `BIND_ADDR` to choose a specific local address. The development server allows edits from anyone who can reach it, so use a trusted LAN. It creates the tables, serves the built app and stores local images in PostgreSQL. Stop the service with Ctrl+C and run `make stop` to stop PostgreSQL while retaining your drafts. For UI development, leave the service running and run `pnpm run dev` from `web` for Vite on port 26005. Use the same `BIND_ADDR` and `PORT` in both processes if overriding the API address.
 
-Name a world and the first manuscript that takes place in it, or choose **The Last Light** to add an editable illustrated example. The example uses original artwork rendered locally. It exercises a dialogue scene, a comic page, a mission and a choice with two different follow-up passages.
+Name a world, and the first manuscript that takes place in it if you have one in mind. A new studio is empty. Every world, manuscript and guide is content in the database.
 
 ## Worlds, manuscripts and versions
 

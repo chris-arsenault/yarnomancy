@@ -66,7 +66,6 @@ import {
   useUi,
   type View,
 } from "./studio";
-import { example, printScene } from "./example";
 import { Board } from "./Board";
 import { cardMenu, Manuscript } from "./Manuscript";
 import { addEntry, Entry } from "./Entry";
@@ -848,7 +847,6 @@ function App() {
   const { state, loading, error } = useStudio();
   const cat = useCatalog();
   const [auth, setAuth] = useState(false);
-  const [busy, setBusy] = useState(false);
   const u = useUi();
   const e = state?.edition.id;
   if (u.view === "Manuscript") left = u.place;
@@ -909,30 +907,6 @@ function App() {
           </p>
           <Begin />
           <GoneWorlds />
-          <button
-            className="sample"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await store.open(await example());
-              } catch (x) {
-                store.fail(x);
-              }
-              setBusy(false);
-            }}
-          >
-            <img
-              alt=""
-              ref={(el) => {
-                if (el && !el.src) el.src = printScene(0).toDataURL();
-              }}
-            />
-            <span>
-              <b>The Last Light</b>
-              {busy ? "Opening…" : "Look around a sample"}
-            </span>
-          </button>
           {error && <p role="alert">{error}</p>}
         </div>
       ) : (

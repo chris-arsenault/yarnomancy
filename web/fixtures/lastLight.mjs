@@ -1,20 +1,16 @@
-import {
-  api,
-  block,
-  page,
-  placement,
-  upload,
-  type Page,
-  type Place,
-} from "./model";
+import { randomUUID } from "node:crypto";
 
-// Small original screen prints for the optional project. Each drawing becomes
-// editable, replaceable artwork through the same upload path as a writer's file.
-export function printScene(n: number) {
+// A story for the browser tests. It is never part of the built site.
+const id = () => randomUUID().replaceAll("-", "");
+const block = (kind, body = "") => ({ id: id(), kind, body });
+const page = (kind, title) => ({ id: id(), kind, title, parts: [], links: [] });
+
+// Runs in the browser, which draws the artwork.
+function printScene(n) {
   const canvas = document.createElement("canvas");
   canvas.width = 960;
   canvas.height = 540;
-  const c = canvas.getContext("2d")!;
+  const c = canvas.getContext("2d");
   const ink = "#182737",
     foam = "#fff0c9",
     ocean = "#305466",
@@ -32,7 +28,7 @@ export function printScene(n: number) {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  function line(color: string, w: number, ...pts: number[]) {
+  function line(color, w, ...pts) {
     c.strokeStyle = color;
     c.lineWidth = w;
     c.beginPath();
@@ -40,14 +36,14 @@ export function printScene(n: number) {
     for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
     c.stroke();
   }
-  function poly(color: string, ...pts: number[]) {
+  function poly(color, ...pts) {
     c.fillStyle = color;
     c.beginPath();
     c.moveTo(pts[0], pts[1]);
     for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
     c.fill();
   }
-  function disc(x: number, y: number, r: number, col: string) {
+  function disc(x, y, r, col) {
     c.fillStyle = col;
     c.beginPath();
     c.arc(x, y, r, 0, Math.PI * 2);
@@ -95,7 +91,7 @@ export function printScene(n: number) {
       b = rand() * 95 + 80;
     line(ink, 3, a - 14, b - 6, a, b, a + 10, b - 7);
   }
-  function tower(a: number, y: number, scale: number) {
+  function tower(a, y, scale) {
     c.save();
     c.translate(a, y);
     c.scale(scale, scale);
@@ -160,30 +156,20 @@ export function printScene(n: number) {
     img.data[i + 2] += v;
   }
   c.putImageData(img, 0, 0);
-  return canvas;
+  return canvas.toDataURL("image/jpeg", 0.87).split(",")[1];
 }
-export async function example() {
-  const art = await Promise.all(
-    Array.from({ length: 6 }, async (_, i) =>
-      upload(
-        await new Promise<Blob>((r) =>
-          printScene(i).toBlob((b) => r(b!), "image/jpeg", 0.87),
-        ),
-      ),
-    ),
-  );
-  const { world } = await api<{ world: string }>("create_world", {
-    title: "Bellwater",
-  });
-  const { edition, head, manuscript } = await api<{
-    edition: string;
-    head: number;
-    manuscript: string;
-  }>("start_manuscript", {
+export async function lastLight(browserPage, api) {
+  const art = [];
+  for (let i = 0; i < 6; i++) {
+    const base64 = await browserPage.evaluate(printScene, i);
+    art.push((await api("upload_art", { base64 })).id);
+  }
+  const { world } = await api("create_world", { title: "Bellwater" });
+  const { edition, head, manuscript } = await api("start_manuscript", {
     title: "The Last Light",
     world,
   });
-  const reference = async (p: Page) => {
+  const reference = async (p) => {
     p.scopes = [
       p.kind === "Character" ? "product=" + manuscript : "world=" + world,
     ];
@@ -263,25 +249,17 @@ export async function example() {
       { verb: "lives in", target: sound },
     ],
   });
-  const line = (speaker: string, text: string, direction = "") => ({
+  const line = (speaker, text, direction = "") => ({
     ...block("line", text),
     speaker,
     direction,
   });
-  const pages: Page[] = [],
-    order: Place[] = [];
-  function add(
-    kind: string,
-    title: string,
-    synopsis: string,
-    i: number,
-    parts: Page["parts"],
-    parent = "",
-    guard = "",
-  ) {
+  const pages = [],
+    order = [];
+  function add(kind, title, synopsis, i, parts, parent = "", guard = "") {
     const p = { ...page(kind, title), synopsis, parts, cover: art[i] || "" };
     pages.push(p);
-    const pl = { ...placement(p.id, parent), guard };
+    const pl = { id: id(), page: p.id, parent, guard };
     order.push(pl);
     return pl.id;
   }
@@ -440,7 +418,7 @@ export async function example() {
       },
     ],
   };
-  const slot = (n: number, ...ids: number[]) => ({
+  const slot = (n, ...ids) => ({
     ...block("slot"),
     destination: order[n].id,
     passages: ids.map((i) => pages[n].parts[i].id),
@@ -468,5 +446,4 @@ export async function example() {
     order,
     summary: "The flooded coast",
   });
-  return edition;
 }

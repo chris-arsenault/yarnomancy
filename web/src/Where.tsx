@@ -23,7 +23,6 @@ import { catalogQuery, worldKey } from "./query";
 import { store, useCatalog, useStudio } from "./store";
 import { Ask, Item, pop, shut } from "./ui";
 import { go, levelOf } from "./studio";
-import { example } from "./example";
 import { round } from "./Comments";
 
 const open = (id: string) => void store.open(id).catch(() => {});
@@ -161,7 +160,6 @@ export function Begin() {
         World
         <input
           className="big"
-          placeholder="Such as Bellwater"
           value={world}
           onChange={(e) => setWorld(e.target.value)}
         />
@@ -170,7 +168,6 @@ export function Begin() {
         First manuscript, if you have one in mind
         <input
           className="big"
-          placeholder="Such as The Last Light"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
@@ -300,19 +297,6 @@ function WorldMenu({ at }: { at: Element }) {
             {inside > 0 && <small>Has manuscripts</small>}
           </Item>
         </>
-      )}
-      {!cat.editions.some((x) => x.title === "The Last Light") && (
-        <Item
-          icon={BookOpen}
-          run={() =>
-            void example().then(
-              (id) => store.open(id),
-              (x) => store.fail(x),
-            )
-          }
-        >
-          Add the sample world
-        </Item>
       )}
       {gone.length > 0 && (
         <Item

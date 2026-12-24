@@ -2428,29 +2428,6 @@ legend {
   border-color: var(--acc);
   color: #fff;
 }
-.sample {
-  display: flex;
-  gap: var(--s3);
-  align-items: center;
-  width: 100%;
-  color: var(--soft);
-  border-radius: 6px;
-}
-.sample img {
-  width: 112px;
-  aspect-ratio: 16 / 9;
-  border-radius: 6px;
-  object-fit: cover;
-}
-.sample b {
-  display: block;
-  color: var(--ink);
-  font: 600 16px var(--serif);
-}
-.sample:hover b {
-  text-decoration: underline;
-}
-
 .ph {
   display: none;
 }
