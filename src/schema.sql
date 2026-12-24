@@ -51,8 +51,3 @@ CREATE TABLE IF NOT EXISTS response (
 );
 CREATE INDEX IF NOT EXISTS findings_by_edition ON finding(edition);
 CREATE INDEX IF NOT EXISTS responses_by_finding ON response(finding,id);
-CREATE TABLE IF NOT EXISTS discussion (
- id bigserial PRIMARY KEY, edition text REFERENCES edition, revision bigint REFERENCES revision,
- placement text NOT NULL, mode text NOT NULL, route text[] NOT NULL,
- question text NOT NULL, answer text NOT NULL, author text NOT NULL, created timestamptz NOT NULL DEFAULT now()
-);

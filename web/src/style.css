@@ -732,27 +732,7 @@ nav .active {
 .reviews {
   margin-top: 24px;
 }
-.seg {
-  display: flex;
-  padding: 3px;
-  border-radius: 8px;
-  background: #f3f1f4;
-}
-.seg button {
-  font-size: 13px;
-  flex: 1;
-  padding: 7px 2px;
-  white-space: nowrap;
-}
-.seg button.active {
-  background: white;
-  box-shadow: 0 1px 4px #20172b1c;
-}
-.seg svg.lucide {
-  width: 14px;
-}
-.thread,
-.answer {
+.thread {
   margin: 16px 0 0;
   padding: 16px 0;
   border-top: 1px solid var(--rule);
@@ -764,8 +744,7 @@ nav .active {
   border-radius: 8px;
   padding: 20px;
 }
-.reply,
-.answer strong {
+.reply {
   margin: 10px 0;
   display: block;
 }

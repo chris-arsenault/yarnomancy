@@ -2,26 +2,12 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
-
-const reviews = [];
-const provider = createServer(async (req, res) => {
-  let raw = "";
-  for await (const b of req) raw += b;
-  reviews.push(JSON.parse(raw).messages[1].content);
-  res.setHeader("content-type", "application/json");
-  res.end(
-    JSON.stringify({ choices: [{ message: { content: "I heard a bell." } }] }),
-  );
-});
-provider.listen(0, "127.0.0.1");
-await once(provider, "listening");
 const child = spawn("target/debug/yarnomancy", [], {
   env: {
     PORT: "0",
     DATABASE_URL:
       "postgres://postgres@127.0.0.1:" + process.env.PG_TEST_PORT + "/postgres",
-    REVIEW_ENDPOINT: "http://127.0.0.1:" + provider.address().port,
+    BIND_ADDR: process.env.TEST_BIND_ADDR || "127.0.0.1",
   },
   stdio: ["ignore", "pipe", "inherit"],
 });
@@ -51,7 +37,6 @@ async function tool(name, args = {}, error = false) {
   return error ? v.content[0].text : JSON.parse(v.content[0].text);
 }
 async function editorial() {
-  reviews.length = 0;
   assert((await rpc("initialize", {})).capabilities.tools);
   const { tools } = await rpc("tools/list", {});
   assert.equal(
@@ -161,18 +146,34 @@ async function editorial() {
   const firstReader = await tool("read_experience", { edition, placement });
   assert.equal(firstReader[0].passages[1].speaker, "Captain Sara");
   assert.doesNotMatch(JSON.stringify(firstReader), /secret|spoiler/i);
-  for (const mode of ["editorial", "first", "manuscript", "continuity"])
-    await tool("ask_editor", {
-      ...context(),
-      placement,
-      mode,
-      question: "What happened?",
-    });
-  assert.match(reviews[0][0].text, /secret notes/);
-  assert.doesNotMatch(reviews[1][0].text, /secret|spoiler/i);
-  assert.match(reviews[1][0].text, /I heard a bell/);
-  assert.doesNotMatch(reviews[2][0].text, /secret identity/);
-  assert.match(reviews[3][0].text, /secret identity/);
+  const manuscript = await tool("read_edition", {
+    edition,
+    view: "manuscript",
+  });
+  assert.equal(manuscript.book.library[0].title, "Captain Sara");
+  assert.doesNotMatch(
+    JSON.stringify(manuscript),
+    /secret identity|secret ending|secret notes/i,
+  );
+  const continuity = await tool("read_edition", {
+    edition,
+    view: "continuity",
+  });
+  assert.equal(continuity.book.library[0].notes, "secret identity");
+  assert.doesNotMatch(
+    JSON.stringify(continuity),
+    /secret ending|secret notes/i,
+  );
+  const full = await tool("read_edition", { edition, view: "editorial" });
+  assert.match(JSON.stringify(full), /secret notes/);
+  assert.match(JSON.stringify(full), /secret ending/);
+  assert.deepEqual(full, await tool("read_edition", { edition }));
+  assert.equal("discussion" in full, false);
+  assert(!tools.some((t) => t.name === "ask_editor"));
+  assert.match(
+    await tool("ask_editor", { edition }, true),
+    /Unknown operation/,
+  );
   const malformed = [{ ...first.order[0], parent: placement }];
   assert.match(
     await tool("arrange_storyboard", { ...context(), order: malformed }, true),
@@ -226,15 +227,42 @@ async function ui() {
     await click("Read");
     await click("Next");
     await $(".panel img").first().waitFor();
-    await $('textarea[placeholder="Discuss the writing…"]').fill(
-      "What do you see?",
+    assert.equal(await p.getByText("Ask editor").count(), 0);
+    const { editions } = await tool("studio");
+    const edition = editions[0].id;
+    const board = await tool("read_storyboard", { edition });
+    const comic = board.pages.find((x) => x.kind === "Comic");
+    const placement = board.order.find((o) => o.page === comic.id).id;
+    const reading = await tool("read_experience", { edition, placement });
+    assert.deepEqual(
+      reading,
+      await tool("read_experience", { edition, placement }),
     );
-    await $(".reviews button.primary").click();
-    await $(".answer").waitFor();
-    assert.equal(reviews.at(-1).length, 5);
+    const panels = reading.at(-1).passages;
+    assert.equal(panels.length, 4);
+    for (const panel of panels) {
+      const art = await rpc("tools/call", {
+        name: "read_art",
+        arguments: { id: panel.art, crop: [0, 0, 50, 50] },
+      });
+      assert.equal(art.content[0].type, "image");
+      assert.equal(art.content[0].mimeType, "image/jpeg");
+    }
     assert.doesNotMatch(
-      reviews.at(-1)[0].text,
-      /Which channel|What happened|minute hand catches/,
+      JSON.stringify(reading),
+      /Which channel|minute hand catches|Let her hesitate/,
+    );
+    await $('textarea[placeholder="Comment on this card"]').fill(
+      "Show the bell in panel four.",
+    );
+    await click("Comment");
+    await $(".reply").waitFor();
+    assert(
+      (await tool("read_review_findings", { edition })).some(
+        (f) =>
+          f.placement === placement &&
+          f.replies[0].body === "Show the bell in panel four.",
+      ),
     );
     for (let i = 0; i < 3; i++) await click("Next");
     await click("Follow the buoys");
@@ -320,5 +348,4 @@ try {
 } finally {
   if (browser) await browser.close();
   child.kill();
-  provider.close();
 }

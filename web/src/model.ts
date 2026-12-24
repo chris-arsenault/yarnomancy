@@ -59,20 +59,11 @@ export type Finding = {
     addressed: number | null;
   }[];
 };
-export type Discussion = {
-  placement: string;
-  mode: string;
-  question: string;
-  answer: string;
-  route: string[];
-  revision: number;
-};
 export type State = {
   edition: Edition;
   book: Book;
   at: number;
   findings: Finding[];
-  discussion: Discussion[];
 };
 export type Revision = {
   id: number;
@@ -83,7 +74,11 @@ export type Revision = {
 };
 export type Args = Record<string, unknown>;
 export type Command = (name: string, args: Args) => Promise<boolean>;
-export const id = () => crypto.randomUUID();
+// getRandomValues also works over HTTP on a private LAN.
+export const id = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
 export const block = (kind: string, body = ""): Block => ({
   id: id(),
   kind,

@@ -96,7 +96,10 @@ with (
         assert [r["statusCode"] for r in results] == [200, 401, 200, 200], results
         assert "Yarnomancy" in body(results[0])
         assert "Dialogue" in json.loads(body(results[2]))["cards"]
-        assert json.loads(body(results[3]))["result"]["tools"]
+        catalog = json.loads(body(results[3]))["result"]["tools"]
+        names = {tool["name"] for tool in catalog}
+        assert {"read_experience", "read_edition", "comment_on_story"} <= names
+        assert "ask_editor" not in names
         print(
             "Packaged Lambda served the UI, enforced authentication and handled API and MCP requests"
         )

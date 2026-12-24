@@ -13,8 +13,13 @@ server:
 db:
 	docker compose up --wait -d db
 
+# Resolve the LAN interface locally without sending traffic.
+BIND_ADDR ?= $(shell ip -4 route get 192.0.2.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($$i=="src") print $$(i+1)}')
+PORT ?= 26004
+
 dev: db web server
-	DATABASE_URL=postgres://postgres@127.0.0.1:55427/yarnomancy target/debug/yarnomancy
+	@echo "Yarnomancy on http://$(or $(BIND_ADDR),127.0.0.1):$(PORT)"
+	BIND_ADDR=$(or $(BIND_ADDR),127.0.0.1) PORT=$(PORT) DATABASE_URL=postgres://postgres@127.0.0.1:55427/yarnomancy target/debug/yarnomancy
 
 stop:
 	docker compose down

@@ -1,12 +1,12 @@
 # Yarnomancy
 
-A writing studio for illustrated and interactive stories. Arrange scenes on a storyboard, write the exchanges in context, read a route and discuss revisions with other writers or a review model. The React workbench and MCP clients use the same Rust service and PostgreSQL records.
+A writing studio for illustrated and interactive stories. Arrange scenes on a storyboard, write the exchanges in context, read a route and discuss revisions with writers and reviewers in your chat client. The React workbench and MCP clients use the same Rust service and PostgreSQL records.
 
 ## Run locally
 
-Install Rust with edition 2024 support, Node 24 with npm, Make and Docker Compose. From the repository root, run `make dev`. Open [the studio](http://127.0.0.1:4180) or connect a Streamable HTTP MCP client to `http://127.0.0.1:4180/mcp`.
+Install Rust with edition 2024 support, Node 24 with npm, Make and Docker Compose. From the repository root, run `make dev`. Open the printed LAN URL on Sulion port 26004. Connect a Streamable HTTP MCP client to the same URL with `/mcp` appended.
 
-This starts a passwordless PostgreSQL 16 instance on loopback port 55427 with a named Docker volume. The server listens on loopback port 4180, creates the tables, serves the built app and stores local images in PostgreSQL. Use a trusted development machine. Stop the service with Ctrl+C and run `make stop` to stop PostgreSQL while retaining your drafts. For UI development, leave the service running and run `npm run dev` from `web`.
+This starts a passwordless PostgreSQL 16 instance on loopback port 55427 with a named Docker volume. The server binds to the private IPv4 address selected by the default route on Linux. Supply `BIND_ADDR` to choose a specific local address. The development server allows edits from anyone who can reach it, so use a trusted LAN. It creates the tables, serves the built app and stores local images in PostgreSQL. Stop the service with Ctrl+C and run `make stop` to stop PostgreSQL while retaining your drafts. For UI development, leave the service running and run `npm run dev` from `web` for Vite on port 26005. Use the same `BIND_ADDR` and `PORT` in both processes if overriding the API address.
 
 Create a product, or choose **The Last Light** to add an editable illustrated example. The example uses original artwork rendered locally. It exercises a dialogue scene, a comic page, a mission and a choice with two different follow-up passages.
 
@@ -22,18 +22,18 @@ Create a product, or choose **The Last Light** to add an editable illustrated ex
 
 The editor stores unsaved card drafts in session storage. After a conflicting save, reload and reopen the same editor to recover the local draft. Compare it with the current writing before saving. The selected writer name supplies attribution within the shared studio.
 
-## Review AI
+## Review from chat
 
-**Ask editor** sends the requested context to the configured inference provider on submission. For a local OpenAI-compatible server set `REVIEW_ENDPOINT` to the full chat completions URL and `REVIEW_MODEL` to its model name. The endpoint can be passwordless. If it needs a bearer key, supply `REVIEW_API_KEY` through the environment. With no endpoint the service uses Amazon Bedrock's Anthropic Messages request format and the model ID in [review.rs](src/review.rs), overridable via `REVIEW_MODEL`.
+Yarnomancy serves deterministic reading views and stores feedback. The chat client conducts the review. The studio makes no model calls and needs no model credentials.
 
-| Mode | What the service supplies |
+| MCP request | Material returned |
 | --- | --- |
-| First-time reader | Audience passages through the selected placement on this route, speaker names and rendered crops, excluding later material and private notes |
-| Manuscript | Full storyboard, writing, speaker names and the selected card's illustrations |
-| Continuity | Manuscript with the scoped library |
-| Editorial | Full working context including notes and findings |
+| `read_experience` | Audience passages through a placement on one route, speaker names, art IDs and crops |
+| `read_edition` with `view=manuscript` | Ordered placements, writing and character names |
+| `read_edition` with `view=continuity` | The manuscript and scoped library |
+| `read_edition` with `view=editorial` (default) | Full working context, notes and findings |
 
-Each request includes up to eight previous exchanges matching the same edition revision, placement, mode and route. The model receives at most 20 images in one request. Longer illustrated readings return a limit error. Answers can become comments for a writer to act on. First-reader filtering applies to the model context. The authenticated editorial client still has access to the whole work.
+Call `read_art` with the returned art ID and crop to inspect an individual panel. Use `comment_on_story` to record a finding from chat. The workbench shows it alongside human comments. Reading views limit the context returned by that request. An authorized client can still request other views.
 
 ## Agent authoring
 
@@ -43,11 +43,11 @@ Start with `studio`, then `read_storyboard` and `prepare_scene`. Discover tool a
 
 - `make check` builds the app, runs Rust tests, exercises a disposable PostgreSQL instance and runs the browser and MCP tests, formatting and Clippy. Install Chromium once with `cd web && npx playwright install chromium` after installing npm dependencies, or set `CHROMIUM` to an existing executable.
 - `make lambda` uses Cargo Lambda, Zig and unzip to package the Linux bootstrap and built UI at `target/lambda/yarnomancy/bootstrap.zip`.
-- `make test-lambda` also runs the archive against a local Lambda Runtime API with Python 3. The tests use an isolated database and a recording inference endpoint. They need no cloud account.
+- `make test-lambda` also runs the archive against a local Lambda Runtime API with Python 3. The tests use an isolated database. They need no cloud account.
 
 ## Hosting
 
-The same binary handles Lambda HTTP events. Use the packaged bootstrap with a matching Linux architecture and a proxy integration that forwards the root page, static assets, API, artwork and MCP routes. Provide PostgreSQL connectivity and a private S3 bucket. The function needs permission to put and get objects there and to invoke the configured model if using Bedrock.
+The same binary handles Lambda HTTP events. Use the packaged bootstrap with a matching Linux architecture and a proxy integration that forwards the root page, static assets, API, artwork and MCP routes. Provide PostgreSQL connectivity and a private S3 bucket. The function needs permission to put and get objects there.
 
 Set `DATABASE_URL`, `ASSET_BUCKET` and `STUDIO_TOKEN` in the Lambda environment. Supply secret values through the deployment environment. In a Sulion terminal use `with-cred --` for secret-backed commands. Other installations can inject ordinary environment variables. The browser requests the studio token and keeps it in session storage. MCP clients send it as a bearer token. Use HTTPS. This is one shared trust boundary. Every authorized client can edit every product, and library scopes govern discovery only.
 

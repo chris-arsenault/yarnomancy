@@ -311,7 +311,6 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     [quote, setQuote] = useState(""),
     [popup, setPopup] = useState(""),
     [editor, setEditor] = useState<Page>(),
-    [mode, setMode] = useState(""),
     [side, setSide] = useState(false),
     [nav, setNav] = useState(false),
     [fold, setFold] = useState<string[]>([]),
@@ -421,7 +420,6 @@ function Studio({ cat, data, save, fail, busy }: Props) {
     if (t === reading) {
       setPart("");
       setQuote("");
-      setMode("first");
       if (routeOrder[0]) choose(routeOrder[0]);
     }
     if (t === "Manuscript" && current) jump(current, part, region);
@@ -438,11 +436,8 @@ function Studio({ cat, data, save, fail, busy }: Props) {
         p,
         part,
         quote,
-        route,
         save,
         history: openHistory,
-        mode,
-        setMode,
       }}
     />
   );

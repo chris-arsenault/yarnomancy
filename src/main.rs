@@ -14,7 +14,7 @@ use axum::{
 use model::*;
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions, query};
-use std::{env, sync::Arc};
+use std::{env, net::Ipv4Addr, sync::Arc};
 use store::*;
 use subtle::ConstantTimeEq;
 use tower_http::services::ServeDir;
@@ -23,8 +23,7 @@ struct App {
     pool: PgPool,
     token: Option<String>,
     art: Option<(aws_sdk_s3::Client, String)>,
-    ai: tokio::sync::OnceCell<aws_sdk_bedrockruntime::Client>,
-    http: reqwest::Client,
+    bind: Ipv4Addr,
 }
 type Shared = Arc<App>;
 
@@ -37,12 +36,16 @@ async fn run(app: &App, name: &str, a: &Value, client: &str) -> Result<Value> {
     if name == "upload_art" {
         return review::upload(app, a).await;
     }
-    if name == "ask_editor" {
-        return review::ask(app, a, author).await;
-    }
     if name == "read_art" {
         use base64::{Engine, prelude::BASE64_STANDARD};
-        let (mime, data) = review::asset(app, required(a, "id")?).await?;
+        let (mut mime, mut data) = review::asset(app, required(a, "id")?).await?;
+        if let Some(crop) = a.get("crop") {
+            let crop: Vec<i32> = serde_json::from_value(crop.clone())?;
+            if !crop.is_empty() {
+                data = review::crop_image(&data, &crop)?;
+                mime = "image/jpeg".into();
+            }
+        }
         return Ok(json!({"mime":mime,"base64":BASE64_STANDARD.encode(data)}));
     }
     let mut db = app.pool.begin().await?;
@@ -122,7 +125,7 @@ async fn run(app: &App, name: &str, a: &Value, client: &str) -> Result<Value> {
                 }
                 "read_edition" | "read_storyboard" | "prepare_scene" | "read_experience" => {
                     let at = num(a, "at");
-                    let b = book(&mut db, &e, at).await?;
+                    let mut b = book(&mut db, &e, at).await?;
                     match name {
                         "read_experience" => json!(review::reading(&b, a)?),
                         "read_storyboard" => {
@@ -155,10 +158,31 @@ async fn run(app: &App, name: &str, a: &Value, client: &str) -> Result<Value> {
                             json!({"edition":e,"page":page,"context":nearby,"references":refs,"findings":comments})
                         }
                         _ => {
+                            let view = s(a, "view");
+                            ensure!(
+                                matches!(view, "" | "editorial" | "manuscript" | "continuity"),
+                                "Choose manuscript, continuity or editorial"
+                            );
+                            let editorial = matches!(view, "" | "editorial");
+                            if !editorial {
+                                for page in &mut b.pages {
+                                    page.notes.clear();
+                                    page.synopsis.clear();
+                                    page.parts.retain(|part| part.kind != "note");
+                                }
+                            }
                             let mut v = json!({"edition":e,"book":b,"at":if at==0{e.head}else{at}});
-                            if at == 0 {
+                            if view == "manuscript" {
+                                v["book"]["library"] = json!(
+                                    b.library
+                                        .iter()
+                                        .filter(|p| p.kind == "Character")
+                                        .map(|p| json!({"id":p.id,"title":p.title}))
+                                        .collect::<Vec<_>>()
+                                );
+                            }
+                            if editorial && at == 0 {
                                 v["findings"] = json!(review::findings(&mut db, &e).await?);
-                                v["discussion"]=json!(list(&mut db,"SELECT to_json(d) FROM discussion d WHERE edition=$1 ORDER BY id",&e.id).await?);
                             }
                             v
                         }
@@ -209,7 +233,10 @@ async fn check(State(app): State<Shared>, req: Request, next: Next) -> Response 
             .get(header::HOST)
             .and_then(|h| h.to_str().ok())
             .unwrap_or("");
-        if !matches!(host.split(':').next(), Some("localhost" | "127.0.0.1")) {
+        let name = host.split(':').next().unwrap_or_default();
+        if !(name.parse::<Ipv4Addr>() == Ok(app.bind)
+            || app.bind.is_loopback() && name == "localhost")
+        {
             return StatusCode::FORBIDDEN.into_response();
         }
     }
@@ -243,14 +270,18 @@ async fn main() -> Result<()> {
         ensure!(!lambda, "Lambda requires ASSET_BUCKET");
         None
     };
+    let bind: Ipv4Addr = env::var("BIND_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse()?;
+    ensure!(
+        bind.is_loopback() || bind.is_private(),
+        "Bind to a private LAN or loopback address"
+    );
     let state = Arc::new(App {
         pool,
         token,
         art,
-        ai: Default::default(),
-        http: reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(90))
-            .build()?,
+        bind,
     });
     let router = Router::new()
         .route("/api/{op}", post(api))
@@ -265,8 +296,10 @@ async fn main() -> Result<()> {
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     } else {
-        let port = env::var("PORT").unwrap_or_else(|_| "4180".into());
-        let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await?;
+        let port: u16 = env::var("PORT")
+            .unwrap_or_else(|_| "26004".into())
+            .parse()?;
+        let listener = tokio::net::TcpListener::bind((bind, port)).await?;
         println!("Yarnomancy http://{}", listener.local_addr()?);
         axum::serve(listener, router).await?;
     }

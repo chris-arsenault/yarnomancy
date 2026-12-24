@@ -17,8 +17,8 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_edition",
-        "Read the manuscript, ordered placements, applicable library, discussions and review threads. Supply at for a historical revision.",
-        "!edition at",
+        "Choose a view: manuscript for writing and cast, continuity to add scoped references, editorial (default) for notes and findings. Supply at for a historical revision.",
+        "!edition at view",
     ),
     (
         "prepare_scene",
@@ -28,7 +28,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "read_experience",
         "Read only audience material through this placement, using key=value choices in route.",
-        "!edition !placement route",
+        "!edition !placement route at",
     ),
     (
         "write_card",
@@ -68,8 +68,8 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_art",
-        "Retrieve the actual artwork by asset ID.",
-        "!id",
+        "Retrieve artwork by asset ID. Supply the passage crop to see just that panel.",
+        "!id crop",
     ),
     (
         "read_review_findings",
@@ -85,11 +85,6 @@ const TOOLS: &[(&str, &str, &str)] = &[
         "reply_to_finding",
         "Reply with status open, ready, resolved or rejected. Addressed is the revision that fixed it.",
         "!edition !finding !last !body !status addressed",
-    ),
-    (
-        "ask_editor",
-        "Discuss a passage in first, manuscript, continuity or editorial mode with the configured model. Sends material to that provider.",
-        "!edition !expected !placement !question !mode route",
     ),
     (
         "read_history",
@@ -110,6 +105,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
 fn schema(k: &str) -> Value {
     match k {
         "expected" | "last" | "addressed" | "at" | "version" => json!({"type":"integer"}),
+        "view" => json!({"type":"string","enum":["manuscript","continuity","editorial"]}),
         "preview" => json!({"type":"boolean"}),
         "context" | "refs" | "scopes" | "route" => {
             json!({"type":"array","items":{"type":"string"}})

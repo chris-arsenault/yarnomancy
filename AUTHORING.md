@@ -35,4 +35,8 @@ Preview writing operations with `preview: true`. Preview writes roll back and th
 
 ## Review the result
 
-Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. Use `read_edition` for full editorial context. Retrieve findings with `read_review_findings`. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, your explanation in `body`, status `ready` and the saved revision as `addressed`. A reviewer can resolve, reject or reopen the finding.
+Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. For a blind reading, give a fresh chat client the edition, stopping placement ID and route. Have it use only `read_experience` and `read_art` with each panel's crop. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
+
+The chat client can submit a review with `comment_on_story`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
+
+Retrieve findings with `read_review_findings`. Reply using `reply_to_finding` with the finding ID, the most recent reply ID as `last`, your explanation in `body`, status `ready` and the saved revision as `addressed`. A reviewer can resolve, reject or reopen the finding.
