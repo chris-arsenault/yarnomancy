@@ -1,0 +1,9 @@
+/target
+/web/node_modules
+/web/dist
+/.local
+.env
+*.log
+.terraform/
+*.tfstate*
+*.tfvars

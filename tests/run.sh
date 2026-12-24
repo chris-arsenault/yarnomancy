@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+db=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine)
+trap 'docker stop "$db" >/dev/null' EXIT
+for n in {1..50}; do
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
+  sleep .25
+done
+export PG_TEST_PORT=$(docker port "$db" 5432 | cut -d: -f2)
+node web/test.mjs
+if [[ "${1:-}" == "lambda" ]]; then
+  python3 tests/runtime.py
+fi

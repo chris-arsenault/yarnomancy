@@ -1,0 +1,392 @@
+use crate::model::*;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, query, query_as, query_scalar, types::Json};
+pub type Db = PgConnection;
+pub fn s<'a>(a: &'a Value, k: &str) -> &'a str {
+    a[k].as_str().unwrap_or_default()
+}
+pub fn num(a: &Value, k: &str) -> i64 {
+    a[k].as_i64().unwrap_or_default()
+}
+pub fn strings(a: &Value, k: &str) -> Result<Vec<String>> {
+    if a[k].is_null() {
+        Ok(vec![])
+    } else {
+        Ok(serde_json::from_value(a[k].clone())?)
+    }
+}
+pub fn required<'a>(a: &'a Value, k: &str) -> Result<&'a str> {
+    let v = s(a, k).trim();
+    ensure!(!v.is_empty(), "Supply {k}");
+    Ok(v)
+}
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub struct Edition {
+    pub id: String,
+    pub head: i64,
+    pub name: String,
+    pub frozen: bool,
+    pub product: String,
+    pub context: Vec<String>,
+    pub title: String,
+}
+pub async fn edition(db: &mut Db, id: &str) -> Result<Edition> {
+    query_as("SELECT e.*,p.title,p.context FROM edition e JOIN product p ON e.product=p.id WHERE e.id=$1").bind(id).fetch_optional(db).await?.context("Choose an existing edition")
+}
+pub async fn list(db: &mut Db, sql: &str, key: &str) -> Result<Vec<Value>> {
+    Ok(query_scalar::<_, Json<Value>>(sql)
+        .bind(key)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|x| x.0)
+        .collect())
+}
+pub async fn catalog(db: &mut Db) -> Result<Value> {
+    let editions:Vec<Edition>=query_as("SELECT e.*,p.title,p.context FROM edition e JOIN product p ON e.product=p.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
+    let kinds: Vec<String> = query_scalar("SELECT name FROM kind ORDER BY name")
+        .fetch_all(&mut *db)
+        .await?;
+    let relations: Vec<Json<Value>> =
+        query_scalar("SELECT to_json(r) FROM relation r ORDER BY name")
+            .fetch_all(&mut *db)
+            .await?;
+    Ok(
+        json!({"editions":editions,"kinds":kinds,"relations":relations,"cards":TYPES,"blocks":BLOCKS}),
+    )
+}
+pub async fn pages(db: &mut Db, source: &str, revision: i64) -> Result<Vec<Page>> {
+    let q=format!("SELECT to_json(t) FROM (
+ SELECT p.id,p.version,p.kind,p.title,p.synopsis,p.notes,p.scopes,coalesce(p.cover,'') AS cover,
+ coalesce((SELECT json_agg(to_json(b)) FROM (
+ SELECT id,kind,body,speaker,direction,coalesce(art,'') art,crop,caption,cue,guard,refs FROM part WHERE version=p.version AND page=p.id ORDER BY ordinal
+ ) b),'[]') AS parts,
+ coalesce((SELECT json_agg(json_build_object('verb',verb,'target',target) ORDER BY verb,target) FROM link WHERE version=p.version AND page=p.id),'[]') AS links
+ FROM page p JOIN ({source}) q ON p.id=q.page AND p.version=q.version ORDER BY p.title,p.id) t");
+    Ok(query_scalar::<_, Json<Page>>(&q)
+        .bind(revision)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|v| v.0)
+        .collect())
+}
+pub async fn library(db: &mut Db) -> Result<Vec<Page>> {
+    pages(db, "SELECT * FROM library WHERE $1::bigint=0", 0).await
+}
+pub async fn book(db: &mut Db, e: &Edition, at: i64) -> Result<Book> {
+    let rev = if at == 0 { e.head } else { at };
+    if at != 0 {
+        ensure!(
+            query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM revision WHERE edition=$1 AND id=$2)"
+            )
+            .bind(&e.id)
+            .bind(rev)
+            .fetch_one(&mut *db)
+            .await?,
+            "Revision does not belong to this edition"
+        )
+    }
+    let order =
+        query_as("SELECT id,parent,page,guard FROM placement WHERE revision=$1 ORDER BY ordinal")
+            .bind(rev)
+            .fetch_all(&mut *db)
+            .await?;
+    let pages_ = pages(
+        db,
+        "SELECT DISTINCT page,version FROM placement WHERE revision=$1",
+        rev,
+    )
+    .await?;
+    let live = at == 0 && !e.frozen;
+    let lib = if live {
+        library(db).await?
+    } else {
+        pages(
+            db,
+            "SELECT page,version FROM reference_set WHERE revision=$1",
+            rev,
+        )
+        .await?
+    };
+    let mut b = Book {
+        pages: pages_,
+        library: lib,
+        order,
+    };
+    if live {
+        b.scope(&e.product, &e.context)
+    }
+    Ok(b)
+}
+async fn revision(
+    db: &mut Db,
+    edition: &str,
+    basis: i64,
+    author: &str,
+    summary: &str,
+) -> Result<i64> {
+    Ok(query_scalar("INSERT INTO revision(edition,basis,author,summary) VALUES(NULLIF($1,''),NULLIF($2,0),$3,$4) RETURNING id")
+ .bind(edition).bind(basis).bind(author).bind(summary).fetch_one(db).await?)
+}
+async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
+    query("INSERT INTO page VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8)")
+        .bind(p.version)
+        .bind(&p.id)
+        .bind(&p.kind)
+        .bind(&p.title)
+        .bind(&p.synopsis)
+        .bind(&p.notes)
+        .bind(&p.cover)
+        .bind(&p.scopes)
+        .execute(&mut *db)
+        .await?;
+    for (i, b) in p.parts.iter().enumerate() {
+        query("INSERT INTO part VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,$11,$12,$13,$14)")
+            .bind(p.version)
+            .bind(&p.id)
+            .bind(&b.id)
+            .bind(i as i32)
+            .bind(&b.kind)
+            .bind(&b.body)
+            .bind(&b.speaker)
+            .bind(&b.direction)
+            .bind(&b.art)
+            .bind(&b.crop)
+            .bind(&b.caption)
+            .bind(&b.cue)
+            .bind(&b.guard)
+            .bind(&b.refs)
+            .execute(&mut *db)
+            .await?;
+    }
+    for l in &p.links {
+        let ok:bool=query_scalar("SELECT EXISTS(SELECT FROM relation r JOIN library a ON a.page=$3 JOIN page t ON (t.version,t.id)=(a.version,a.page) WHERE r.name=$1 AND (r.source IS NULL OR r.source=$2) AND (r.target IS NULL OR r.target=t.kind))").bind(&l.verb).bind(&p.kind).bind(&l.target).fetch_one(&mut *db).await?;
+        ensure!(ok, "Check the source and target kinds for {}", l.verb);
+        query("INSERT INTO link VALUES($1,$2,$3,$4)")
+            .bind(p.version)
+            .bind(&p.id)
+            .bind(&l.verb)
+            .bind(&l.target)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+pub async fn save_reference(db: &mut Db, a: &Value, author: &str) -> Result<Value> {
+    let mut p: Page = serde_json::from_value(a["page"].clone())?;
+    p.prepare()?;
+    let lib = library(db).await?;
+    ensure!(
+        query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM kind WHERE name=$1)")
+            .bind(&p.kind)
+            .fetch_one(&mut *db)
+            .await?,
+        "Register this library kind first"
+    );
+    let old = lib.iter().find(|x| x.id == p.id);
+    ensure!(
+        p.version == old.map_or(0, |x| x.version),
+        "Library entry changed. Reload and reconcile your draft."
+    );
+    ensure!(
+        old.is_none_or(|x| x.kind == p.kind),
+        "Create a new entry to change its kind"
+    );
+    ensure!(
+        !p.scopes.is_empty()
+            && p.scopes
+                .iter()
+                .all(|g| g == "*" || (!g.is_empty() && condition(g))),
+        "Use * or key=value scope groups"
+    );
+    for id in p.references() {
+        ensure!(lib.iter().any(|x| x.id == id), "Missing library entry {id}")
+    }
+    for b in &p.parts {
+        ensure!(
+            b.speaker.is_empty()
+                || lib
+                    .iter()
+                    .any(|x| x.id == b.speaker && x.kind == "Character"),
+            "Choose a character as speaker"
+        )
+    }
+    ensure!(
+        !query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM placement WHERE page=$1)")
+            .bind(&p.id)
+            .fetch_one(&mut *db)
+            .await?,
+        "ID already belongs to a card"
+    );
+    p.version = revision(db, "", p.version, author, &p.title).await?;
+    save_page(db, &p).await?;
+    query("INSERT INTO library VALUES($1,$2) ON CONFLICT(page) DO UPDATE SET version=excluded.version").bind(&p.id).bind(p.version).execute(db).await?;
+    Ok(json!(p))
+}
+async fn snapshot(db: &mut Db, b: &Book, id: &str, rev: i64) -> Result<()> {
+    for (i, p) in b.order.iter().enumerate() {
+        query("INSERT INTO placement VALUES($1,$2,$3,$4,$5,$6,$7)")
+            .bind(rev)
+            .bind(&p.id)
+            .bind(i as i32)
+            .bind(&p.parent)
+            .bind(&p.guard)
+            .bind(b.page(&p.page)?.version)
+            .bind(&p.page)
+            .execute(&mut *db)
+            .await?;
+    }
+    for p in &b.library {
+        query("INSERT INTO reference_set VALUES($1,$2,$3)")
+            .bind(rev)
+            .bind(&p.id)
+            .bind(p.version)
+            .execute(&mut *db)
+            .await?;
+    }
+    query("UPDATE edition SET head=$2 WHERE id=$1")
+        .bind(id)
+        .bind(rev)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+pub fn guard(e: &Edition, a: &Value) -> Result<()> {
+    ensure!(
+        num(a, "expected") == e.head,
+        "This edition changed. Reload and reconcile your draft before saving."
+    );
+    Ok(())
+}
+pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Value> {
+    let id = uid();
+    let (product, name, basis, b) = if op == "start_product" {
+        let product = uid();
+        let ctx = strings(a, "context")?;
+        ensure!(
+            ctx.iter().all(|g| condition(g)
+                && g.split_whitespace().count() == 1
+                && !g.starts_with("product=")),
+            "Context terms must be key=value"
+        );
+        query("INSERT INTO product VALUES($1,$2,$3)")
+            .bind(&product)
+            .bind(required(a, "title")?)
+            .bind(&ctx)
+            .execute(&mut *db)
+            .await?;
+        let mut b = Book {
+            library: library(db).await?,
+            ..Default::default()
+        };
+        b.scope(&product, &ctx);
+        (product, "Draft", 0, b)
+    } else {
+        let e = edition(db, required(a, "edition")?).await?;
+        guard(&e, a)?;
+        let at = num(a, "at");
+        let b = book(db, &e, at).await?;
+        (
+            e.product,
+            required(a, "name")?,
+            if at == 0 { e.head } else { at },
+            b,
+        )
+    };
+    query("INSERT INTO edition(id,product,name,frozen) VALUES($1,$2,$3,$4)")
+        .bind(&id)
+        .bind(&product)
+        .bind(name)
+        .bind(op == "freeze_milestone")
+        .execute(&mut *db)
+        .await?;
+    let rev = revision(db, &id, basis, author, name).await?;
+    snapshot(db, &b, &id, rev).await?;
+    Ok(json!({"edition":id,"head":rev,"product":product}))
+}
+pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) -> Result<Value> {
+    guard(e, a)?;
+    ensure!(!e.frozen, "Branch this milestone to edit its contents");
+    let mut b = book(db, e, 0).await?;
+    let mut changed = Vec::new();
+    if op == "revise_passage" {
+        let mut p = b.page(required(a, "page_id")?)?.clone();
+        let part: Part = serde_json::from_value(a["part"].clone())?;
+        let slot = p
+            .parts
+            .iter_mut()
+            .find(|x| x.id == part.id)
+            .context("Select an existing passage")?;
+        *slot = part;
+        changed.push(p);
+    } else if op == "arrange_storyboard" {
+        changed = serde_json::from_value(a.get("pages").cloned().unwrap_or(json!([])))?;
+        b.order = serde_json::from_value(a["order"].clone())?;
+    } else {
+        let mut p: Page = serde_json::from_value(a["page"].clone())?;
+        if let Some(source) = a["script"].as_str() {
+            ensure!(p.parts.is_empty(), "Supply parts or script");
+            p.parts = script(source, &b.library)?;
+        }
+        p.prepare()?;
+        if !b.pages.iter().any(|x| x.id == p.id) {
+            let parent = s(a, "parent");
+            let index = if parent.is_empty() {
+                b.order.len()
+            } else {
+                b.after_subtree(parent)?
+            };
+            b.order.insert(
+                index,
+                Place {
+                    id: uid(),
+                    parent: parent.into(),
+                    page: p.id.clone(),
+                    guard: s(a, "guard").into(),
+                },
+            );
+        }
+        changed.push(p);
+    }
+    let summary = if !s(a, "summary").is_empty() {
+        s(a, "summary")
+    } else {
+        changed
+            .first()
+            .map_or("Arrange storyboard", |p| p.title.as_str())
+    };
+    let rev = revision(db, &e.id, e.head, author, summary).await?;
+    let mut touched = vec![];
+    for mut p in changed {
+        p.prepare()?;
+        ensure!(
+            b.order.iter().any(|x| x.page == p.id),
+            "Place each new card on the storyboard"
+        );
+        ensure!(!touched.contains(&p.id), "Supply each card once");
+        if let Some(current) = b.pages.iter().find(|x| x.id == p.id) {
+            ensure!(
+                p.version == current.version,
+                "Card changed. Read the current version before replacing it."
+            );
+        } else {
+            ensure!(p.version == 0, "Only place cards belonging to this edition");
+        }
+        p.version = rev;
+        save_page(db, &p).await?;
+        b.pages.retain(|x| x.id != p.id);
+        touched.push(p.id.clone());
+        b.pages.push(p);
+    }
+    b.pages.retain(|p| b.order.iter().any(|x| x.page == p.id));
+    b.library = library(db).await?;
+    b.validate()?;
+    b.scope(&e.product, &e.context);
+    snapshot(db, &b, &e.id, rev).await?;
+    Ok(
+        json!({"edition":e.id,"head":rev,"pages":b.pages.iter().filter(|p|touched.contains(&p.id)).collect::<Vec<_>>(),"order":b.order}),
+    )
+}

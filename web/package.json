@@ -1,0 +1,27 @@
+{
+  "name": "yarnomancy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "format": "prettier --write src"
+  },
+  "dependencies": {
+    "react": "^19",
+    "react-dom": "^19",
+    "lucide-react": "^0.562",
+    "react-markdown": "^10",
+    "@fontsource-variable/source-sans-3": "^5",
+    "@fontsource-variable/source-serif-4": "^5"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.9",
+    "vite": "^7",
+    "prettier": "^3",
+    "playwright": "1.58.2"
+  }
+}
