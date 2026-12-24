@@ -1,5 +1,5 @@
 mod export;
-use yarnomancy::model;
+use yarnomancy::{model, naming};
 mod analysis;
 mod composition;
 mod reading;
@@ -104,6 +104,7 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
         "write_card"
             | "revise_passage"
             | "arrange_storyboard"
+            | "define_folder_type"
             | "comment_on_story"
             | "reply_to_finding"
             | "start_reading"
@@ -319,6 +320,14 @@ async fn main() -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
         }
+        if !query_scalar::<_, bool>("SELECT to_regclass('folder_type') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/010_folders.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         pool
     };
@@ -439,8 +448,8 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
             )
             .await?;
             match name {
-                "write_card" | "arrange_storyboard" | "revise_passage" => {
-                    write(db, &e, a, name).await?
+                "write_card" | "arrange_storyboard" | "revise_passage" | "define_folder_type" => {
+                    save(db, &e, a, name).await?
                 }
                 "read_character" | "read_world_entry" | "read_journal" => {
                     let b = book(db, &e).await?;

@@ -40,7 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { artwork, upload } from "./model";
-import { store } from "./store";
+import { store, useStudio } from "./store";
 
 const glyphs: Record<string, LucideIcon> = {
   Scene: Clapperboard,
@@ -73,7 +73,10 @@ const glyphs: Record<string, LucideIcon> = {
   "Writing guide": ScrollText,
 };
 export function Icon({ kind }: { kind: string }) {
-  const I = glyphs[kind] || Tag;
+  const typed = useStudio((s) =>
+    s.state?.book.types.some((t) => t.name === kind),
+  );
+  const I = glyphs[kind] || (typed ? FolderOpen : Tag);
   return <I aria-hidden />;
 }
 // What people call each card on screen.

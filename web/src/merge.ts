@@ -2,6 +2,7 @@ import {
   insert,
   keepDiscoveries,
   ordered,
+  planKinds as plans,
   setters,
   type Block,
   type Book,
@@ -135,10 +136,13 @@ export function unlink(b: Book): Page[] {
   });
 }
 // The server refuses half-made pieces. Hold them back until they have content.
-export function clean(p: Page): Page {
+export function clean(p: Page, folder: boolean): Page {
   return {
     ...p,
-    title: p.title.trim() || "Untitled",
+    // A card can be known by its section and kind. Everything else needs a name.
+    title:
+      p.title.trim() ||
+      (p.scopes.length || folder || plans.includes(p.kind) ? "Untitled" : ""),
     links: p.links.filter((l) => l.target),
     parts: p.parts.map((b) => ({
       ...b,

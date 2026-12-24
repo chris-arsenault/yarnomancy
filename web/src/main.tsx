@@ -33,6 +33,7 @@ import {
 import { config, connect, signIn, signOut } from "./session";
 import { depth, children, type Page, type Place } from "./model";
 import { catalogQuery, client, editionQuery, POLL } from "./query";
+import { isFolder } from "./folders";
 import { store, useCatalog, useStudio } from "./store";
 import {
   cardName,
@@ -46,6 +47,7 @@ import {
   Tips,
 } from "./ui";
 import {
+  nameOf,
   describeReveals,
   Face,
   foldReveals,
@@ -166,7 +168,7 @@ function Finder() {
     const cards: Hit[] = story.map(({ place, card }) => ({
       key: place.id,
       mark: <Icon kind={card.kind} />,
-      text: card.title,
+      text: nameOf(card),
       note: cardName(card.kind),
       run: () => jump(place.id),
     }));
@@ -206,7 +208,7 @@ function Finder() {
                 ),
                 text:
                   (i > 30 ? "…" : "") + text.slice(Math.max(0, i - 30), i + 70),
-                note: card.title,
+                note: nameOf(card),
                 run: () => jump(place.id, b.id),
               },
             ];
@@ -488,7 +490,7 @@ function Rail() {
       const p = book.pages.find((x) => x.id === o.page);
       if (!p) return null;
       const d = depth(book.order, o);
-      if (p.kind === "Sequence")
+      if (isFolder(book, p))
         return (
           <div
             key={o.id}
@@ -508,7 +510,7 @@ function Rail() {
             <button
               className="twist"
               aria-expanded={!fold.includes(o.id)}
-              aria-label={"Contents of " + p.title}
+              aria-label={"Contents of " + nameOf(p, book)}
               onClick={() => toggle(o.id)}
             >
               {fold.includes(o.id) ? (
@@ -524,7 +526,7 @@ function Rail() {
                 jump(o.id);
               }}
             >
-              {p.title}
+              {nameOf(p, book)}
             </button>
           </div>
         );
@@ -533,7 +535,7 @@ function Rail() {
         o.id,
         o.id === u.place,
         <Icon kind={p.kind} />,
-        p.title,
+        nameOf(p, book),
         <>
           {o.mode && o.mode !== "ordered" && (
             <small>

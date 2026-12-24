@@ -45,7 +45,7 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
                 dialogue.push(json!({"part":part,"before":i.checked_sub(1).and_then(|n|card.parts.get(n)),"after":card.parts.get(i+1)}));
             }
         }
-        appearances.push(json!({"placement":place,"title":card.title,"kind":card.kind,"version":card.version,"dialogue":dialogue,
+        appearances.push(json!({"placement":place,"title":book.name(card),"kind":card.kind,"version":card.version,"dialogue":dialogue,
             "mentions":card.parts.iter().filter(|p|p.refs.iter().any(|r|r==id)).collect::<Vec<_>>(),
             "unlocks":(card.subject==id).then_some(&card.parts)}));
     }
@@ -75,7 +75,7 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
                     .order
                     .iter()
                     .filter(|o| reached.contains(o.id.as_str()))
-                    .filter_map(|o| o.game.as_ref().map(|g| &g.key))
+                    .map(|o| book.game(o).key)
                     .collect();
                 let mut available = crate::composition::discoveries(
                     book,

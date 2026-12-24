@@ -1,5 +1,5 @@
 import { GameLink } from "./Game";
-import { layoutOf } from "./studio";
+import { nameOf, layoutOf } from "./studio";
 import { memo, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -695,13 +695,7 @@ export const Passage = memo(function Passage({
   const who = library.find((x) => x.id === b.speaker);
   const [title, I] = kinds[b.kind] || [b.kind, Type];
   const set = (body: string) =>
-    store.part(
-      p.id,
-      b.id,
-      { body },
-      "Typing in " + (p.title || "Untitled"),
-      b.id,
-    );
+    store.part(p.id, b.id, { body }, "Typing in " + nameOf(p), b.id);
   const rich = !plain.includes(b.kind);
   const ending = b.guard === "result=success" || b.guard === "result=failure";
   const guard = place && b.guard && !(layoutOf(p.kind) === "Mission" && ending);
@@ -809,7 +803,7 @@ export const Passage = memo(function Passage({
             onClick={() => src && jump(src.at.id, b.passages[0])}
           >
             {src ? <Icon kind={src.card.kind} /> : <Link2 />}
-            {src?.card.title || "Missing page"}
+            {src ? nameOf(src.card) : "Missing page"}
           </button>
           {src && !readOnly && (
             <button
@@ -1253,7 +1247,7 @@ function Leads({
           }
         >
           <ArrowRight aria-hidden />
-          {card.title}
+          {nameOf(card)}
         </button>
       ))}
       {first?.id === b.id && (

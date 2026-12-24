@@ -1,4 +1,4 @@
-use crate::model::*;
+use crate::{model::*, naming};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, query, query_as, query_scalar, types::Json};
@@ -111,6 +111,12 @@ pub async fn define_page_kind(db: &mut Db, a: &Value) -> Result<Value> {
     );
     let count=query("INSERT INTO page_kind SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM page_kind WHERE lower(name)=lower($1))").bind(name).bind(base).bind(&fields).execute(&mut *db).await?;
     ensure!(count.rows_affected() == 1, "{name} is already a page kind");
+    let folder: bool =
+        query_scalar("SELECT EXISTS(SELECT FROM folder_type WHERE lower(name)=lower($1))")
+            .bind(name)
+            .fetch_one(&mut *db)
+            .await?;
+    ensure!(!folder, "{name} is already a folder type in a manuscript");
     Ok(json!({"kind":name,"layout":base,"fields":fields}))
 }
 pub async fn catalog(db: &mut Db) -> Result<Value> {
@@ -180,16 +186,72 @@ pub async fn scoped(db: &mut Db, scopes: &[String], pages: &[Page]) -> Result<Ve
     Ok(result)
 }
 async fn order(db: &mut Db, e: &Edition) -> Result<Vec<Place>> {
-    Ok(
-        query_scalar::<_, Json<Vec<Place>>>("SELECT storyboard FROM edition WHERE id=$1")
-            .bind(&e.id)
-            .fetch_one(db)
-            .await?
-            .0,
-    )
+    let rows = query_scalar::<_, Json<Place>>("SELECT jsonb_build_object('id',id,'page',page,'parent',coalesce(parent,''),
+ 'stage',coalesce(stage,''),'mode',mode,'guard',guard,'game',game) FROM placement WHERE edition=$1 ORDER BY ordinal")
+        .bind(&e.id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(|x| x.0).collect())
+}
+async fn folder_types(db: &mut Db, e: &Edition) -> Result<Vec<FolderType>> {
+    let rows = query_scalar::<_, Json<FolderType>>("SELECT jsonb_build_object('name',t.name,'fields',t.fields,'stages',
+ (SELECT jsonb_agg(jsonb_build_object('id',s.id,'display',s.display,'kinds',s.kinds,'many',s.many) ORDER BY s.ordinal)
+ FROM stage s WHERE (s.edition,s.folder_type)=(t.edition,t.name))) FROM folder_type t WHERE t.edition=$1 ORDER BY t.ordinal")
+        .bind(&e.id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(|x| x.0).collect())
+}
+// The places, and the folder types when those change. The database checks the links
+// between them when the save commits.
+async fn persist_order(db: &mut Db, edition: &str, b: &Book, types: bool) -> Result<()> {
+    query("DELETE FROM placement WHERE edition=$1")
+        .bind(edition)
+        .execute(&mut *db)
+        .await?;
+    if types {
+        query("DELETE FROM folder_type WHERE edition=$1")
+            .bind(edition)
+            .execute(&mut *db)
+            .await?;
+        query("INSERT INTO folder_type(edition,name,ordinal,fields) SELECT $1,t->>'name',n,ARRAY(SELECT jsonb_array_elements_text(t->'fields'))
+ FROM jsonb_array_elements($2) WITH ORDINALITY x(t,n)")
+            .bind(edition)
+            .bind(Json(&b.types))
+            .execute(&mut *db)
+            .await?;
+        query("INSERT INTO stage(edition,folder_type,id,ordinal,display,kinds,many)
+ SELECT $1,t->>'name',s->>'id',n,s->>'display',ARRAY(SELECT jsonb_array_elements_text(s->'kinds')),(s->>'many')::boolean
+ FROM jsonb_array_elements($2) t CROSS JOIN LATERAL jsonb_array_elements(t->'stages') WITH ORDINALITY x(s,n)")
+            .bind(edition)
+            .bind(Json(&b.types))
+            .execute(&mut *db)
+            .await?;
+    }
+    let rows: Vec<Value> = b
+        .order
+        .iter()
+        .map(|o| {
+            let mut v = json!(o);
+            v["folder_type"] = json!(b.folder_type(&o.id).map(|t| &t.name));
+            v["holder"] = json!(b.folder_type(&o.parent).map(|t| &t.name));
+            v["many"] = json!(b.stage(o).map(|s| s.many));
+            v
+        })
+        .collect();
+    query("INSERT INTO placement(edition,id,page,parent,ordinal,mode,guard,game,folder_type,holder,stage,many)
+ SELECT $1,o->>'id',o->>'page',nullif(o->>'parent',''),n,o->>'mode',o->>'guard',nullif(o->'game','null'),
+ o->>'folder_type',o->>'holder',nullif(o->>'stage',''),(o->>'many')::boolean
+ FROM jsonb_array_elements($2) WITH ORDINALITY x(o,n)")
+        .bind(edition)
+        .bind(Json(rows))
+        .execute(db)
+        .await?;
+    Ok(())
 }
 pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
     let order = order(db, e).await?;
+    let types = folder_types(db, e).await?;
     let pages = documents(db, Some(&e.id), None, &[]).await?;
     let library = if e.frozen {
         query_scalar::<_, Json<Vec<Page>>>("SELECT pinned FROM edition WHERE id=$1")
@@ -210,6 +272,7 @@ pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
         .await?
     };
     Ok(Book {
+        types,
         order,
         pages,
         library,
@@ -219,6 +282,7 @@ pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
 pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value> {
     let mut b = Book {
         order: order(db, e).await?,
+        types: folder_types(db, e).await?,
         ..Default::default()
     };
     let keep = b
@@ -226,11 +290,31 @@ pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value>
         .into_iter()
         .map(String::from)
         .collect::<HashSet<_>>();
+    let all: Vec<Json<Page>> = query_scalar(
+        "SELECT json_build_object('id',id,'kind',kind,'title',title,'subject',subject) FROM document WHERE edition=$1",
+    )
+    .bind(&e.id)
+    .fetch_all(&mut *db)
+    .await?;
+    b.pages = all.into_iter().map(|p| p.0).collect();
+    let subjects: Vec<Json<Page>> = query_scalar(
+        "SELECT json_build_object('id',id,'title',title) FROM document WHERE edition IS NULL AND id=ANY($1)",
+    )
+    .bind(b.pages.iter().map(|p| &p.subject).collect::<Vec<_>>())
+    .fetch_all(&mut *db)
+    .await?;
+    b.library = subjects.into_iter().map(|p| p.0).collect();
+    let names: HashMap<&str, String> = b.pages.iter().map(|p| (p.id.as_str(), b.name(p))).collect();
     b.order.retain(|o| keep.contains(&o.id));
-    let pages:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version,'synopsis',synopsis) FROM document WHERE edition=$1 AND id=ANY($2) ORDER BY title,id").bind(&e.id).bind(b.order.iter().map(|p|&p.page).collect::<Vec<_>>()).fetch_all(&mut *db).await?;
+    let mut pages:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version,'synopsis',synopsis) FROM document WHERE edition=$1 AND id=ANY($2) ORDER BY title,id").bind(&e.id).bind(b.order.iter().map(|p|&p.page).collect::<Vec<_>>()).fetch_all(&mut *db).await?;
     let plans:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version) FROM document WHERE edition=$1 AND kind=ANY($2) AND ($3 OR EXISTS(SELECT FROM jsonb_array_elements(parts) p WHERE p->>'destination'=ANY($4))) ORDER BY title,id")
  .bind(&e.id).bind(PLANS).bind(within.is_empty()).bind(keep.into_iter().collect::<Vec<_>>()).fetch_all(db).await?;
-    let mut v = json!({"edition":e,"pages":pages,"plans":plans});
+    for p in &mut pages {
+        p["title"] = json!(names.get(s(p, "id")));
+    }
+    let mut gaps = b.gaps();
+    gaps.retain(|id, _| b.order.iter().any(|o| o.id == *id));
+    let mut v = json!({"edition":e,"pages":pages,"plans":plans,"folder_types":b.types,"gaps":gaps});
     v[crate::order_key(within)] = json!(b.order);
     Ok(v)
 }
@@ -556,6 +640,18 @@ pub async fn write_reference(db: &mut Db, a: &Value) -> Result<Value> {
         "Supply page for one entry, or pages for several"
     );
     let one = a["pages"].is_null();
+    let mut named = a.clone();
+    let mut labels = Value::Null;
+    if a["agent"] == true {
+        let mut library = names(db, "").await?;
+        labels = naming::relabel(
+            &mut named,
+            &Book::default(),
+            &mut library,
+            &mut Names::default(),
+        )?;
+    }
+    let a = &named;
     let list = if one {
         json!([a["page"]])
     } else {
@@ -565,7 +661,7 @@ pub async fn write_reference(db: &mut Db, a: &Value) -> Result<Value> {
     let mut out = if one {
         json!(saved[0])
     } else {
-        json!({"entries":receipt(&saved)})
+        json!({"entries":receipt(&saved),"named":labels})
     };
     if !warnings.is_empty() {
         out["warnings"] = json!(warnings);
@@ -596,7 +692,7 @@ pub fn unchanged(p: &Page, seen: i64) -> Result<()> {
     ensure!(
         p.version <= seen,
         "{} changed. Read the current version before replacing it.",
-        p.title
+        p.label()
     );
     Ok(())
 }
@@ -634,12 +730,13 @@ pub async fn create(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
     }
     let id = free(&wanted, |x| known.iter().any(|k| k == x));
     let head = token(db).await?;
-    query("INSERT INTO edition(id,product,name,frozen,head,order_version,storyboard,pinned) VALUES($1,$2,$3,$4,$5,$5,$6,$7)")
- .bind(&id).bind(&product).bind(name).bind(frozen).bind(head).bind(Json(&b.order)).bind(frozen.then_some(Json(&b.library))).execute(&mut *db).await?;
+    query("INSERT INTO edition(id,product,name,frozen,head,order_version,pinned) VALUES($1,$2,$3,$4,$5,$5,$6)")
+ .bind(&id).bind(&product).bind(name).bind(frozen).bind(head).bind(frozen.then_some(Json(&b.library))).execute(&mut *db).await?;
     for p in &mut b.pages {
         p.version = head;
     }
     persist(db, Some(&id), &b.pages).await?;
+    persist_order(db, &id, &b, true).await?;
     Ok(json!({"edition":id,"head":head,"manuscript":product}))
 }
 
@@ -682,7 +779,7 @@ fn edits(
             p.parts = script(source, &b.library)?;
         }
         if p.id.is_empty() {
-            p.id = names.page(&p);
+            p.id = naming::id(b, names, &p, s(a, "parent"), s(a, "stage"));
         }
         if !p.plan() && !b.pages.iter().any(|x| x.id == p.id) {
             let parent = s(a, "parent");
@@ -703,6 +800,7 @@ fn edits(
                     // A card and its place in the story share an ID.
                     id: free(&p.id, |x| b.order.iter().any(|o| o.id == x)),
                     parent: parent.into(),
+                    stage: s(a, "stage").into(),
                     page: p.id.clone(),
                     guard: s(a, "guard").into(),
                 },
@@ -712,6 +810,73 @@ fn edits(
     }
 
     Ok(changed)
+}
+
+// A stage that takes one kind says what a new card in it is.
+fn fill_kinds(b: &Book, changed: &mut [Page]) {
+    for i in 0..changed.len() {
+        if !changed[i].kind.is_empty() {
+            continue;
+        }
+        let Some(o) = b.order.iter().find(|o| o.page == changed[i].id) else {
+            continue;
+        };
+        // The folder can be new in the same save.
+        let folder = b.order.iter().find(|x| x.id == o.parent).map(|x| &x.page);
+        let kind = changed
+            .iter()
+            .chain(&b.pages)
+            .find(|p| Some(&p.id) == folder)
+            .map(|p| &p.kind);
+        let t = b.types.iter().find(|t| Some(&t.name) == kind);
+        if let Some([only]) = t.and_then(|t| t.stage(&o.stage)).map(|s| &s.kinds[..]) {
+            changed[i].kind = only.clone();
+        }
+    }
+}
+
+/// Add, replace or remove a folder type. A change that would leave a card without a
+/// place, or in one that does not take it, is refused.
+pub async fn define_folder_type(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
+    let seen = seen(e, a)?;
+    ensure!(!e.frozen, "Branch this milestone to edit its contents");
+    ensure!(
+        e.order_version <= seen,
+        "The storyboard order changed. Read it again before changing its folders."
+    );
+    let mut b = book(db, e).await?;
+    let name = required(a, "name")?;
+    let at = b.types.iter().position(|t| t.name == name);
+    if a["remove"] == true {
+        let at = at.with_context(|| format!("There is no folder type {name}"))?;
+        let used = b.pages.iter().filter(|p| p.kind == name).count();
+        ensure!(
+            used == 0,
+            "{used} folders are a {name}. Change them to Sequence first."
+        );
+        b.types.remove(at);
+    } else {
+        let t = FolderType {
+            name: name.into(),
+            fields: strings(a, "fields")?,
+            stages: serde_json::from_value(a["stages"].clone())
+                .context("Supply stages, each with id, display and kinds")?,
+        };
+        match at {
+            Some(i) => b.types[i] = t,
+            None => b.types.push(t),
+        }
+    }
+    b.settle();
+    b.validate(&b.kinds(kinds(db).await?))?;
+    let rev = token(db).await?;
+    persist_order(db, &e.id, &b, true).await?;
+    query("UPDATE edition SET head=$2,order_version=$2 WHERE id=$1")
+        .bind(&e.id)
+        .bind(rev)
+        .execute(db)
+        .await?;
+    Ok(json!({"edition":e.id,"head":rev,"folder_types":b.types,"gaps":b.gaps()}))
 }
 
 /// Link the beats a card shows, and drop links to writing the save removed.
@@ -759,6 +924,51 @@ async fn names_for(db: &mut Db, e: &Edition, a: &Value) -> Result<Names> {
         Ok(Names::default())
     }
 }
+/// A save from an agent. The studio names what is new, and a title has to name
+/// something. People type titles a letter at a time, so the workbench is not checked.
+pub async fn write_as_agent(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
+    if op == "revise_passage" {
+        return write(db, e, a, op).await;
+    }
+    let mut a = a.clone();
+    let was = book(db, e).await?;
+    let mut library = names(db, "").await?;
+    let mut cards = names(db, &e.product).await?;
+    let named = naming::relabel(&mut a, &was, &mut library, &mut cards)?;
+    let mut out = write(db, e, &a, op).await?;
+    let e = edition(db, &e.id).await?;
+    book(db, &e).await?.check_titles(&was)?;
+    out["named"] = named;
+    Ok(out)
+}
+async fn advance(
+    db: &mut Db,
+    e: &Edition,
+    b: &Book,
+    moved: bool,
+    folders: bool,
+    rev: i64,
+) -> Result<()> {
+    if moved || folders {
+        persist_order(db, &e.id, b, false).await?;
+    }
+    query("UPDATE edition SET head=$2,order_version=CASE WHEN $3 THEN $2 ELSE order_version END WHERE id=$1")
+        .bind(&e.id)
+        .bind(rev)
+        .bind(moved)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+pub async fn save(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
+    if op == "define_folder_type" {
+        define_folder_type(db, e, a).await
+    } else if a["agent"] == true {
+        write_as_agent(db, e, a, op).await
+    } else {
+        write(db, e, a, op).await
+    }
+}
 pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Value> {
     let seen = seen(e, a)?;
     ensure!(!e.frozen, "Branch this milestone to edit its contents");
@@ -771,7 +981,8 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
     let before = b.order.clone();
     let known: HashSet<String> = b.unmet().into_iter().map(|u| u.key).collect();
     let mut names = names_for(db, e, a).await?;
-    let changed = edits(&mut b, e, a, op, seen, &mut names)?;
+    let mut changed = edits(&mut b, e, a, op, seen, &mut names)?;
+    fill_kinds(&b, &mut changed);
     let mut removed = strings(a, "remove_plans")?;
     for id in &removed {
         let plan = b
@@ -836,7 +1047,8 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
         }
     }
     let (plans, lost) = link_plans(&mut b, a, &touched, rev)?;
-    b.validate(&kinds(db).await?)?;
+    b.settle();
+    b.validate(&b.kinds(kinds(db).await?))?;
     let saved = &b.pages[b.pages.len() - touched.len()..];
     persist(db, Some(&e.id), saved).await?;
     if !plans.is_empty() {
@@ -849,20 +1061,9 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             .execute(&mut *db)
             .await?;
     }
-    if b.order != before {
-        query("UPDATE edition SET head=$2,order_version=$2,storyboard=$3 WHERE id=$1")
-            .bind(&e.id)
-            .bind(rev)
-            .bind(Json(&b.order))
-            .execute(db)
-            .await?;
-    } else {
-        query("UPDATE edition SET head=$2 WHERE id=$1")
-            .bind(&e.id)
-            .bind(rev)
-            .execute(db)
-            .await?;
-    }
+    // A folder can also change type, which its places record.
+    let folders = saved.iter().any(|p| b.folder(p));
+    advance(db, e, &b, b.order != before, folders, rev).await?;
 
     // Report conditions in what was saved, and any this save broke elsewhere.
     let placed: Vec<_> = b

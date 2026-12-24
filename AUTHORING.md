@@ -6,7 +6,7 @@ This guide is also the `read_manual` tool, whole or one section at a time with `
 
 A manuscript takes place in one world, and a world can hold many manuscripts. `studio` lists each manuscript with its ID and world.
 
-Every ID is a readable slug, such as `the-low-gate`. A new page is named from its title and a passage from its first words, unless you supply an ID. An ID stays the same when the title or the words change. A card and its place in the story share one. A second thing with the same name ends in `-2`. Each edition names its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
+Every ID is a readable slug, such as `the-low-gate`. The studio assigns it, from the title for a new page and the first words for a passage. An ID stays the same when the title or the words change. A card and its place in the story share one. A second thing with the same name ends in `-2`. Each edition names its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
 
 Every library entry says where it applies in `scopes`:
 
@@ -20,13 +20,31 @@ Reading with an `edition` returns only what applies to it, plus anything it refe
 
 Story responses omit empty fields. Send back only the fields you use.
 
-## Choose IDs and save things together
+## Name things and save them together
 
-IDs may use letters, digits, dots, dashes and underscores, up to 100 characters. Choose your own for anything new, or leave them out to have them assigned. Your own let new things refer to each other in one save, and make an import repeatable. A new item has no `version`. For an edit, send back the version you read.
+A `title` is a name of the card's own, such as `An empty boat`. Library entries, plans, acts, levels and cards outside a section need one. A card inside a level or section can go without, and is then known by its section and kind, such as `A room on land: Tutorial`. A save refuses a new title that repeats the section or another card, and a second untitled card of one kind in the same section. Combine those cards, or title each with what sets it apart. Instructions for a level fit in its Mission briefing or Mission, so they rarely need a card.
+
+The studio assigns every ID. To let new things refer to each other in one save, give each any `id` you like and use it in the order, links, speakers, beats and destinations. It is a label for that request alone. `named` in the result gives the ID each label became. A new item has no `version`. For an edit, send back the version you read.
 
 `arrange_storyboard` saves library entries in `references`, cards and plans in `pages`, and optionally a replacement `order` and plan IDs in remove_plans, all or nothing. Omit order when only the writing changes. `write_reference` takes several entries as `pages`. Order does not matter within a save, so entries can link to each other. A `preview` checks the whole request in the same way.
 
 A save returns the new `head`, each card's ID and version, the `placements` it added or changed, and `warnings` about conditions that nothing in the story can satisfy, including ones this save broke on other cards. Saving one card also lists its `passages`, with the ID each was given. After saving several, read one with `prepare_scene` for its passage IDs.
+
+## Fill the stages of a folder
+
+A manuscript can define its own kinds of folder. A Level might have the stages Opening, Mission, Debrief and Journal. `read_storyboard` returns the definitions in `folder_types` and the stages without a card in `gaps`. An empty stage is somewhere to write next, not an error. A Sequence is a plain folder, with no stages, that holds anything in any order.
+
+To fill a stage, call `write_card` with the folder in `parent` and the stage ID in `stage`. The stage decides where the card goes and which kinds it can be, so `kind` can be left out when there is only one.
+
+```json
+{"parent":"receiving-light","stage":"debrief","page":{"parts":[{"kind":"option","body":"Stay with the boats","cue":"stay=yes"}]}}
+```
+
+The card is known by its folder and stage, here `Receiving Light: Debrief`, and its ID is `receiving-light.debrief`. A stage that holds one card takes no title and refuses a second card, so edit the one that is there. Put a name the audience sees in the writing itself. A stage with `many` holds several cards, each with its own title. A Dossier or Lore card there is named after its subject.
+
+In `arrange_storyboard`, give each entry of `order` its `parent` and `stage`. The folder itself is a page whose `kind` is the folder type, with a title and any `fields` the type has.
+
+`define_folder_type` creates or replaces a type. Send all of its stages in order, each with `id`, `display`, `kinds` and optionally `many`. A stage can take another folder type, such as an Act whose one stage takes many Levels. Every folder of the type follows the change. A change that leaves a card without a stage is refused. Change a type only when asked to. Do not add a stage to make one card fit.
 
 ## Read only what you need
 
@@ -48,7 +66,7 @@ Call `prepare_scene` with `edition` and `placement` to retrieve the current writ
 
 ## Choose a page layout
 
-Call `read_page_kinds` to list layouts. Supply the exact kind to see its fields and the passages it allows. Each page has a title and kind. Each passage in parts has its own kind. Keep their IDs when editing. The workbench uses the same choices.
+Call `read_page_kinds` to list layouts. Supply the exact kind to see its fields and the passages it allows. Each page has a kind, and a title when it has a name of its own. Each passage in parts has its own kind. Keep their IDs when editing. The workbench uses the same choices.
 
 - Dialogue pairs lines with speakers and delivery directions, with action between them.
 - Interlude lays out an illustrated break with a heading, image and narrative paragraphs.
@@ -124,7 +142,7 @@ To link plan beats in the same save, add `beats` to `write_card`. Each item has 
 
 To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand names passages from their words, so a line you leave alone keeps its ID and the beats linked to it. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
 
-A save checks everything before it changes anything, and returns the same warnings as a preview. Preview a large rearrangement with `preview: true`. Nothing is saved, so the result has no `head`. IDs you supplied stay the same when you save, and assigned ones change. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
+A save checks everything before it changes anything, and returns the same warnings as a preview. Preview a large rearrangement with `preview: true`. Nothing is saved, so the result has no `head`. Until you save, the IDs in it are not reserved. If a write conflicts, retrieve the current edition and reconcile the writing before resubmitting.
 
 ## Choices, conditions and endings
 
@@ -215,7 +233,7 @@ To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. 
 
 ## Follow a thread across scenes
 
-Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Give each `beat` a stable ID and write what happens in its body. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
+Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Write what happens in the body of each `beat`. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
 
 Use `read_plans` with an optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together. When a save removes writing that a beat links to, the beat loses that link and the result has a warning. A screen source has to be relinked first, because the audience sees it.
 
@@ -259,7 +277,7 @@ For comics, set panel `span` in sixths of the page width and `height` from 1 to 
 
 ## Export a game campaign and write banter
 
-Use a Mission placement per level. Under game, give it a stable key, a public title and a location. Use the same character key on each Dossier placement for that person. Use game.after on a journal placement for the level that unlocks it. Internal titles remain editorial.
+Use a Mission placement per level. In a folder with stages, the folder is the level: its ID is the key, its title is the public title, and its `Location` field is the location. A journal card in its stages unlocks when the level is complete. Elsewhere, give the Mission a stable key, a public title and a location under game. Use the same character key on each Dossier placement for that person. Use game.after on a journal placement for the level that unlocks it. Internal titles remain editorial.
 
 On each Experience screen, set game.stage to opening, introduction, briefing, gameplay, debrief, interlude or ending. Add game.level for the five level stages. Arrange slots in the order the player should see them. Give objectives a game.key. Put game.trigger on the writing that follows an event. The game defines the event names. Declare external facts in game.inputs and mechanical consequences in game.consumes as lists of key=value terms. Use normal outcome passages for the rules. Review those links with `follow_choice` and `check_story`.
 

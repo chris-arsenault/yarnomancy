@@ -69,12 +69,11 @@ pub struct Names {
     pub parts: HashMap<String, HashSet<String>>,
 }
 impl Names {
-    pub fn page(&mut self, p: &Page) -> String {
-        let kind = slug(&p.kind, 12, "card");
-        let mut name = slug(&p.title, 12, &kind);
-        // A dossier is not the character it is about.
-        if p.scopes.is_empty() && self.entries.contains(&name) {
-            name = format!("{name}-{kind}");
+    /// A new ID for a stage of a folder. One of many adds its own name.
+    pub fn slot(&mut self, folder: &str, stage: &str, own: Option<&str>) -> String {
+        let mut name = format!("{folder}.{stage}");
+        if let Some(own) = own {
+            name = format!("{name}.{}", slug(own, 12, "card"));
         }
         let id = free(&name, |x| {
             self.entries.contains(x) || self.pages.contains(x)
@@ -82,8 +81,29 @@ impl Names {
         self.pages.insert(id.clone());
         id
     }
+    /// A new ID. An untitled card takes its section and kind.
+    pub fn name(&mut self, title: &str, kind: &str, section: &str, entry: bool) -> String {
+        let kind = slug(kind, 12, "card");
+        let mut name = slug(title, 12, &kind);
+        if title.trim().is_empty() && !section.is_empty() {
+            name = format!("{}-{kind}", slug(section, 12, "section"));
+        }
+        // A dossier is not the character it is about.
+        if !entry && self.entries.contains(&name) {
+            name = format!("{name}-{kind}");
+        }
+        let id = free(&name, |x| {
+            self.entries.contains(x) || self.pages.contains(x)
+        });
+        if entry {
+            self.entries.insert(id.clone());
+        } else {
+            self.pages.insert(id.clone());
+        }
+        id
+    }
     // Words that stay in a rewritten card keep their ID, so links to them hold.
-    fn part(&self, page: &str, p: &Part, here: &HashSet<String>) -> String {
+    pub fn part(&self, page: &str, p: &Part, here: &HashSet<String>) -> String {
         let speech = p.balloons().first().map_or("", |l| &l.body);
         let words = [&p.body, p.caption(), speech]
             .into_iter()
@@ -448,9 +468,11 @@ pub struct Purpose {
 pub struct Page {
     pub fields: BTreeMap<String, String>,
     pub audio: String,
+    /// Assigned by the studio. On something new, a label for the rest of the request to use.
     pub id: String,
     pub version: i64,
     pub kind: String,
+    /// A name of its own. Leave out for a card known by its section and kind.
     pub title: String,
     pub synopsis: String,
     pub notes: String,
@@ -491,11 +513,37 @@ pub struct Place {
     pub mode: Mode,
     pub id: String,
     pub parent: String,
+    /// Which stage of a typed folder this fills.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stage: String,
     pub page: String,
     pub guard: String,
 }
+/// One step of a typed folder, in the order the audience meets them.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    /// Part of the ID of what goes here. It stays when display changes.
+    pub id: String,
+    pub display: String,
+    /// The page kinds or folder types it takes.
+    pub kinds: Vec<String>,
+    /// Whether it holds several cards, each with a name. Otherwise it holds one, which has no title.
+    #[serde(default)]
+    pub many: bool,
+}
+/// A kind of folder that an edition uses, such as Level.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FolderType {
+    pub name: String,
+    #[serde(default)]
+    pub fields: Vec<String>,
+    pub stages: Vec<Stage>,
+}
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Book {
+    pub types: Vec<FolderType>,
     pub pages: Vec<Page>,
     pub order: Vec<Place>,
     pub library: Vec<Page>,
@@ -665,7 +713,7 @@ pub const FORMATS: &[Format] = &[
     ),
     format("Sequence", "Section containing nested placements", &[]),
 ];
-#[derive(sqlx::FromRow, Serialize)]
+#[derive(Clone, sqlx::FromRow, Serialize)]
 pub struct PageKind {
     pub name: String,
     pub layout: String,
@@ -702,7 +750,7 @@ pub fn page_kinds(kinds: &[PageKind], kind: &str) -> Result<serde_json::Value> {
     let (form, detail) = describe(kind)?;
     if form.parts.is_empty() {
         return Ok(
-            json!({"format":detail,"page_fields":"Use kind and title. Nest placements under this sequence using parent."}),
+            json!({"format":detail,"page_fields":"Use kind and title, which names the act, level or section. Nest placements under this sequence using parent. Cards inside it can go without a title."}),
         );
     }
     let settings =
@@ -717,7 +765,7 @@ pub fn page_kinds(kinds: &[PageKind], kind: &str) -> Result<serde_json::Value> {
             .is_some_and(|s| form.parts.contains(&s))
     });
     Ok(
-        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject, purpose. purpose is private and holds wants, obstacle and change. Put audience text in fields keyed by the declared labels. Keep id and version on edits.",
+        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject, purpose. purpose is private and holds wants, obstacle and change. Put audience text in fields keyed by the declared labels. title is a name of the card's own. Inside a level or section leave it out unless there is one, and the card is known by its section and kind. Put instructions a player reads during a level in its Mission briefing or Mission. Keep id and version on edits.",
  "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue.",
  "variants":schema}),
     )
@@ -859,12 +907,20 @@ impl Page {
     pub fn plan(&self) -> bool {
         PLANS.contains(&self.kind.as_str())
     }
+    /// The title, or the kind when it has none.
+    pub fn label(&self) -> &str {
+        if self.title.is_empty() {
+            &self.kind
+        } else {
+            &self.title
+        }
+    }
     pub fn unnamed(&self) -> bool {
         self.id.is_empty() || self.parts.iter().any(|p| p.id.is_empty())
     }
     pub fn prepare(&mut self, names: &mut Names) -> Result<()> {
         if self.id.is_empty() {
-            self.id = names.page(self)
+            self.id = names.name(&self.title, &self.kind, "", !self.scopes.is_empty())
         }
         ensure!(
             self.version > 0
@@ -874,14 +930,20 @@ impl Page {
             "Name {} and its passages with short readable IDs such as the-low-gate, or leave the IDs out",
             self.title
         );
-        ensure!(!self.title.trim().is_empty(), "Give {} a title", self.id);
+        self.title = self.title.trim().to_string();
+        ensure!(
+            !self.title.is_empty()
+                || !(self.plan() || self.kind == "Sequence" || !self.scopes.is_empty()),
+            "Give this {} a title",
+            self.kind
+        );
         ensure!(
             valid_id(&self.id),
             "\"{}\" is not a usable ID for {}. Use up to 100 letters, digits, dots, dashes or underscores.",
             self.id,
             self.title
         );
-        let title = self.title.clone();
+        let title = self.label().to_string();
         let mut given: HashSet<String> = self.parts.iter().map(|p| p.id.clone()).collect();
         let mut ids = HashSet::new();
         for (i, p) in self.parts.iter_mut().enumerate() {
@@ -1101,12 +1163,12 @@ impl Book {
             );
         };
         for o in &self.order {
-            let title = self.page(&o.page).map_or("", |p| p.title.as_str());
-            add(&o.id, "", &o.guard, title);
+            let title = self.page(&o.page).map_or(String::new(), |p| self.name(p));
+            add(&o.id, "", &o.guard, &title);
         }
         for p in &self.pages {
             for (i, b) in p.parts.iter().enumerate() {
-                let at = format!("Passage {} ({}) in {}", i + 1, b.kind(), p.title);
+                let at = format!("Passage {} ({}) in {}", i + 1, b.kind(), self.name(p));
                 add(&p.id, &b.id, &b.guard, &at);
             }
         }
@@ -1124,7 +1186,7 @@ impl Book {
         let [place] = places[..] else {
             bail!(
                 "{} is used in several places. Set the beat's destination in its plan instead.",
-                card.title
+                card.label()
             )
         };
         let place = place.id.clone();
@@ -1138,7 +1200,7 @@ impl Book {
                     bail!(
                         "{} passages in {} contain \"{}\". Quote words from one passage.",
                         found.len(),
-                        card.title,
+                        card.label(),
                         x.words
                     )
                 };
@@ -1295,7 +1357,7 @@ impl Book {
             }
             if p.mode != Mode::Ordered {
                 ensure!(
-                    self.page(&p.page)?.kind != "Sequence",
+                    !self.folder(self.page(&p.page)?),
                     "A section belongs in story order"
                 );
                 match p.mode {
@@ -1323,13 +1385,14 @@ impl Book {
             );
             ancestors.push(&p.id);
         }
+        self.check_stages(kinds)?;
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
             let base = layout(kinds, &p.kind);
             ensure!(
                 p.plan() || FORMATS.iter().any(|f| f.kind == base),
                 "{} has the unknown card kind \"{}\". Use one of: {}, {}. See read_page_kinds or define_page_kind for custom kinds.",
-                p.title,
+                p.label(),
                 p.kind,
                 FORMATS
                     .iter()
@@ -1341,7 +1404,7 @@ impl Book {
             ensure!(
                 !lib.contains_key(p.id.as_str()),
                 "{} uses the ID of a library entry, {}",
-                p.title,
+                p.label(),
                 p.id
             );
             for id in p.references() {
@@ -1381,7 +1444,7 @@ impl Book {
                         |l| l.speaker.is_empty() || lib[l.speaker.as_str()].kind == "Character"
                     ),
                     "A balloon in {} is spoken by an entry that is not a character",
-                    p.title
+                    p.label()
                 );
                 if let Some((_, _, learner)) = b.clue()
                     && !learner.is_empty()
@@ -1390,7 +1453,7 @@ impl Book {
                         lib[learner].kind == "Character",
                         "{} in {} is not a character, so cannot learn anything",
                         lib[learner].title,
-                        p.title
+                        p.label()
                     );
                 }
                 if !b.speaker().is_empty() {
@@ -1398,7 +1461,7 @@ impl Book {
                         lib[b.speaker()].kind == "Character",
                         "{} in {} is not a character, so cannot speak",
                         lib[b.speaker()].title,
-                        p.title
+                        p.label()
                     );
                 }
             }
@@ -1422,7 +1485,7 @@ impl Book {
                 ok,
                 "Check {} in {}. {}",
                 b.kind(),
-                page.title,
+                page.label(),
                 format
                     .map(|f| format!("{} accepts: {}", f.kind, f.parts.join(", ")))
                     .unwrap_or_else(|| {
@@ -1443,7 +1506,7 @@ impl Book {
                 ensure!(
                     b.kind() != "slot" && b.passages().is_empty(),
                     "Choose a source in {}",
-                    page.title
+                    page.label()
                 );
                 continue;
             }
@@ -1454,7 +1517,7 @@ impl Book {
             let Some(place) = self.order.iter().find(|p| p.id == b.destination()) else {
                 bail!(
                     "Relink {}: {} is not a placement on this storyboard",
-                    page.title,
+                    page.label(),
                     b.destination()
                 )
             };
@@ -1472,7 +1535,7 @@ impl Book {
                     .iter()
                     .all(|id| source.parts.iter().any(|p| &p.id == id)),
                 "Relink the selected passages in {} before removing them",
-                page.title
+                page.label()
             );
         }
         Ok(())
@@ -1542,9 +1605,7 @@ impl Book {
         };
         let mut found = vec![];
         for place in rest {
-            if place.mode != Mode::Ordered
-                || self.page(&place.page).is_ok_and(|p| p.kind == "Sequence")
-            {
+            if place.mode != Mode::Ordered || self.page(&place.page).is_ok_and(|p| self.folder(p)) {
                 continue;
             }
             let theirs = self.conditions(place);
@@ -1694,6 +1755,7 @@ mod tests {
     fn place(id: &str, parent: &str, guard: &str) -> Place {
         Place {
             game: None,
+            stage: String::new(),
             mode: Mode::Ordered,
             id: id.into(),
             page: "one".into(),

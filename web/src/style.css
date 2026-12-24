@@ -2269,6 +2269,9 @@ del {
   max-height: calc(100dvh - 16px);
   overflow: auto;
 }
+.pop:has(.folder-type, .assign) {
+  max-width: calc(100vw - 16px);
+}
 .pop:has(.wide) {
   width: 520px;
   max-width: calc(100vw - 16px);
@@ -3265,4 +3268,94 @@ audio {
 .orders .more-orders svg {
   width: 14px;
   height: 14px;
+}
+
+/* Folder types and their stages */
+.cards > span {
+  display: grid;
+}
+.sub.gap {
+  border-style: dashed;
+  color: var(--mute);
+}
+.assign label > span {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.cards .gap {
+  align-content: center;
+  gap: 6px;
+  font: 600 14px/1.25 var(--serif);
+  color: var(--mute);
+}
+.cards .gap:hover {
+  color: var(--ink);
+}
+.pop p.hint {
+  padding: var(--s2);
+  color: var(--mute);
+}
+.folder-type,
+.assign {
+  width: min(420px, calc(100vw - 32px));
+}
+.folder-type ol {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-type .line,
+.folder-type .takes {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.folder-type .line input {
+  flex: 1;
+  min-width: 0;
+}
+.folder-type .takes {
+  flex-wrap: wrap;
+  margin-top: var(--s1);
+}
+.folder-type .takes select {
+  width: auto;
+}
+.kind-form.folder-type li button {
+  padding: 0;
+  background: none;
+  color: var(--mute);
+}
+.kind-form.folder-type .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 6px;
+  background: var(--tint);
+  font-weight: 400;
+  color: var(--ink);
+}
+.folder-type .chip svg,
+.assign label svg {
+  width: 12px;
+  height: 12px;
+}
+.folder-type .many {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.folder-type .many input {
+  width: auto;
+  min-height: 0;
+}
+.kind-form.folder-type .quiet {
+  justify-self: start;
+  background: none;
+  color: var(--mute);
 }

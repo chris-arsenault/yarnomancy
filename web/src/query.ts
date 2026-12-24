@@ -42,7 +42,7 @@ export async function load(key: string): Promise<State> {
     return {
       key,
       selection: { world: world.id, world_title: world.title },
-      book: { pages: [], order: [], library: library.map(fromWire) },
+      book: { types: [], pages: [], order: [], library: library.map(fromWire) },
       findings: [],
     };
   }
@@ -55,6 +55,7 @@ export async function load(key: string): Promise<State> {
     key,
     selection: edition,
     book: {
+      types: book.types,
       order: book.order,
       pages: book.pages.map(fromWire),
       library: book.library.map(fromWire),

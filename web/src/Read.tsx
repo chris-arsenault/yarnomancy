@@ -151,7 +151,9 @@ export function Read() {
     for (const screen of screens) {
       const level = plan?.parts.find((p) => p.id === screen.screen)?.game
         ?.level;
-      const place = level && book.order.find((o) => o.game?.key === level);
+      const place =
+        level &&
+        book.order.find((o) => o.game?.key === level || o.id === level);
       if (place) parents.add(place.id);
     }
     for (const id of parents) {

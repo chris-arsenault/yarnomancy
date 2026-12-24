@@ -34,10 +34,13 @@ import {
   type Page,
   type Place,
 } from "./model";
+import { isFolder, locked, roomy, typeOf, walk, type Gap } from "./folders";
+import { addTo, GapButton, setStage } from "./FolderMenus";
 import { store, useStudio } from "./store";
 import { Art, Ask, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { Plain } from "./Text";
 import {
+  nameOf,
   addCard,
   Conditions,
   describeReveals,
@@ -61,14 +64,19 @@ import {
   useUi,
   when,
 } from "./studio";
-import { cardMenu } from "./Manuscript";
+import { cardMenu, runs } from "./Manuscript";
 import { choosePassages, slotText } from "./Passage";
 import { Thread, Compose } from "./Comments";
 
+const isGap = (x: Place | Gap): x is Gap => "folder" in x;
 const say = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
 const within = (b: Book, act: string) =>
   children(b.order, act).filter(
-    (o) => b.pages.find((p) => p.id === o.page)?.kind !== "Sequence",
+    (o) =>
+      !isFolder(
+        b,
+        b.pages.find((p) => p.id === o.page),
+      ),
   ).length;
 const count = (p: Page) => {
   const panels = p.parts.filter((b) => b.kind === "panel").length;
@@ -429,8 +437,8 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     }
     const t = order.find((o) => o.id === target)!;
     const act =
-      card(t).kind === "Sequence" &&
-      card(order.find((o) => o.id === id)!).kind !== "Sequence";
+      isFolder(book, card(t)) &&
+      !isFolder(book, card(order.find((o) => o.id === id)!));
     if (act) return arrange(id, move(order, id, t.id));
     let before = t.id;
     if (after) {
@@ -451,7 +459,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
   for (const o of book.order) {
     if (!ordered(o)) continue;
     if (o.parent) lanes.at(-1)!.cards.push(o);
-    else if (card(o).kind === "Sequence") lanes.push({ act: o, cards: [] });
+    else if (isFolder(book, card(o))) lanes.push({ act: o, cards: [] });
     else if (lanes.length && !lanes.at(-1)!.act) lanes.at(-1)!.cards.push(o);
     else lanes.push({ cards: [o] });
   }
@@ -546,12 +554,10 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     return (
       <article
         key={o.id}
-        className={
-          "k" + drop.mark(o.id) + (c.kind === "Sequence" ? " sub" : "")
-        }
+        className={"k" + drop.mark(o.id) + (isFolder(book, c) ? " sub" : "")}
         tabIndex={0}
         role="button"
-        aria-label={c.title}
+        aria-label={nameOf(c, book)}
         aria-current={o.id === current}
         draggable={!readOnly}
         onDragStart={() => (carried = o.id)}
@@ -593,19 +599,22 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         <div className="t">
           <span
             data-tip={
-              c.kind === "Sequence"
-                ? sectionWord(o) === "act"
-                  ? "Act"
-                  : "Section"
+              isFolder(book, c)
+                ? c.kind !== "Sequence"
+                  ? c.kind
+                  : sectionWord(o) === "act"
+                    ? "Act"
+                    : "Section"
                 : cardName(c.kind)
             }
           >
             <Icon kind={c.kind} />
           </span>
-          {o.id === naming && !readOnly ? (
+          {o.id === naming && !readOnly && !locked(book, c) ? (
             <Plain
               single
               value={c.title}
+              placeholder={nameOf(c, book)}
               label="Page title"
               owner={"title-" + o.id}
               onBlur={() => setUi({ naming: "" })}
@@ -619,7 +628,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               }
             />
           ) : (
-            <span>{c.title}</span>
+            <span>{nameOf(c, book)}</span>
           )}
         </div>
         <p>{c.synopsis}</p>
@@ -631,7 +640,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         )}
         <div className="f">
           <span className="n">
-            {c.kind === "Sequence" ? say(within(book, o.id), "page") : count(c)}
+            {isFolder(book, c) ? say(within(book, o.id), "page") : count(c)}
           </span>
           {notes > 0 && (
             <span className="n o" data-tip={say(notes, "open comment")}>
@@ -671,7 +680,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         <Glyph
           className="menu"
           icon={Ellipsis}
-          tip={c.kind === "Sequence" ? "Section actions" : "Page actions"}
+          tip={isFolder(book, c) ? "Section actions" : "Page actions"}
           run={(el) => {
             setUi({ place: o.id });
             cardMenu(el, o.id, readOnly, "Storyboard");
@@ -680,6 +689,19 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
       </article>
     );
   };
+  const gap = (x: Gap) => (
+    <span
+      key={x.folder.id + "." + x.stage.id}
+      onDragOver={(e) => carried && e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (carried) setStage(carried, x.folder.id, x.stage);
+        carried = "";
+      }}
+    >
+      <GapButton gap={x} className="add gap" then={(id) => jump(id)} />
+    </span>
+  );
   return (
     <>
       {lanes.map(({ act, cards }, n) => {
@@ -740,38 +762,49 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               )}
             </div>
             <div className="cards">
-              {groupReveals(book, cards).map((x) =>
-                Array.isArray(x) ? (
-                  <Fragment key={"reveals-" + x[0].id}>
-                    {reveals(x)}
-                    {unfolded(x, open) && x.map(tile)}
-                  </Fragment>
-                ) : (
-                  tile(x)
-                ),
+              {runs(act ? walk(book, act.id) : cards, (x) =>
+                isGap(x) ? x : 0,
+              ).map((run) =>
+                isGap(run[0])
+                  ? !readOnly && gap(run[0])
+                  : groupReveals(book, run as Place[]).map((x) =>
+                      Array.isArray(x) ? (
+                        <Fragment key={"reveals-" + x[0].id}>
+                          {reveals(x)}
+                          {unfolded(x, open) && x.map(tile)}
+                        </Fragment>
+                      ) : (
+                        tile(x)
+                      ),
+                    ),
               )}
-              {!readOnly && (
+              {!readOnly && (!act || roomy(book, act.id)) && (
                 <button
                   className="add"
                   aria-label={"Add to " + (p?.title || "the story")}
                   onClick={(e) =>
-                    pop(
-                      e.currentTarget,
-                      "Add a page",
-                      <KindMenu
-                        act
-                        choose={(k) =>
-                          k === "Sequence"
-                            ? addCard(k, { after: act?.id || cards.at(-1)?.id })
-                            : addCard(
-                                k,
-                                act
-                                  ? { parent: act.id }
-                                  : { after: cards.at(-1)?.id },
-                              )
-                        }
-                      />,
-                    )
+                    act && typeOf(book, act.id)
+                      ? addTo(e.currentTarget, { parent: act.id })
+                      : pop(
+                          e.currentTarget,
+                          "Add a page",
+                          <KindMenu
+                            act
+                            choose={(k) =>
+                              k === "Sequence" ||
+                              book.types.some((t) => t.name === k)
+                                ? addCard(k, {
+                                    after: act?.id || cards.at(-1)?.id,
+                                  })
+                                : addCard(
+                                    k,
+                                    act
+                                      ? { parent: act.id }
+                                      : { after: cards.at(-1)?.id },
+                                  )
+                            }
+                          />,
+                        )
                   }
                   onDragOver={(e) => carried && e.preventDefault()}
                   onDrop={(e) => {
@@ -841,7 +874,7 @@ function Audience({
       <Pick
         label="Find a page"
         items={scenes(book)}
-        text={(x) => x.card.title}
+        text={(x) => nameOf(x.card)}
         row={(x) => ({ mark: <Icon kind={x.card.kind} /> })}
         choose={(x) =>
           write(
@@ -856,7 +889,7 @@ function Audience({
                   }
                 : g,
             ),
-            "Added " + x.card.title,
+            "Added " + nameOf(x.card),
           )
         }
       />,
@@ -1050,7 +1083,7 @@ function Audience({
                   key={b.id}
                   className={"k" + drop.mark(b.id)}
                   tabIndex={0}
-                  aria-label={src.card.title}
+                  aria-label={nameOf(src.card)}
                   draggable={!readOnly}
                   onDragStart={() => (carried = b.id)}
                   onDragEnd={() => (carried = "")}
@@ -1067,7 +1100,7 @@ function Audience({
                 >
                   <div className="t">
                     <Icon kind={src.card.kind} />
-                    <span>{src.card.title}</span>
+                    <span>{nameOf(src.card)}</span>
                   </div>
                   <p>{text.map((x) => x.caption || x.body).join(" ")}</p>
                   <div className="f">
@@ -1123,7 +1156,7 @@ function Audience({
                                       ...x,
                                       slots: x.slots.filter((y) => y !== b),
                                     })),
-                                    "Left out " + src.card.title,
+                                    "Left out " + nameOf(src.card),
                                   )
                                 }
                               >

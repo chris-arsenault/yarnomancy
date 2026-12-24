@@ -215,9 +215,7 @@ fn invites(guard: &str, term: &str) -> bool {
 fn cards(book: &Book) -> Vec<&Place> {
     book.order
         .iter()
-        .filter(|o| {
-            o.mode == Mode::Ordered && book.page(&o.page).is_ok_and(|p| p.kind != "Sequence")
-        })
+        .filter(|o| o.mode == Mode::Ordered && book.page(&o.page).is_ok_and(|p| !book.folder(p)))
         .collect()
 }
 /// Journal reveals come between pages without lengthening the wait for a scene.
@@ -542,7 +540,7 @@ fn between(book: &Book, walk: &Walk, from: usize, to: usize) -> usize {
         .skip(1)
         .filter(|n| {
             let o = &book.order[**n];
-            !reveals(book, o) && book.page(&o.page).is_ok_and(|p| p.kind != "Sequence")
+            !reveals(book, o) && book.page(&o.page).is_ok_and(|p| !book.folder(p))
         })
         .count()
 }
@@ -555,7 +553,7 @@ fn who(book: &Book, id: &str) -> String {
 }
 fn at(book: &Book, n: usize) -> Value {
     let o = &book.order[n];
-    json!({"placement":o.id,"title":book.page(&o.page).map_or("", |p| p.title.as_str())})
+    json!({"placement":o.id,"title":book.page(&o.page).map_or(String::new(), |p| book.name(p))})
 }
 /// Problems by wording and place, with how many routes have them and one that does.
 type Problems<'a> = BTreeMap<(String, Option<usize>), (usize, &'a [String])>;
@@ -806,12 +804,11 @@ fn integration(book: &Book, routes: &Routes) -> Vec<String> {
         .order
         .iter()
         .filter_map(|o| {
-            let g = o.game.as_ref()?;
-            (book.page(&o.page).ok()?.kind == "Mission" && !g.key.is_empty())
-                .then_some((o, g.key.as_str()))
+            let key = book.game(o).key;
+            (book.page(&o.page).ok()?.kind == "Mission" && !key.is_empty()).then_some((o, key))
         })
         .collect();
-    let has = |id: &str| levels.iter().any(|(_, k)| *k == id);
+    let has = |id: &str| levels.iter().any(|(_, k)| k == id);
     for p in &book.pages {
         if p.kind == "Experience" && p.parts.iter().any(|b| b.game.is_some()) {
             for b in p.parts.iter().filter(|b| b.kind() == "screen") {
@@ -830,16 +827,24 @@ fn integration(book: &Book, routes: &Routes) -> Vec<String> {
                 .filter(|b| matches!(b.kind(), "objective" | "optional"))
             {
                 if b.game.as_ref().is_none_or(|g| g.key.is_empty()) {
-                    issues.push(format!("{} · {} needs an objective key", p.title, b.body))
+                    issues.push(format!(
+                        "{} · {} needs an objective key",
+                        book.name(p),
+                        b.body
+                    ))
                 }
             }
         }
     }
     for o in &book.order {
         let Ok(p) = book.page(&o.page) else { continue };
-        let after = o.game.as_ref().map_or("", |g| g.after.as_str());
+        let game = book.game(o);
+        let after = game.after.as_str();
         if !after.is_empty() && !has(after) {
-            issues.push(format!("{} · unknown preceding level {after}", p.title))
+            issues.push(format!(
+                "{} · unknown preceding level {after}",
+                book.name(p)
+            ))
         }
         if o.mode != Mode::Unordered {
             continue;
@@ -859,7 +864,7 @@ fn integration(book: &Book, routes: &Routes) -> Vec<String> {
         {
             issues.push(format!(
                 "{} · no level in scope after the required milestone",
-                p.title
+                book.name(p)
             ))
         }
         let possible = routes.walks.iter().any(|w| {
@@ -876,7 +881,7 @@ fn integration(book: &Book, routes: &Routes) -> Vec<String> {
         if !possible {
             issues.push(format!(
                 "{} · no eligible {} on the routes checked",
-                p.title,
+                book.name(p),
                 if banter { "speakers" } else { "placement" }
             ));
         }
@@ -914,7 +919,7 @@ fn people(book: &Book) -> Vec<Value> {
                 }
             }
             let (first, last) = (*spots.first()?, *spots.last()?);
-            let title = |i: usize| book.page(&story[i].page).map_or("", |p| p.title.as_str());
+            let title = |i: usize| book.page(&story[i].page).map_or(String::new(), |p| book.name(p));
             let optional=spots.iter().filter(|i|**i>=ordered).count();
             let away = spots[..spots.len()-optional]
                 .windows(2)
@@ -941,7 +946,7 @@ pub fn check(book: &Book) -> Value {
         .enumerate()
         .filter(|(_, o)| {
             book.page(&o.page).is_ok_and(|p| {
-                p.kind != "Sequence"
+                !book.folder(p)
                     && p.fields.values().all(|v| v.is_empty())
                     && p.audio.is_empty()
                     && !p.parts.iter().any(|b| {
@@ -972,7 +977,7 @@ pub fn check(book: &Book) -> Value {
             .iter()
             .filter(|n| {
                 book.page(&book.order[**n].page)
-                    .is_ok_and(|p| p.kind != "Sequence")
+                    .is_ok_and(|p| !book.folder(p))
             })
             .count();
         json!({"words":w.words,"cards":n,"route":w.route})

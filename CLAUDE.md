@@ -19,9 +19,11 @@ A writing studio for illustrated and interactive stories. A manuscript takes pla
 | `src/main.rs` | Startup, HTTP routes, account check, operation dispatch |
 | `src/tools.rs` | MCP tool catalog and JSON-RPC |
 | `src/model.rs` · `src/store.rs` | Page layouts, validation, editions and queries |
+| `src/folders.rs` · `src/naming.rs` | Folder types with stages, card names and readable IDs |
 | `src/composition.rs` · `src/reference.rs` · `src/review.rs` · `src/world.rs` | Story structure, library, comments and art, worlds and guides |
 | `src/analysis.rs` · `src/reading.rs` | Playing routes for the story check, choices and knowledge; blind readings |
 | `web/src/query.ts` · `web/src/merge.ts` | Server data and merging of concurrent edits |
+| `web/src/folders.ts` · `web/src/FolderMenus.tsx` | The same folder rules in the editor, and their menus |
 | `web/src/store.ts` · `web/src/studio.tsx` · `web/src/ui.tsx` | Editor state, workbench and shared controls |
 | `db/migrations/` | PostgreSQL schema |
 | `tests/` · `web/test.mjs` | MCP, browser and Lambda workflows on a disposable database |

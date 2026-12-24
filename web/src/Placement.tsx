@@ -4,7 +4,7 @@ import { ordered, upload, insert, type Place, type Page } from "./model";
 import { store, catalogNow } from "./store";
 import { Plain } from "./Text";
 import { Icon, Item, Pick, pop, shut, Recording } from "./ui";
-import { isReveal, jump, layoutOf, name, useUi } from "./studio";
+import { fieldsOf, isReveal, jump, layoutOf, name, useUi } from "./studio";
 
 export function Placement({ place }: { place: Place }) {
   const { order, pages } = store.book;
@@ -286,8 +286,7 @@ export function PageDetails({
   readOnly: boolean;
 }) {
   const opening = useUi((u) => u.filling === "purpose-wants-" + p.id);
-  const fields =
-    catalogNow().formats.find((f) => f.kind === p.kind)?.fields ?? [];
+  const fields = fieldsOf(p.kind);
   const where = whereabouts(place);
   const purpose = written(p) || (!readOnly && opening);
   const about = store.book.library.find((x) => x.id === p.subject)?.title;

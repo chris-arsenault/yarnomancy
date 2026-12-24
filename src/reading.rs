@@ -110,19 +110,16 @@ fn performance(
                     .context("Choose a banter or discovery placement")?;
                 let scope = b.within(&place.parent)?;
                 let present = b.order.iter().any(|p| {
-                    scope.contains(p.id.as_str())
-                        && p.game
-                            .as_ref()
-                            .is_some_and(|g| !level.is_empty() && g.key == level)
+                    scope.contains(p.id.as_str()) && !level.is_empty() && b.game(p).key == level
                 });
-                let after = place.game.as_ref().map_or("", |g| g.after.as_str());
+                let after = b.game(place).after;
                 ensure!(
                     (place.parent.is_empty()
                         || present
                         || screen["sources"].as_array().is_some_and(|v| v
                             .iter()
                             .any(|source| source.as_str().is_some_and(|s| scope.contains(s)))))
-                        && (after.is_empty() || completed.contains(after))
+                        && (after.is_empty() || completed.contains(after.as_str()))
                         && active(&b.conditions(place).join(" "), route),
                     "{item} is unavailable on {id}"
                 );
@@ -240,10 +237,10 @@ async fn list(db: &mut Db, e: &Edition, a: &Value) -> Result<Value> {
                     .iter()
                     .find(|o| &o.id == id)
                     .and_then(|o| b.page(&o.page).ok())
-                    .map(|p| p.title.as_str());
+                    .map(|p| b.name(p));
                 let note = notes.iter().find(|n| n["stop"] == i + 1).map(|n| &n.0);
                 let source=frame.and_then(|v|v["source"].as_str()).unwrap_or(id);
-                let title=frame.and_then(|v|v["title"].as_str()).filter(|x|!x.is_empty()).or(title).unwrap_or(id);
+                let title=frame.and_then(|v|v["title"].as_str()).filter(|x|!x.is_empty()).or(title.as_deref()).unwrap_or(id);
                 json!({"placement":source,"screen":frame.map(|_|id),"title":title,"planned_questions":analysis::open_after(&b, source, &r.route),"notes":note})
             })
             .collect();
@@ -276,6 +273,7 @@ mod tests {
             {"page":"aside","id":"talk","mode":"unordered","game":{"banter":true,"anywhere":true,"after":"one"}}
         ]))?;
         let b = Book {
+            types: vec![],
             pages,
             order,
             library: vec![Page {

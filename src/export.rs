@@ -117,7 +117,7 @@ impl Project<'_> {
                 parts.push(self.passage(b, guard)?);
             }
         }
-        let game = o.game.clone().unwrap_or_default();
+        let game = self.book.game(o);
         let guard = self
             .book
             .conditions(o)
@@ -151,20 +151,19 @@ fn project(
     let mut ids = BTreeSet::new();
     for o in book.order.iter().filter(|o| o.mode == Mode::Ordered) {
         let p = book.page(&o.page)?;
-        if let Some(g) = &o.game
-            && !g.key.is_empty()
-        {
+        let g = book.game(o);
+        if !g.key.is_empty() {
             if !p.subject.is_empty() {
                 ensure!(
                     out.names.get(&p.subject).is_none_or(|v| v == &g.key),
                     "Conflicting character keys"
                 );
                 if out.names.insert(p.subject.clone(), g.key.clone()).is_none() {
-                    ensure!(ids.insert(&g.key), "Duplicate game key {}", g.key);
+                    ensure!(ids.insert(g.key.clone()), "Duplicate game key {}", g.key);
                 }
             }
             if layout(kinds, &p.kind) == "Mission" {
-                ensure!(ids.insert(&g.key), "Duplicate level {}", g.key);
+                ensure!(ids.insert(g.key.clone()), "Duplicate level {}", g.key);
                 let mut parents = vec![o.id.clone()];
                 let mut next = &o.parent;
                 while !next.is_empty() {
@@ -184,7 +183,7 @@ fn project(
     }
     ensure!(
         !levels.is_empty(),
-        "Give each Mission a game key in Placement"
+        "Put each Mission in a typed folder, or give it a game key in Placement"
     );
     let has = |id: &str| levels.iter().any(|l| l["id"] == id);
     let mut screens = vec![];
@@ -234,11 +233,11 @@ fn project(
             continue;
         }
         let page = book.page(&o.page)?;
-        let game = o.game.clone().unwrap_or_default();
+        let game = book.game(o);
         ensure!(
             game.after.is_empty() || has(&game.after),
             "Unknown preceding level on {}",
-            page.title
+            book.name(page)
         );
         if o.mode == Mode::Unordered {
             let mut item = out.page(o, &[], "")?;
@@ -291,7 +290,7 @@ pub async fn chunk(app: &App, a: &Value) -> Result<Value> {
     let book = book(&mut db, &e).await?;
     let (story, assets) = project(
         &book,
-        &kinds(&mut db).await?,
+        &book.kinds(kinds(&mut db).await?),
         &e.id,
         required(a, "experience")?,
     )?;
@@ -341,6 +340,7 @@ mod tests {
         let order =
             serde_json::from_value(json!([{"page":"mission","id":"start","game":{"key":"one"}}]))?;
         let b = Book {
+            types: vec![],
             pages,
             order,
             library: vec![Page {

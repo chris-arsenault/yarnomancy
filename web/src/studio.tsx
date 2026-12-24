@@ -35,6 +35,7 @@ import {
   type Place,
   type Way,
 } from "./model";
+import { isFolder, locked, stageOf } from "./folders";
 import { catalogNow, store, useStudio, line } from "./store";
 import { cardName, Icon, Item, Pick, pop, shut } from "./ui";
 import { focusOn } from "./Text";
@@ -168,7 +169,7 @@ export function go(view: View, change: Partial<Ui> = {}) {
     if (main()) main()!.scrollTop = scrolls.get(view) || 0;
   });
 }
-const isAct = (o: Place) => store.page(o.page)?.kind === "Sequence";
+const isAct = (o: Place) => isFolder(store.book, store.page(o.page));
 // Pages shows one card, or a section with the cards directly inside it.
 export function opened(b: Book, open: string, place: string) {
   const at =
@@ -417,10 +418,30 @@ export function pickPerson(
 }
 
 /* Scenes */
+// What a card is known by: its folder and stage, then its own title. In a plain
+// folder the kind tells an untitled card apart. The server says the same.
+export function nameOf(p: Page, b = store.book) {
+  const place = b.order.find((o) => o.page === p.id);
+  const stage = stageOf(b, place);
+  const title = p.title.trim();
+  if (isFolder(b, p) || (!stage && title)) return title;
+  let at = b.order.find((o) => o.id === place?.parent);
+  let section = "";
+  while (at && !section) {
+    const { page, parent } = at;
+    section = b.pages.find((x) => x.id === page)?.title.trim() ?? "";
+    at = b.order.find((o) => o.id === parent);
+  }
+  const about = b.library.find((x) => x.id === p.subject)?.title;
+  const words = stage
+    ? [section, stage.display, stage.many && (title || about)]
+    : [section, cardName(p.kind)];
+  return words.filter(Boolean).join(": ");
+}
 export function scenes(b: Book, all = false) {
   return b.order.flatMap((place) => {
     const card = b.pages.find((p) => p.id === place.page);
-    return (all || ordered(place)) && card && card.kind !== "Sequence"
+    return (all || ordered(place)) && card && !isFolder(b, card)
       ? [{ place, card }]
       : [];
   });
@@ -468,7 +489,7 @@ export function pickScene(
       <Pick
         label={label}
         items={scenes(store.book).filter((x) => allow(x.card))}
-        text={(x) => x.card.title || "Untitled"}
+        text={(x) => nameOf(x.card)}
         row={(x) => ({
           mark: <Icon kind={x.card.kind} />,
           on: x.place.id === current,
@@ -481,6 +502,11 @@ export function pickScene(
 }
 export const layoutOf = (kind: string) =>
   catalogNow().formats.find((f) => f.kind === kind)?.layout ?? kind;
+// The labels of the text fields a kind of page or folder has.
+export const fieldsOf = (kind: string) =>
+  store.book.types.find((t) => t.name === kind)?.fields ??
+  catalogNow().formats.find((f) => f.kind === kind)?.fields ??
+  [];
 // Cards that add an entry to the audience's journal.
 export const isReveal = (p?: Page) =>
   !!p && ["Dossier", "Lore"].includes(layoutOf(p.kind));
@@ -609,6 +635,7 @@ export function addCard(
   where: {
     after?: string;
     parent?: string;
+    stage?: string;
     mode?: Place["mode"];
     game?: Place["game"];
   },
@@ -617,20 +644,29 @@ export function addCard(
   const b = store.book;
   const at = b.order.find((o) => o.id === where.after);
   const parent = at ? at.parent : where.parent || "";
+  const typed = b.types.some((t) => t.name === kind);
+  const folder = typed || kind === "Sequence";
+  // What fills a stage is named after it. The ending keeps it apart from a card
+  // that someone else may be adding to the same stage.
+  const slot = where.stage && !folder && parent + " " + where.stage;
   const p = {
     ...page(
       kind,
-      kind === "Sequence"
-        ? "New " + sectionWord({ parent })
-        : "New " + cardName(kind).toLowerCase(),
-      kind === "Sequence" ? "act" : cardName(kind),
+      typed
+        ? "New " + kind.toLowerCase()
+        : folder
+          ? "New " + sectionWord({ parent })
+          : "",
+      folder ? "act" : cardName(kind),
     ),
-    parts: starter(kind),
+    ...(slot && { id: newId(slot) }),
+    parts: folder ? [] : starter(kind),
     scopes: [],
     ...change,
   };
   const o = {
     ...placement(p.id, parent),
+    stage: where.stage,
     mode: where.mode ?? at?.mode ?? "ordered",
     game:
       where.game ??
@@ -639,13 +675,19 @@ export function addCard(
         : undefined),
   };
   const before = at ? afterTree(b.order, at.id) : undefined;
-  store.edit("Added " + p.title, {
-    pages: [p],
-    order: ordered(o) ? insert(b.order, [o], parent, before) : [...b.order, o],
-  });
+  const added = store.edit(
+    "Added " + (p.title || cardName(kind).toLowerCase()),
+    {
+      pages: [p],
+      order: ordered(o)
+        ? insert(b.order, [o], parent, before)
+        : [...b.order, o],
+    },
+  );
+  if (!added) return where.after || parent;
   setUi({ place: o.id });
   if (isReveal(p)) showReveal(o.id);
-  if (kind !== "Sequence") rename(o.id);
+  if (!folder && !locked(store.book, p)) rename(o.id);
   return o.id;
 }
 export function rename(place: string) {
@@ -670,9 +712,16 @@ export function KindMenu({
     const f = catalogNow().formats.find((x) => x.kind === k);
     return !!f && f.kind !== f.layout && !used.has(k);
   };
-  const matching = cardKinds(current).filter((k) =>
-    cardName(k).toLowerCase().includes(filter.toLowerCase()),
-  );
+  // A card in a stage can only become what the stage takes.
+  const stage =
+    current &&
+    stageOf(
+      store.book,
+      store.book.order.find((o) => o.page === current.id),
+    );
+  const matching = cardKinds(current)
+    .filter((k) => !stage || stage.kinds.includes(k))
+    .filter((k) => cardName(k).toLowerCase().includes(filter.toLowerCase()));
   const listed = matching.filter((k) => all || filter || !elsewhere(k));
   if (defining) return <DefineKind choose={choose} />;
   const row = (k: string) => (
@@ -713,6 +762,7 @@ export function KindMenu({
         <>
           <hr />
           {row("Sequence")}
+          {store.book.types.map((t) => row(t.name))}
         </>
       )}
     </>
@@ -776,8 +826,12 @@ function DefineKind({ choose }: { choose: (kind: string) => void }) {
 export function shift(place: string, by: number) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
-  const peers = order.filter((x) => ordered(x) && x.parent === o.parent);
+  const peers = order.filter(
+    (x) => ordered(x) && x.parent === o.parent && x.stage === o.stage,
+  );
   const i = peers.indexOf(o);
+  // The stages have their own order. A card moves among those in its stage.
+  if (o.stage && !peers[i + by]) return;
   if (by < 0) {
     if (i > 0)
       return store.edit("Moved " + name(o), {
@@ -788,9 +842,7 @@ export function shift(place: string, by: number) {
       order: move(order, place, o.parent, peers[i + 2]?.id),
     });
   // Step out of this act into its neighbour.
-  const acts = order.filter(
-    (x) => !x.parent && store.page(x.page)?.kind === "Sequence",
-  );
+  const acts = order.filter((x) => !x.parent && isAct(x));
   const next = acts[acts.findIndex((x) => x.id === o.parent) + by];
   if (!o.parent || !next) return;
   const first = order.find((x) => ordered(x) && x.parent === next.id);
@@ -798,7 +850,10 @@ export function shift(place: string, by: number) {
     order: move(order, place, next.id, by > 0 ? first?.id : undefined),
   });
 }
-export const name = (o: Place) => store.page(o.page)?.title || "Untitled";
+export const name = (o: Place) => {
+  const p = store.page(o.page);
+  return p ? nameOf(p) : "Untitled";
+};
 export function remove(place: string, keepScenes = false) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
@@ -829,7 +884,7 @@ export function splitScene(place: string, part: string) {
   if (n < 1) return;
   const moved = p.parts.slice(n);
   const next = {
-    ...page(p.kind, p.title + ", continued"),
+    ...page(p.kind, nameOf(p) + ", continued"),
     scopes: [],
     parts: moved,
     subject: p.subject || "",
@@ -842,11 +897,11 @@ export function splitScene(place: string, part: string) {
   };
   const links = splitLinks(b.pages, place, cont.id, moved);
   const before = afterTree(b.order, place);
-  store.edit("Split " + p.title, {
+  const split = store.edit("Split " + nameOf(p), {
     pages: [{ ...p, parts: p.parts.slice(0, n) }, next, ...links],
     order: insert(b.order, [cont], o.parent, before),
   });
-  jump(cont.id, "", "", true);
+  if (split) jump(cont.id, "", "", true);
 }
 
 /* Passages */

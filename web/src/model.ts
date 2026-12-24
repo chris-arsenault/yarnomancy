@@ -76,8 +76,17 @@ export type Place = {
   id: string;
   page: string;
   parent: string;
+  // Which stage of a typed folder this fills.
+  stage?: string;
   guard: string;
 };
+export type Stage = {
+  id: string;
+  display: string;
+  kinds: string[];
+  many: boolean;
+};
+export type FolderType = { name: string; fields: string[]; stages: Stage[] };
 export type Edition = {
   id: string;
   head: number;
@@ -104,7 +113,12 @@ export type Catalog = {
   kinds: string[];
   relations: { name: string; source: string | null; target: string | null }[];
 };
-export type Book = { order: Place[]; pages: Page[]; library: Page[] };
+export type Book = {
+  types: FolderType[];
+  order: Place[];
+  pages: Page[];
+  library: Page[];
+};
 export type Finding = {
   id: string;
   placement: string;

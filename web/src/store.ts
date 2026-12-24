@@ -15,6 +15,7 @@ import {
   type State,
 } from "./model";
 import { catalogQuery, client, editionQuery, load, worldKey } from "./query";
+import { fit, isFolder } from "./folders";
 import { clean, mergeOrder, mergePage, same, unlink } from "./merge";
 
 // One undoable step. Pages missing from `before` were created by the step.
@@ -161,7 +162,7 @@ const catalog = () => client.fetchQuery({ ...catalogQuery, staleTime: 0 });
 
 function edit(label: string, change: Change, key = "") {
   const s = snap().state;
-  if (!s || s.selection.frozen) return;
+  if (!s || s.selection.frozen) return false;
   const { past, draft } = snap();
   const { dropped, touched } = draft;
   const last = past.at(-1);
@@ -180,12 +181,26 @@ function edit(label: string, change: Change, key = "") {
   step.time = now;
   const lib = change.library || [];
   let pages = change.pages || [];
-  const order = change.order || s.book.order;
+  let order = change.order || s.book.order;
   const removes = pages.some((p) => {
     const old = s.book.pages.find((x) => x.id === p.id);
     return old?.parts.some((b) => !p.parts.some((x) => x.id === b.id));
   });
   let next = replace(s.book, pages, lib, order, change.drop);
+  if (change.order) {
+    // Whatever moved the cards, folders with stages stay in shape.
+    const fits = fit(s.book, next);
+    if (typeof fits === "string") {
+      fail(Error(fits));
+      return false;
+    }
+    order = fits.order;
+    pages = [
+      ...pages.filter((p) => !fits.pages.some((f) => f.id === p.id)),
+      ...fits.pages,
+    ];
+    next = replace(next, fits.pages, [], order);
+  }
   if (change.order || removes) {
     const fixed = unlink(next);
     pages = [
@@ -216,7 +231,7 @@ function edit(label: string, change: Change, key = "") {
   if (change.order) {
     step.order = {
       before: step.order?.before || s.book.order,
-      after: change.order,
+      after: order,
     };
     draft.orderBase ??= s.book.order;
   }
@@ -225,8 +240,10 @@ function edit(label: string, change: Change, key = "") {
     future: [],
     state: { ...s, book: next },
     said: key ? "" : label,
+    ...(change.order ? { error: "" } : {}),
   });
   later();
+  return true;
 }
 function known(id: string) {
   const b = confirmed()?.book;
@@ -253,7 +270,12 @@ function replace(
       !drop.includes(p.id) &&
       (plans.includes(p.kind) || order.some((o) => o.page === p.id)),
   );
-  return { order, pages: next, library: swap(b.library, library) };
+  return {
+    types: b.types,
+    order,
+    pages: next,
+    library: swap(b.library, library),
+  };
 }
 function patch(id: string, fn: (p: Page) => Page, label: string, key = "") {
   const p = page(id);
@@ -450,7 +472,7 @@ async function push() {
   const drop = [...dropped];
   const stamp = (p: Page) =>
     toWire({
-      ...clean(p),
+      ...clean(p, isFolder(local.book, p)),
       version:
         touched.get(p.id)?.version ??
         (library.includes(p) ? versions.get(p.id) : 0) ??
@@ -493,7 +515,7 @@ async function push() {
   const savedLibrary = library.map((p) => {
     const version = entries.find((e) => e.id === p.id)!.version;
     versions.set(p.id, version);
-    return { ...clean(p), version };
+    return { ...clean(p, false), version };
   });
   const fresh = await remember(
     {
@@ -575,6 +597,7 @@ function absorb(fresh: State) {
       draft.orderBase = fresh.book.order;
     }
   let book: Book = {
+    types: fresh.book.types,
     order,
     pages: pages.filter(
       (p) =>
@@ -584,6 +607,15 @@ function absorb(fresh: State) {
     library: combine(fresh.book.library, local.book.library),
   };
   if (orderBase) draft.orderBase = fresh.book.order;
+  if (draft.orderBase) {
+    // Someone may have filled the stage a new card here was meant for.
+    const fits = fit(fresh.book, book, true);
+    if (typeof fits !== "string") {
+      order = fits.order;
+      fits.pages.forEach((p) => touch(p.id));
+      book = replace(book, fits.pages, [], order);
+    }
+  }
   if (pending()) {
     const fixed = unlink(book);
     fixed.forEach((p) => touch(p.id));

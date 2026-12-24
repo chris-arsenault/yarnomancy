@@ -6,6 +6,7 @@ import {
   Copy,
   Ellipsis,
   FolderPlus,
+  Layers,
   GitBranch,
   ImagePlus,
   Info,
@@ -37,10 +38,13 @@ import {
   type Page,
   type Place,
 } from "./model";
+import { filled, isFolder, locked, roomy, typeOf } from "./folders";
+import { addTo, GapButton, stageMenu, typeMenu } from "./FolderMenus";
 import { store, useStudio } from "./store";
 import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
 import { focusAfter, Plain } from "./Text";
 import {
+  nameOf,
   addCard,
   addPart as add,
   Conditions,
@@ -49,6 +53,7 @@ import {
   go,
   jump,
   KindMenu,
+  fieldsOf,
   layoutOf,
   LinkMenu,
   live,
@@ -104,7 +109,12 @@ function SceneBody({
   library,
   tones,
   readOnly,
+  called,
+  fixed,
 }: Shared & {
+  // What the page is known by, and whether its stage decides that.
+  called: string;
+  fixed: boolean;
   place: Place;
   p: Page;
   book: Book;
@@ -155,17 +165,17 @@ function SceneBody({
       id={"scene-" + place.id}
       data-page={p.id}
       data-place={place.id}
-      aria-label={p.title}
+      aria-label={called}
     >
       <div className="sc">
         <h2>
           <Plain
             single
-            value={p.title}
+            value={fixed ? called : p.title}
             label="Page title"
             owner={"title-" + place.id}
-            placeholder="Untitled"
-            readOnly={readOnly}
+            placeholder={called}
+            readOnly={readOnly || fixed}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || readOnly) return;
               e.preventDefault();
@@ -445,7 +455,9 @@ export function cardMenu(
   const o = store.book.order.find((x) => x.id === place);
   const p = o && store.page(o.page);
   if (!o || !p) return;
-  const act = p.kind === "Sequence";
+  const { book } = store;
+  const act = isFolder(book, p);
+  const single = locked(book, p);
   const has = children(store.book.order, place).length > 1;
   const again = store.book.order.filter((x) => x.page === p.id).length > 1;
   const link = useStudio.getState().state!.book.library;
@@ -497,9 +509,14 @@ export function cardMenu(
           Show on storyboard
         </Item>
       )}
-      {(!act || o.parent) && (
+      {(act ? o.parent : !single) && (
         <Item icon={Pencil} run={() => rename(place)}>
           Rename
+        </Item>
+      )}
+      {act && (
+        <Item icon={Layers} run={() => typeMenu(at, place)}>
+          Folder type…
         </Item>
       )}
       {!act && talk}
@@ -617,46 +634,54 @@ export function cardMenu(
       <hr />
       {ordered(o) && (
         <>
-          <Item icon={MoveLeft} run={() => shift(place, -1)}>
-            Move earlier
-          </Item>
-          <Item icon={MoveRight} run={() => shift(place, 1)}>
-            Move later
-          </Item>
+          {o.stage && (
+            <Item icon={Layers} stay run={() => stageMenu(at, place)}>
+              Stage…
+            </Item>
+          )}
+          {!single && (
+            <>
+              <Item icon={MoveLeft} run={() => shift(place, -1)}>
+                Move earlier
+              </Item>
+              <Item icon={MoveRight} run={() => shift(place, 1)}>
+                Move later
+              </Item>
+            </>
+          )}
           <Item
             icon={act ? FolderPlus : Plus}
             run={() =>
               act
-                ? addCard("Sequence", { after: place })
-                : pop(
-                    at,
-                    "Add after this",
-                    <KindMenu
-                      choose={(kind) => {
-                        const n = addCard(kind, { after: place });
-                        if (from === "Manuscript") jump(n, "", "", true);
-                      }}
-                    />,
-                  )
+                ? addCard(p.kind, { after: place, stage: o.stage })
+                : addTo(at, { after: place }, (n) => {
+                    if (from === "Manuscript") jump(n, "", "", true);
+                  })
             }
           >
-            {act ? "Add " + sectionWord(o) + " after" : "Add after this…"}
+            {act
+              ? "Add " +
+                (p.kind === "Sequence"
+                  ? sectionWord(o)
+                  : p.kind.toLowerCase()) +
+                " after"
+              : "Add after this…"}
           </Item>
         </>
       )}
-      {!act && (
+      {!act && !single && (
         <>
           <Item
             icon={Copy}
             run={() =>
               addCard(
                 p.kind,
-                { after: place },
+                { after: place, stage: o.stage },
                 {
                   ...p,
-                  id: newId(p.title),
+                  id: newId(nameOf(p)),
                   version: 0,
-                  title: p.title + " (copy)",
+                  title: nameOf(p) + " (copy)",
                   parts: p.parts.map((b) => ({ ...b, id: newId(b.kind) })),
                 },
               )
@@ -696,7 +721,10 @@ export function cardMenu(
 function repeat(place: string) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
-  const next = placement(o.page, o.parent, newId(o.page));
+  const next = {
+    ...placement(o.page, o.parent, newId(o.page)),
+    stage: o.stage,
+  };
   const before = afterTree(order, place);
   store.edit("Placed a page again", {
     order: insert(order, [next], o.parent, before),
@@ -727,7 +755,11 @@ export function Manuscript() {
   );
   const chosen = findings.find((f) => f.id === comment);
   const titled = (o: Place) => pages.find((x) => x.id === o.page);
-  const acts = order.filter((o) => titled(o)?.kind === "Sequence");
+  const called = (o: Place) => {
+    const p = titled(o);
+    return p && nameOf(p, book);
+  };
+  const acts = order.filter((o) => isFolder(book, titled(o)));
   const peers = section
     ? acts
     : at && !ordered(at)
@@ -741,6 +773,39 @@ export function Manuscript() {
     above.unshift(o);
   }
   const act = section ? titled(at!) : undefined;
+  const show = (o: Place) => {
+    const p = titled(o);
+    if (!p) return null;
+    if (isFolder(book, p)) {
+      const all = children(order, o.id).filter(
+        (x) => !isFolder(book, titled(x)),
+      ).length;
+      return (
+        <button className="sub" key={o.id} onClick={() => jump(o.id)}>
+          <Icon kind={p.kind} />
+          <span>{p.title}</span>
+          <small>{all + (all === 1 ? " page" : " pages")}</small>
+          <ChevronRight aria-hidden />
+        </button>
+      );
+    }
+    const mine = shown.filter(
+      (f) => f.page === p.id && (!f.placement || f.placement === o.id),
+    );
+    return (
+      <Scene
+        key={o.id}
+        called={nameOf(p, book)}
+        fixed={locked(book, p)}
+        place={o}
+        {...{ p, book, library, tones, conflicts }}
+        findings={mine}
+        comment={chosen?.page === p.id ? chosen : undefined}
+        part={draft?.place === o.id ? draft.part || "" : ""}
+        readOnly={!!edition.frozen}
+      />
+    );
+  };
   return (
     <div
       className="ms"
@@ -769,20 +834,20 @@ export function Manuscript() {
           <nav className="crumbs" aria-label="Where this is">
             {above.map((o) => (
               <Fragment key={o.id}>
-                <button onClick={() => jump(o.id)}>{titled(o)?.title}</button>
+                <button onClick={() => jump(o.id)}>{called(o)}</button>
                 <ChevronRight aria-hidden />
               </Fragment>
             ))}
-            <span>{titled(at)?.title}</span>
+            <span>{called(at)}</span>
             <Glyph
               icon={ChevronLeft}
-              tip={before ? "Previous: " + titled(before)?.title : "Previous"}
+              tip={before ? "Previous: " + called(before) : "Previous"}
               disabled={!before}
               run={() => jump(before.id)}
             />
             <Glyph
               icon={ChevronRight}
-              tip={after ? "Next: " + titled(after)?.title : "Next"}
+              tip={after ? "Next: " + called(after) : "Next"}
               disabled={!after}
               run={() => jump(after.id)}
             />
@@ -816,58 +881,32 @@ export function Manuscript() {
             )}
           </div>
         )}
-        {inside.map((o) => {
-          const p = titled(o);
-          if (!p) return null;
-          if (p.kind === "Sequence") {
-            const all = children(order, o.id).filter(
-              (x) => titled(x)?.kind !== "Sequence",
-            ).length;
-            return (
-              <button className="sub" key={o.id} onClick={() => jump(o.id)}>
-                <Icon kind={p.kind} />
-                <span>{p.title}</span>
-                <small>{all + (all === 1 ? " page" : " pages")}</small>
-                <ChevronRight aria-hidden />
-              </button>
-            );
-          }
-          const mine = shown.filter(
-            (f) => f.page === p.id && (!f.placement || f.placement === o.id),
-          );
-          return (
-            <Scene
-              key={o.id}
-              place={o}
-              {...{ p, book, library, tones, conflicts }}
-              findings={mine}
-              comment={chosen?.page === p.id ? chosen : undefined}
-              part={draft?.place === o.id ? draft.part || "" : ""}
-              readOnly={!!edition.frozen}
-            />
-          );
-        })}
-        {!edition.frozen && (
+        {act && fieldsOf(act.kind).length > 0 && (
+          <PageDetails p={act} place={at} readOnly={!!edition.frozen} />
+        )}
+        {act && typeOf(book, at.id)
+          ? typeOf(book, at.id)!.stages.map((stage) =>
+              filled(book, at.id, stage.id).length ? (
+                inside.filter((o) => o.stage === stage.id).map(show)
+              ) : edition.frozen ? null : (
+                <GapButton
+                  key={stage.id}
+                  gap={{ folder: at, stage }}
+                  className="sub gap"
+                  then={(n) => jump(n, "", "", true)}
+                />
+              ),
+            )
+          : inside.map(show)}
+        {!edition.frozen && (!section || roomy(book, at!.id)) && (
           <div className="end">
             <button
               className="quiet"
               onClick={(e) =>
-                pop(
+                addTo(
                   e.currentTarget,
-                  "Add to the story",
-                  <KindMenu
-                    choose={(k) =>
-                      jump(
-                        addCard(
-                          k,
-                          section ? { parent: at!.id } : { after: at?.id },
-                        ),
-                        "",
-                        "",
-                        true,
-                      )
-                    }
-                  />,
+                  section ? { parent: at!.id } : { after: at?.id },
+                  (n) => jump(n, "", "", true),
                 )
               }
             >
@@ -889,12 +928,12 @@ export function Manuscript() {
             {before && (
               <button onClick={() => jump(before.id)}>
                 <ChevronLeft aria-hidden />
-                <span>{titled(before)?.title}</span>
+                <span>{called(before)}</span>
               </button>
             )}
             {after && (
               <button className="on" onClick={() => jump(after.id)}>
-                <span>{titled(after)?.title}</span>
+                <span>{called(after)}</span>
                 <ChevronRight aria-hidden />
               </button>
             )}

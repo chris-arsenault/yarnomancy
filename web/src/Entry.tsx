@@ -21,6 +21,7 @@ import { catalogNow, store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
 import { Plain } from "./Text";
 import {
+  nameOf,
   addCard,
   fill,
   getUi,
@@ -733,7 +734,7 @@ export function Entry({ person }: { person: boolean }) {
   );
   const q = query.toLowerCase();
   const found = lines.filter((l) =>
-    (l.text + l.card.title).toLowerCase().includes(q),
+    (l.text + nameOf(l.card)).toLowerCase().includes(q),
   );
   const reveals = story.filter((s) => s.card.subject === p.id);
   const bonds = [
@@ -905,9 +906,9 @@ export function Entry({ person }: { person: boolean }) {
             return (
               <button
                 key={place.id}
-                aria-label={card.title}
+                aria-label={nameOf(card)}
                 data-tip={
-                  card.title +
+                  nameOf(card) +
                   (n
                     ? ", " + n + (n === 1 ? " line" : " lines")
                     : here
@@ -997,13 +998,13 @@ export function Entry({ person }: { person: boolean }) {
                       : place.mode === "unordered"
                         ? "Find · "
                         : ""}
-                    {card.title}
+                    {nameOf(card)}
                   </button>
                 )}
               </span>
               <Plain
                 value={text}
-                label={"Line in " + card.title}
+                label={"Line in " + nameOf(card)}
                 readOnly={readOnly}
                 owner={b.id}
                 change={(v) =>
@@ -1017,7 +1018,7 @@ export function Entry({ person }: { person: boolean }) {
                             j === n ? { ...l, body: v } : l,
                           ),
                         },
-                    "Typing in " + card.title,
+                    "Typing in " + nameOf(card),
                     b.id,
                   )
                 }
@@ -1074,5 +1075,5 @@ const after = (place: string) => {
   if (i < 0) return "Found as a discovery";
   // Another reveal says nothing about where the story has got to.
   const before = all.slice(0, i).findLast((s) => !isReveal(s.card));
-  return before ? "After “" + before.card.title + "”" : "At the start";
+  return before ? "After “" + nameOf(before.card) + "”" : "At the start";
 };

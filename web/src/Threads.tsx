@@ -27,6 +27,7 @@ import { store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
 import {
+  nameOf,
   jump,
   live,
   people,
@@ -153,7 +154,10 @@ export function Threads() {
         onDragEnd={() => (carried = undefined)}
         onClick={() => show(b)}
         data-tip={label(b)}
-        data-scene={story[position(b)]?.card.title || "Not shown yet"}
+        data-scene={
+          (story[position(b)]?.card && nameOf(story[position(b)].card)) ||
+          "Not shown yet"
+        }
       >
         <span>{label(b)}</span>
         {talk && <StateIcon status="open" />}
@@ -187,10 +191,10 @@ export function Threads() {
           <button
             key={o.id}
             className="col"
-            data-tip={card.title}
+            data-tip={nameOf(card)}
             onClick={() => jump(o.id)}
           >
-            <span>{card.title}</span>
+            <span>{nameOf(card)}</span>
           </button>
         ))}
         <div className="col still" data-tip="Beats the audience never sees">
@@ -323,7 +327,7 @@ export function Threads() {
                       <button
                         key={x.b.id}
                         className="bt echo"
-                        data-scene={card.title}
+                        data-scene={nameOf(card)}
                         data-tip={x.p.title + ": " + label(x.b)}
                         onClick={() => show(x.b)}
                       >
@@ -333,8 +337,8 @@ export function Threads() {
                     {!beats.length && !readOnly && (
                       <button
                         className="put"
-                        aria-label={`Add a beat to ${p.title} in ${card.title}`}
-                        data-tip={"Add a beat in " + card.title}
+                        aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
+                        data-tip={"Add a beat in " + nameOf(card)}
                         onClick={() => addBeat(p, o.id)}
                       >
                         <Plus aria-hidden />
@@ -581,7 +585,7 @@ function Beat({
               onClick={() => jump(src.place.id, b.passages[0])}
             >
               <BookOpen aria-hidden />
-              {src.card.title}
+              {nameOf(src.card)}
             </button>
           ) : (
             !readOnly && (

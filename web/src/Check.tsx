@@ -12,7 +12,7 @@ import { client } from "./query";
 import { config } from "./session";
 import { store, useStudio } from "./store";
 import { Glyph, pop, shut } from "./ui";
-import { go, jump, openEntry, outcomes, when } from "./studio";
+import { name, go, jump, openEntry, outcomes, when } from "./studio";
 import { Route } from "./Read";
 
 const say = (n: number, w: string) =>
@@ -392,8 +392,7 @@ function Readings() {
                 .filter((o) => o.mode === "unordered")
                 .map((o) => (
                   <label key={o.id}>
-                    {o.game?.banter ? "Banter" : "Find"} ·{" "}
-                    {book.pages.find((p) => p.id === o.page)?.title}
+                    {o.game?.banter ? "Banter" : "Find"} · {name(o)}
                     <select
                       value={schedule[o.id] || ""}
                       onChange={(e) =>

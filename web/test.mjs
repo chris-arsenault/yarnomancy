@@ -31,7 +31,28 @@ async function rpc(method, params) {
   assert(!v.error);
   return v.result;
 }
+// The studio names what an agent adds. Most stories here need IDs the test can
+// refer to, so set those up as the workbench does, which names its own.
+const given = (name, a) =>
+  /^(write_card|write_reference|arrange_storyboard)$/.test(name) &&
+  [a.page, ...(a.pages ?? []), ...(a.references ?? [])].some(
+    (p) => p?.id && !p.version,
+  );
 async function tool(name, args = {}, error = false) {
+  if (given(name, args)) return seed(name, args, error);
+  return agent(name, args, error);
+}
+async function seed(name, args, error) {
+  const res = await fetch(base + "/api/" + name, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  const v = await res.json();
+  assert.equal(!res.ok, error, name + " " + JSON.stringify(v).slice(0, 220));
+  return error ? v.error : v;
+}
+async function agent(name, args = {}, error = false) {
   const v = await rpc("tools/call", { name, arguments: args });
   assert.equal(
     !!v.isError,
@@ -44,6 +65,439 @@ async function tool(name, args = {}, error = false) {
   return error ? v.content[0].text : JSON.parse(v.content[0].text);
 }
 // Names come from titles and first words, and stay when those change.
+// A manuscript says what its folders are made of, and a stage names what fills it.
+async function folders() {
+  const { world } = await agent("create_world", { title: "Fold Bay" });
+  const { manuscript, edition, head } = await agent("start_manuscript", {
+    title: "Folded",
+    world,
+  });
+  let expected = head;
+  const call = async (name, a, error = false) => {
+    const v = await agent(name, { manuscript, expected, ...a }, error);
+    if (!error && !a.preview) expected = v.head;
+    return v;
+  };
+  const refuse = async (name, a, reason) =>
+    assert.match(await call(name, a, true), reason);
+  const stage = (id, kinds, many) => ({
+    id,
+    display: id[0].toUpperCase() + id.slice(1),
+    kinds,
+    many,
+  });
+  const level = {
+    name: "Level",
+    fields: ["Location"],
+    stages: [
+      stage("opening", ["Comic", "Interlude"]),
+      stage("mission", ["Mission"]),
+      stage("debrief", ["Choice"]),
+      stage("journal", ["Dossier", "Lore"], true),
+    ],
+  };
+  const define = "define_folder_type";
+  await refuse(define, { ...level, name: "Scene" }, /already a page kind/);
+  await refuse(define, { ...level, stages: [] }, /at least one stage/);
+  await refuse(
+    define,
+    { ...level, stages: [stage("a", ["Nothing"])] },
+    /unknown kind Nothing/,
+  );
+  await call(define, level);
+  await call(define, {
+    name: "Act",
+    stages: [stage("levels", ["Level"], true)],
+  });
+
+  const scopes = ["product=" + manuscript];
+  const mission = (body) => [
+    { kind: "objective", id: "o", body, game: { key: "row" } },
+  ];
+  // Everything new at once, out of order. The stages put it in order.
+  const made = await call("arrange_storyboard", {
+    references: [{ id: "k", kind: "Character", title: "Kero Vale", scopes }],
+    pages: [
+      { id: "act", kind: "Act", title: "Act one" },
+      {
+        id: "l1",
+        kind: "Level",
+        title: "Receiving Light",
+        fields: { Location: "Market docks" },
+      },
+      {
+        id: "j",
+        kind: "Dossier",
+        subject: "k",
+        parts: [{ kind: "paragraph", body: "A pilot." }],
+      },
+      { id: "m", parts: mission("Shore up the dock") },
+    ],
+    order: [
+      { id: "act", page: "act" },
+      { id: "l1", page: "l1", parent: "act", stage: "levels" },
+      { id: "j", page: "j", parent: "l1", stage: "journal" },
+      { id: "m", page: "m", parent: "l1", stage: "mission" },
+    ],
+  });
+  const folder = "receiving-light";
+  assert.deepEqual(made.named, {
+    k: "kero-vale",
+    act: "act-one",
+    l1: folder,
+    m: folder + ".mission",
+    j: folder + ".journal.kero-vale",
+  });
+  const board = () => agent("read_storyboard", { manuscript });
+  let b = await board();
+  assert.deepEqual(
+    b.order.map((o) => [o.id, o.stage || ""]),
+    [
+      ["act-one", ""],
+      [folder, "levels"],
+      [folder + ".mission", "mission"],
+      [folder + ".journal.kero-vale", "journal"],
+    ],
+  );
+  const title = (id) => b.pages.find((p) => p.id === id).title;
+  assert.equal(title(folder), "Receiving Light");
+  assert.equal(title(folder + ".mission"), "Receiving Light: Mission");
+  assert.equal(
+    title(folder + ".journal.kero-vale"),
+    "Receiving Light: Journal: Kero Vale",
+  );
+  assert.deepEqual(b.gaps, { [folder]: ["opening", "debrief"] });
+  assert.equal(b.folder_types.length, 2);
+
+  // Writing into a gap needs only the folder, the stage and the words.
+  const slot = (stage, page) => ({ parent: folder, stage, page });
+  const ask = [{ kind: "option", body: "Stay", cue: "stay=yes" }];
+  const debrief = await call("write_card", slot("debrief", { parts: ask }));
+  assert.equal(debrief.pages[0].id, folder + ".debrief");
+  assert.equal(debrief.pages[0].kind, "Choice");
+  b = await board();
+  assert.deepEqual(
+    b.order.slice(2).map((o) => o.stage),
+    ["mission", "debrief", "journal"],
+  );
+  assert.equal(title(folder + ".debrief"), "Receiving Light: Debrief");
+  await refuse(
+    "write_card",
+    slot("debrief", { parts: ask }),
+    /Debrief already has a card/,
+  );
+  await refuse(
+    "write_card",
+    slot("opening", { kind: "Comic", title: "One ring" }),
+    /known as Receiving Light: Opening/,
+  );
+  await refuse(
+    "write_card",
+    slot("opening", { kind: "Tutorial" }),
+    /takes Comic or/,
+  );
+  await refuse(
+    "write_card",
+    slot("play", { kind: "Scene" }),
+    /has: opening, mission/,
+  );
+  await refuse(
+    "write_card",
+    { parent: folder, page: { kind: "Scene", title: "Loose" } },
+    /Choose a stage/,
+  );
+  await refuse(
+    "write_card",
+    slot("journal", { kind: "Lore" }),
+    /title this one/,
+  );
+  await refuse(
+    "write_card",
+    slot("journal", { kind: "Dossier", subject: "kero-vale" }),
+    /Kero Vale already has a card/,
+  );
+  // The displayed name comes back as no title, and a card keeps its stage when edited.
+  const card = b.pages.find((p) => p.id === folder + ".debrief");
+  await call("write_card", { page: { ...card, parts: ask } });
+
+  // A change to the type reaches every folder, and cannot strand a card.
+  const [opening, play, choice, journal] = level.stages;
+  const again = (stages) => ({ ...level, stages });
+  await refuse(define, again([opening, play, journal]), /Choose a stage/);
+  await refuse(
+    define,
+    again([opening, { ...play, kinds: ["Scene"] }, choice, journal]),
+    /takes Scene, not Mission/,
+  );
+  await refuse(
+    define,
+    { name: "Level", remove: true },
+    /1 folders are a Level/,
+  );
+  const after = { ...choice, display: "Aftermath" };
+  await call(define, again([opening, after, play, journal]));
+  b = await board();
+  assert.equal(title(folder + ".debrief"), "Receiving Light: Aftermath");
+  assert.deepEqual(
+    b.order.slice(2).map((o) => o.stage),
+    ["debrief", "mission", "journal"],
+  );
+
+  // A copy keeps its own types. The folder is the level a game knows.
+  const slotOf = (destination) => ({ kind: "slot", destination });
+  const plan = await call("write_card", {
+    page: {
+      kind: "Experience",
+      title: "Play",
+      parts: [
+        {
+          kind: "screen",
+          body: "Dock",
+          game: { stage: "gameplay", level: folder },
+        },
+        slotOf(folder + ".mission"),
+      ],
+    },
+  });
+  const frozen = await call("freeze_milestone", { name: "Proof" });
+  expected = plan.head;
+  await call(define, level);
+  const pinned = await agent("read_storyboard", { edition: frozen.edition });
+  assert.equal(pinned.folder_types[0].stages[1].display, "Aftermath");
+  assert.equal((await board()).folder_types[0].stages[2].display, "Debrief");
+  const { chunk } = await seed(
+    "export_campaign",
+    {
+      edition: frozen.edition,
+      experience: plan.pages[0].id,
+      record: 0,
+      offset: 0,
+    },
+    false,
+  );
+  const story = JSON.parse(Buffer.from(JSON.parse(chunk).data, "base64"));
+  const { parents, ...exported } = story.levels[0];
+  assert.deepEqual(exported, {
+    id: folder,
+    title: "Receiving Light",
+    location: "Market docks",
+  });
+  assert(parents.includes(folder));
+  assert.equal(story.journal[0].game.after, folder);
+
+  // An old folder takes a type when someone says where each card goes.
+  const parts = [{ kind: "option", body: "Go", cue: "go=yes" }];
+  const old = await call("arrange_storyboard", {
+    pages: [
+      { id: "s", kind: "Sequence", title: "Runaway" },
+      { id: "c", kind: "Choice", title: "After Runaway", parts },
+    ],
+    order: [
+      ...(await board()).order,
+      { id: "s", page: "s" },
+      { id: "c", page: "c", parent: "s" },
+    ],
+  });
+  const [s, c] = old.pages;
+  const order = (await board()).order;
+  const typed = order.map((o) =>
+    o.id === c.id ? { ...o, stage: "debrief" } : o,
+  );
+  const as = (title) => [
+    { id: s.id, version: s.version, kind: "Level", title: "Runaway" },
+    { id: c.id, version: c.version, kind: "Choice", title, parts },
+  ];
+  await refuse(
+    "arrange_storyboard",
+    { order: typed, pages: as("After Runaway") },
+    /known as Runaway: Debrief/,
+  );
+  await call("arrange_storyboard", { order: typed, pages: as("") });
+  b = await board();
+  assert.equal(title("after-runaway"), "Runaway: Debrief");
+  assert.deepEqual(b.gaps.runaway, ["opening", "mission", "journal"]);
+  await agent("check_story", { manuscript });
+  await agent("prepare_scene", { manuscript, placement: "after-runaway" });
+  assert.equal(edition, manuscript + "-draft");
+  console.log("Folder types, stages, gaps and levels passed");
+}
+// What an agent can and cannot do when it names things.
+async function naming() {
+  const { world } = await agent("create_world", { title: "Name Bay" });
+  const { manuscript, edition, head } = await agent("start_manuscript", {
+    title: "Named",
+    world,
+  });
+  let expected = head;
+  const save = async (a, error = false) => {
+    const v = await agent(
+      a.page ? "write_card" : "arrange_storyboard",
+      { manuscript, expected, ...a },
+      error,
+    );
+    if (!error && !a.preview) expected = v.head;
+    return v;
+  };
+  const line = (id, speaker) => ({ id, kind: "line", speaker, body: "Row." });
+  // IDs in a request only hold it together.
+  const all = {
+    references: [
+      {
+        id: "c1",
+        kind: "Character",
+        title: "Ada",
+        scopes: ["product=" + manuscript],
+        links: [{ verb: "knows", target: "c2" }],
+      },
+      {
+        id: "c2",
+        kind: "Character",
+        title: "Bo",
+        scopes: ["product=" + manuscript],
+      },
+    ],
+    pages: [
+      { id: "bw1", kind: "Sequence", title: "A room on land" },
+      {
+        id: "bw2",
+        kind: "Tutorial",
+        parts: [{ kind: "instruction", body: "Tap." }],
+      },
+      {
+        id: "bw3",
+        kind: "Dialogue",
+        title: "An empty boat",
+        parts: [line("l1", "c1")],
+      },
+      { id: "e1", kind: "Event", title: "The boat drifts" },
+      {
+        id: "t1",
+        kind: "Thread",
+        title: "Who rowed",
+        parts: [
+          {
+            kind: "beat",
+            body: "Ada rows",
+            destination: "at3",
+            passages: ["l1"],
+            event: "e1",
+            role: "raises",
+            question: "Who?",
+            learner: "c2",
+          },
+        ],
+      },
+    ],
+    order: [
+      { id: "at1", page: "bw1" },
+      { id: "at2", page: "bw2", parent: "at1" },
+      { id: "at3", page: "bw3", parent: "at1" },
+      { id: "at4", page: "bw3" },
+    ],
+  };
+  await save({ ...all, preview: true });
+  const made = await save(all);
+  assert.deepEqual(made.named, {
+    c1: "ada",
+    c2: "bo",
+    bw1: "a-room-on-land",
+    bw2: "a-room-on-land-tutorial",
+    bw3: "an-empty-boat",
+    e1: "the-boat-drifts",
+    t1: "who-rowed",
+    at1: "a-room-on-land",
+    at2: "a-room-on-land-tutorial",
+    at3: "an-empty-boat",
+    at4: "an-empty-boat-2",
+  });
+  const board = await agent("read_storyboard", { manuscript });
+  assert.deepEqual(
+    board.order.map((o) => [o.id, o.page, o.parent || ""]),
+    [
+      ["a-room-on-land", "a-room-on-land", ""],
+      ["a-room-on-land-tutorial", "a-room-on-land-tutorial", "a-room-on-land"],
+      ["an-empty-boat", "an-empty-boat", "a-room-on-land"],
+      ["an-empty-boat-2", "an-empty-boat", ""],
+    ],
+  );
+  const known = board.pages.find((p) => p.kind === "Tutorial");
+  assert.equal(known.title, "A room on land: Tutorial");
+  const [thread] = await agent("read_plans", { manuscript, id: "who-rowed" });
+  const { step } = thread.steps[0];
+  assert.deepEqual(
+    [step.destination, step.passages, step.event, step.learner],
+    ["an-empty-boat", ["row"], "the-boat-drifts", "bo"],
+  );
+  const ada = await agent("read_character", { manuscript, id: "ada" });
+  assert.equal(ada.entry.links[0].target, "bo");
+  assert.equal(ada.appearances[0].dialogue[0].part.speaker, "ada");
+
+  const parent = "a-room-on-land";
+  const refuse = async (page, reason, more = { parent }) =>
+    assert.match(await save({ page, ...more }, true), reason);
+  await refuse(
+    { kind: "Scene", title: "A room on land" },
+    /repeats the section/,
+  );
+  await refuse(
+    { kind: "Scene", title: "A room on land • Play" },
+    /repeats the section/,
+  );
+  await refuse({ kind: "Scene", title: "an empty boat" }, /already titled/);
+  await refuse({ kind: "Tutorial" }, /already has an untitled Tutorial/);
+  await refuse({ kind: "Scene" }, /Give this Scene a title/, {});
+  await refuse({ kind: "Sequence" }, /Give this Sequence a title/);
+  // A name that only begins like the section is a name.
+  await save({ page: { kind: "Scene", title: "A room on landing" }, parent });
+  // The displayed name can come back in an edit, and is still not a title.
+  const kept = await save({
+    page: { ...known, synopsis: "How to row", parts: [] },
+  });
+  assert.equal(kept.pages[0].id, known.id);
+  const read = async (id) =>
+    (await seed("read_edition", { edition }, false)).book.pages.find(
+      (p) => p.id === id,
+    );
+  assert.equal((await read(known.id)).title, "");
+  // Out of its section, an untitled card has nothing to be known by.
+  const { order } = await agent("read_storyboard", { manuscript });
+  const out = order.map((o) => (o.id === known.id ? { ...o, parent: "" } : o));
+  out.push(out.splice(1, 1)[0]);
+  assert.match(await save({ order: out }, true), /Give this Tutorial a title/);
+  // A loop of new sections is refused, not followed.
+  const loop = [
+    { id: "x", page: "p", parent: "y" },
+    { id: "y", page: "q", parent: "x" },
+  ];
+  await save(
+    {
+      pages: [
+        { id: "p", kind: "Scene" },
+        { id: "q", kind: "Scene" },
+      ],
+      order: [...order, ...loop],
+    },
+    true,
+  );
+  // Titles that already repeat do not block other edits to those cards.
+  const twin = { kind: "Scene", title: "At the board" };
+  for (const id of ["how0", "how1"])
+    expected = (
+      await seed(
+        "write_card",
+        {
+          edition,
+          expected,
+          parent,
+          page: { ...twin, id },
+        },
+        false,
+      )
+    ).head;
+  const { version } = await read("how1");
+  await save({ page: { ...twin, id: "how1", version, synopsis: "Kept" } });
+  console.log("Names, labels and untitled cards passed");
+}
 async function slugs() {
   const { world } = await tool("create_world", { title: "Slug Bay" });
   assert.equal(world, "slug-bay");
@@ -1613,6 +2067,194 @@ async function ui() {
     throw err;
   }
 }
+// Define a type, sort an existing folder into its stages, and fill what is missing.
+async function stages() {
+  const { world } = await seed("create_world", { title: "Stage bay" }, false);
+  const made = await seed(
+    "start_manuscript",
+    { title: "Staged", world },
+    false,
+  );
+  const { edition } = made;
+  const read = () => call("/api/read_edition", { edition });
+  const pages = [
+    { id: "harbour", kind: "Sequence", title: "The harbour" },
+    { id: "ring", kind: "Comic", title: "One ring" },
+    { id: "deep", kind: "Sequence", title: "Deeper" },
+    { id: "run", kind: "Mission", title: "The harbour run" },
+    { id: "after", kind: "Choice", title: "After the harbour" },
+    { id: "loose", kind: "Choice", title: "Loose end" },
+  ];
+  const inside = { ring: "harbour", deep: "harbour", run: "deep" };
+  await call("/api/arrange_storyboard", {
+    edition,
+    expected: made.head,
+    pages,
+    order: pages.map(({ id }) => ({
+      id,
+      page: id,
+      parent: inside[id] || (id === "after" ? "harbour" : ""),
+    })),
+  });
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.setDefaultTimeout(6000);
+  await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
+  const saved = () =>
+    p.waitForFunction(
+      () => document.querySelector("footer .state")?.textContent === "Saved",
+    );
+  const choose = (hasText) =>
+    p.locator(".pop button").filter({ hasText }).first().click();
+  const press = (name) =>
+    p.getByRole("button", { name, exact: true }).first().click();
+  const tile = (name) => p.locator(`.k[aria-label="${name}"]`);
+  const gap = (name) =>
+    p.getByRole("button", { name: "Write The harbour: " + name, exact: true });
+  const shape = async () => {
+    await saved();
+    return (await read()).book.order.map((o) =>
+      [o.id, o.parent, o.stage].filter(Boolean).join(" "),
+    );
+  };
+  const board = async () => {
+    await p.goto(base);
+    await p
+      .locator("header nav button")
+      .filter({ hasText: "Storyboard" })
+      .click();
+  };
+  const title = async (id) =>
+    (await read()).book.pages.find((x) => x.id === id).title;
+  try {
+    await p.goto(base);
+    await tile("One ring").waitFor();
+    await press("Act actions");
+    await choose("Folder type");
+    await choose("Edit folder types");
+    await choose("New folder type");
+    await p.getByLabel("Name", { exact: true }).fill("Level");
+    await p.getByLabel("Text fields").fill("Location");
+    const rows = [
+      ["Opening", "Comic"],
+      ["Mission", "Mission"],
+      ["Debrief", "Choice"],
+      ["Journal", "Dossier"],
+    ];
+    for (const [i, [name, kind]] of rows.entries()) {
+      if (i) await choose("Add stage");
+      const n = i + 1;
+      await p.getByLabel("Stage " + n, { exact: true }).fill(name);
+      await p.getByLabel("Kinds for stage " + n).selectOption(kind);
+    }
+    await p.getByLabel("Several cards").last().check();
+    const pop = p.locator(".pop");
+    assert.ok(await pop.evaluate((x) => x.scrollWidth <= x.clientWidth));
+    await choose("Create folder type");
+    await pop.waitFor({ state: "detached" });
+
+    // Every card inside needs an answer. Nothing is guessed.
+    const before = await shape();
+    await press("Act actions");
+    await choose("Folder type");
+    await choose("Level");
+    const use = pop.getByRole("button", { name: "Use as Level" });
+    const picks = pop.locator("select");
+    assert.equal(await picks.count(), 3);
+    await picks.nth(0).selectOption("opening");
+    await picks.nth(1).selectOption("mission");
+    assert.ok(await use.isDisabled());
+    await picks.nth(2).selectOption("");
+    await use.click();
+    await tile("The harbour: Mission").waitFor();
+    const typed = [
+      "harbour",
+      "ring harbour opening",
+      "run harbour mission",
+      "after",
+      "loose",
+    ];
+    assert.deepEqual(await shape(), typed);
+    const run = (await read()).book.pages.find((x) => x.id === "run");
+    assert.equal(run.title, "");
+    assert.match(run.notes, /Earlier title: The harbour run/);
+    // One undo puts back the folder, the order and the titles.
+    await p.keyboard.press("Control+z");
+    await tile("The harbour run").waitFor();
+    assert.deepEqual(await shape(), before);
+    await p.keyboard.press("Control+Shift+z");
+    await tile("The harbour: Mission").waitFor();
+    assert.deepEqual(await shape(), typed);
+
+    // Drop a card into an empty stage, and find that a full folder refuses more.
+    await tile("After the harbour").dragTo(gap("Debrief"));
+    await tile("The harbour: Debrief").waitFor();
+    assert.ok((await shape()).includes("after harbour debrief"));
+    await tile("Loose end").dragTo(tile("The harbour: Debrief"));
+    await p.getByText("The harbour has no free stage for").waitFor();
+    await press("Dismiss");
+    assert.ok((await shape()).includes("loose"));
+
+    // Fill a gap. Its card is named by its folder and stage.
+    await gap("Journal").click();
+    await p.locator('section[aria-label="The harbour: Journal"]').waitFor();
+    assert.ok((await shape()).some((x) => x.endsWith("harbour journal")));
+
+    // A card that leaves the stage that named it keeps that name.
+    await board();
+    await tile("The harbour: Debrief").waitFor();
+    await tile("The harbour: Debrief").dragTo(tile("Loose end"));
+    await gap("Debrief").waitFor();
+    assert.ok((await shape()).includes("after"));
+    assert.equal(await title("after"), "The harbour: Debrief");
+
+    // An agent fills the stage while a card for it waits here to be saved.
+    let hold = true;
+    await p.route("**/api/arrange_storyboard", async (route) => {
+      if (hold) {
+        hold = false;
+        const { edition: now } = await read();
+        await agent("write_card", {
+          manuscript: made.manuscript,
+          expected: now.head,
+          parent: "harbour",
+          stage: "debrief",
+          page: { parts: [{ kind: "option", body: "Go", cue: "go=yes" }] },
+        });
+      }
+      await route.continue();
+    });
+    await gap("Debrief").click();
+    await p.waitForTimeout(1500);
+    const filled = (await shape()).filter((x) => x.endsWith(" debrief"));
+    assert.equal(filled.length, 1, filled.join());
+    // Neither card is lost. The later one waits beside the folder.
+    assert.equal(filled[0], "harbour.debrief harbour debrief");
+    assert.ok((await shape()).some((x) => /^harbour-debrief-\w+$/.test(x)));
+    assert.equal(await p.locator("footer .err").count(), 0);
+
+    // A new stage name reaches every folder of the type.
+    await board();
+    await tile("The harbour: Opening").waitFor();
+    await press("Act actions");
+    await choose("Folder type");
+    await choose("Edit folder types");
+    await choose("Level");
+    await p.getByLabel("Stage 1", { exact: true }).fill("Title card");
+    await choose("Save for every Level");
+    await tile("The harbour: Title card").waitFor();
+    assert.ok((await shape()).includes("ring harbour opening"));
+    await p.screenshot({ path: "target/stages.png" });
+    assert.deepEqual(errors, []);
+    console.log("Stages in the workbench passed");
+  } catch (e) {
+    await p.screenshot({ path: "target/stages.png" });
+    throw e;
+  } finally {
+    await p.close();
+  }
+}
 async function hostedLogin() {
   const browserPage = await browser.newPage();
   browserPage.setDefaultTimeout(7500);
@@ -1664,8 +2306,11 @@ try {
   // Each part has its own server and database, so they can run side by side.
   if (process.argv[2] === "browser") {
     await ui();
+    await stages();
     await hostedLogin();
   } else {
+    await naming();
+    await folders();
     await slugs();
     await editorial();
     await facts();
@@ -2028,7 +2673,11 @@ async function capabilities() {
     );
   const { manual } = await tool("read_manual");
   for (const name of manual.match(/`[a-z]+_[a-z_]+`/g))
-    if (!/reference_version|use_when|only_if|part_id|page_id/.test(name))
+    if (
+      !/folder_types|reference_version|use_when|only_if|part_id|page_id/.test(
+        name,
+      )
+    )
       assert(
         tools.some((t) => "`" + t.name + "`" === name),
         "the manual names " + name,

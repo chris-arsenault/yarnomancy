@@ -143,10 +143,11 @@ pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
     let mut out = vec![];
     for place in &b.order {
         if place.mode != Mode::Unordered
-            || place.game.as_ref().is_some_and(|g| {
+            || {
+                let g = b.game(place);
                 g.banter && a["banter"] != true
                     || !g.after.is_empty() && !completed.contains(&g.after)
-            })
+            }
             || (!place.parent.is_empty() && !within.contains(place.id.as_str()))
             || !active(&place.guard, &reader.route)
             || (!place.parent.is_empty() && !reader.visible.iter().any(|x| x.id == place.parent))
@@ -156,7 +157,7 @@ pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
         let page = b.page(&place.page)?;
         let passages = reader.material(page, &[])?;
         if !passages.is_empty() {
-            out.push(json!({"placement":place.id,"parent":place.parent,"game":place.game,"page_id":page.id,"kind":page.kind,"subject":page.subject,"passages":passages}));
+            out.push(json!({"placement":place.id,"parent":place.parent,"game":Some(b.game(place)).filter(|g|*g!=PlacementGame::default()),"page_id":page.id,"kind":page.kind,"subject":page.subject,"passages":passages}));
         }
     }
     Ok(out)
@@ -304,7 +305,7 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
                 .map(passage)
                 .collect();
             Ok(
-                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":p.title,"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
+                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":book.name(p),"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
                 "only_if":book.conditions(o).join(" "),"passages":passages}),
             )
         })
@@ -354,7 +355,7 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
                 }
             }
             let source = at.map(|i| book.page(&order[i].page)).transpose()?;
-            steps.push(json!({"step":step,"source":source.map(|p|&p.title),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
+            steps.push(json!({"step":step,"source":source.map(|p|book.name(p)),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
         }
         result.push(json!({"title":page.title,"id":page.id,"kind":page.kind,"version":page.version,"synopsis":page.synopsis,"steps":steps}));
     }
