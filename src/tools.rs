@@ -12,7 +12,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_storyboard",
-        "Read placements in order with summaries and IDs. Use edition.head as expected on edits.",
+        "Read placements in order with summaries and IDs. Use edition.head as expected on edits. A save is refused only when the card or order it changes has moved on since expected.",
         "!edition",
     ),
     (
@@ -62,8 +62,8 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "arrange_storyboard",
-        "Save the entire depth-first order. Reuse page IDs to repeat writing. Omitted placements are removed. Optionally provide new or revised cards.",
-        "!edition !expected !order pages summary",
+        "Save the entire depth-first order and any new or revised cards together. Reuse page IDs to repeat writing. Omitted placements are removed. Leave out order to save several cards in place.",
+        "!edition !expected order pages summary",
     ),
     (
         "read_library",
@@ -128,8 +128,8 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "reply_to_finding",
-        "Reply with status open, ready, resolved or rejected. Addressed is the revision that fixed it.",
-        "!edition !finding !last !body !status addressed",
+        "Reply or set status open, ready, resolved or rejected. Body may be empty when only the status changes. Addressed is the revision that fixed it.",
+        "!edition !finding !last !status body addressed",
     ),
     (
         "read_history",

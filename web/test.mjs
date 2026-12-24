@@ -120,6 +120,43 @@ async function editorial() {
   assert.match(await tool("reply_to_finding", reply, true), /changed/);
   const scene = await tool("prepare_scene", { edition, placement });
   assert.equal(scene.findings[0].replies[1].addressed, expected);
+  // Work on different cards never conflicts. The same card or order still does.
+  const opened = expected;
+  const elsewhere = await tool("write_card", {
+    ...context(),
+    page: { title: "Elsewhere", kind: "Prose", parts: [] },
+  });
+  const beside = await tool("revise_passage", {
+    ...newLine,
+    expected: opened,
+    part: { ...part, body: "I heard a bell twice." },
+  });
+  assert.match(
+    await tool("revise_passage", { ...newLine, expected: opened }, true),
+    /changed/,
+  );
+  const reversed = [...result.order].reverse();
+  assert.match(
+    await tool(
+      "arrange_storyboard",
+      { edition, expected: opened, order: reversed },
+      true,
+    ),
+    /order changed/,
+  );
+  const kept = await tool("arrange_storyboard", {
+    edition,
+    expected: opened,
+    order: result.order,
+  });
+  assert.equal(kept.order.length, 3, "a stale unchanged order keeps new cards");
+  const restored = await tool("arrange_storyboard", {
+    edition,
+    expected: kept.head,
+    pages: [{ ...beside.pages[0], parts: result.pages[0].parts }],
+    order: elsewhere.order.slice(0, 2),
+  });
+  expected = restored.head;
   const milestone = await tool("freeze_milestone", {
     ...context(),
     name: "First reading",

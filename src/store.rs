@@ -91,11 +91,7 @@ pub async fn book(db: &mut Db, e: &Edition, at: i64) -> Result<Book> {
             "Revision does not belong to this edition"
         )
     }
-    let order =
-        query_as("SELECT id,parent,page,guard FROM placement WHERE revision=$1 ORDER BY ordinal")
-            .bind(rev)
-            .fetch_all(&mut *db)
-            .await?;
+    let order = order(db, rev).await?;
     let pages_ = pages(
         db,
         "SELECT page,version FROM placement WHERE revision=$1 UNION SELECT page,version FROM plan_page WHERE revision=$1",
@@ -122,6 +118,14 @@ pub async fn book(db: &mut Db, e: &Edition, at: i64) -> Result<Book> {
         b.scope(&e.product, &e.context)
     }
     Ok(b)
+}
+async fn order(db: &mut Db, revision: i64) -> Result<Vec<Place>> {
+    Ok(
+        query_as("SELECT id,parent,page,guard FROM placement WHERE revision=$1 ORDER BY ordinal")
+            .bind(revision)
+            .fetch_all(db)
+            .await?,
+    )
 }
 async fn revision(
     db: &mut Db,
@@ -321,6 +325,52 @@ pub fn guard(e: &Edition, a: &Value) -> Result<()> {
     );
     Ok(())
 }
+// Writers and agents work on one edition at once. A save conflicts only when the
+// material it touches changed after the revision its author read.
+pub async fn seen(db: &mut Db, e: &Edition, a: &Value) -> Result<i64> {
+    let rev = num(a, "expected");
+    ensure!(
+        rev == e.head
+            || query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM revision WHERE edition=$1 AND id=$2)"
+            )
+            .bind(&e.id)
+            .bind(rev)
+            .fetch_one(db)
+            .await?,
+        "Supply expected from a revision of this edition"
+    );
+    Ok(rev)
+}
+pub fn unchanged(p: &Page, seen: i64) -> Result<()> {
+    ensure!(
+        p.version <= seen,
+        "{} changed. Read the current version before replacing it.",
+        p.title
+    );
+    Ok(())
+}
+// Keep cards placed by someone else unless this save rearranges the storyboard.
+async fn arrange(db: &mut Db, b: &mut Book, wanted: Vec<Place>, seen: i64) -> Result<()> {
+    if wanted == b.order {
+        return Ok(());
+    }
+    let before = order(db, seen).await?;
+    if wanted == before {
+        return Ok(());
+    }
+    ensure!(
+        before == b.order,
+        "The storyboard order changed. Read it again before rearranging."
+    );
+    for p in &b.pages {
+        if !p.plan() && !wanted.iter().any(|o| o.page == p.id) {
+            unchanged(p, seen)?;
+        }
+    }
+    b.order = wanted;
+    Ok(())
+}
 pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Value> {
     let id = uid();
     let (product, name, basis, b) = if op == "start_product" {
@@ -368,12 +418,13 @@ pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Va
     Ok(json!({"edition":id,"head":rev,"product":product}))
 }
 pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) -> Result<Value> {
-    guard(e, a)?;
+    let seen = seen(db, e, a).await?;
     ensure!(!e.frozen, "Branch this milestone to edit its contents");
     let mut b = book(db, e, 0).await?;
     let mut changed = Vec::new();
     if op == "revise_passage" {
         let mut p = b.page(required(a, "page_id")?)?.clone();
+        unchanged(&p, seen)?;
         let part: Part = serde_json::from_value(a["part"].clone())?;
         let slot = p
             .parts
@@ -384,14 +435,19 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) 
         changed.push(p);
     } else if op == "remove_plan" {
         let id = required(a, "page_id")?;
-        ensure!(
-            b.pages.iter().any(|p| p.id == id && p.plan()),
-            "Select a story or experience plan"
-        );
+        let plan = b
+            .pages
+            .iter()
+            .find(|p| p.id == id && p.plan())
+            .context("Select a story or experience plan")?;
+        unchanged(plan, seen)?;
         b.pages.retain(|p| p.id != id);
     } else if op == "arrange_storyboard" {
         changed = serde_json::from_value(a.get("pages").cloned().unwrap_or(json!([])))?;
-        b.order = serde_json::from_value(a["order"].clone())?;
+        if !a["order"].is_null() {
+            let wanted = serde_json::from_value(a["order"].clone())?;
+            arrange(db, &mut b, wanted, seen).await?;
+        }
     } else {
         let mut p: Page = serde_json::from_value(a["page"].clone())?;
         if let Some(source) = a["script"].as_str() {

@@ -9,9 +9,10 @@ pub async fn findings(db: &mut Db, e: &Edition) -> Result<Vec<Value>> {
     list(db,"SELECT to_json(t) FROM (SELECT f.*, (SELECT json_agg(r ORDER BY r.id) FROM response r WHERE r.finding=f.id) AS replies FROM finding f WHERE edition=$1 ORDER BY revision DESC,id)t",&e.id).await
 }
 pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) -> Result<Value> {
-    let msg = required(a, "body")?;
+    let msg = s(a, "body").trim();
     let id = if op == "comment_on_story" {
-        guard(e, a)?;
+        required(a, "body")?;
+        let seen = seen(db, e, a).await?;
         let b = book(db, e, 0).await?;
         let place = s(a, "placement");
         let page = s(a, "page_id");
@@ -28,6 +29,9 @@ pub async fn discuss(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str
         }
         if !page.is_empty() {
             let p = b.page(page)?;
+            if b.pages.iter().any(|x| x.id == page) {
+                unchanged(p, seen)?;
+            }
             for target in [part, through] {
                 ensure!(
                     target.is_empty() || p.parts.iter().any(|x| x.id == target),

@@ -75,7 +75,7 @@ pub struct Page {
     #[sqlx(skip)]
     pub links: Vec<Link>,
 }
-#[derive(Debug, Clone, Default, Deserialize, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, sqlx::FromRow)]
 #[serde(default, deny_unknown_fields)]
 pub struct Place {
     pub id: String,
