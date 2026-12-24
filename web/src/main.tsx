@@ -57,6 +57,7 @@ import {
   shelfOf,
   openEntry,
   openFinding,
+  openPages,
   restore,
   scenes,
   setUi,
@@ -253,6 +254,12 @@ function Rail() {
   const [fold, setFold] = useState<string[]>([]);
   const toggle = (k: string) =>
     setFold(fold.includes(k) ? fold.filter((x) => x !== k) : [...fold, k]);
+  // Previous and next can move past what the outline shows.
+  useEffect(() => {
+    document
+      .querySelector('.rail [aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [u.place]);
   const readOnly = edition.frozen;
   const is = {
     open: (s: string) => s === "open",
@@ -478,12 +485,11 @@ function Rail() {
         const d = depth(book.order, o);
         if (p.kind === "Sequence")
           return (
-            <button
+            <div
               key={o.id}
               className="r act"
-              style={{ paddingLeft: 8 + d * 12 }}
-              aria-expanded={!fold.includes(o.id)}
-              onClick={() => toggle(o.id)}
+              style={{ paddingLeft: 4 + d * 12 }}
+              aria-current={o.id === u.place}
               onContextMenu={(e) => {
                 e.preventDefault();
                 cardMenu(
@@ -494,13 +500,28 @@ function Rail() {
                 );
               }}
             >
-              {fold.includes(o.id) ? (
-                <ChevronRight aria-hidden />
-              ) : (
-                <ChevronDown aria-hidden />
-              )}
-              <span>{p.title}</span>
-            </button>
+              <button
+                className="twist"
+                aria-expanded={!fold.includes(o.id)}
+                aria-label={"Contents of " + p.title}
+                onClick={() => toggle(o.id)}
+              >
+                {fold.includes(o.id) ? (
+                  <ChevronRight aria-hidden />
+                ) : (
+                  <ChevronDown aria-hidden />
+                )}
+              </button>
+              <button
+                className="into"
+                onClick={() => {
+                  setUi({ drawer: false });
+                  jump(o.id);
+                }}
+              >
+                {p.title}
+              </button>
+            </div>
           );
         const n = open(o, p);
         return row(
@@ -514,14 +535,7 @@ function Rail() {
               {n}
             </b>
           ),
-          () => {
-            setUi({ place: o.id });
-            if (getUi().view === "Storyboard" && !u.plan)
-              document
-                .querySelector(`.k[aria-pressed="true"]`)
-                ?.scrollIntoView({ block: "nearest" });
-            else jump(o.id);
-          },
+          () => jump(o.id),
           (at) => cardMenu(at, o.id, readOnly, "Storyboard"),
           d,
         );
@@ -778,9 +792,7 @@ function Studio() {
               key={v}
               aria-current={u.view === v ? "page" : undefined}
               onClick={() =>
-                v === "Manuscript" && u.place && u.view !== "Manuscript"
-                  ? jumpBack()
-                  : go(v)
+                v === "Manuscript" && u.view !== v ? openPages() : go(v)
               }
             >
               <I aria-hidden />
@@ -836,20 +848,11 @@ function Studio() {
     </>
   );
 }
-// Return to where the writer was, unless a different scene was picked meanwhile.
-let left = "";
-function jumpBack() {
-  const { place } = getUi();
-  if (left === place) go("Manuscript");
-  else jump(place);
-}
 function App() {
   const { state, loading, error } = useStudio();
   const cat = useCatalog();
   const [auth, setAuth] = useState(false);
-  const u = useUi();
   const e = state?.edition.id;
-  if (u.view === "Manuscript") left = u.place;
   const start = async () => {
     try {
       if (await connect()) await store.open();

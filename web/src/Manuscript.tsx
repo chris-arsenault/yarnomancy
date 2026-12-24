@@ -1,6 +1,8 @@
-import { memo, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useRef, type ReactNode } from "react";
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Ellipsis,
   FolderPlus,
@@ -11,6 +13,7 @@ import {
   MessageSquare,
   MoveLeft,
   MoveRight,
+  Pencil,
   Plus,
   Repeat2,
   StickyNote,
@@ -42,7 +45,10 @@ import {
   LinkMenu,
   live,
   openEntry,
+  opened,
   remove,
+  rename,
+  scenes,
   setGuard,
   setUi,
   shift,
@@ -394,29 +400,53 @@ export function cardMenu(
       icon={MessageSquare}
       k="c"
       run={() => {
-        if (from === "Storyboard" && !act) jump(place);
-        if (act) return;
+        if (from === "Storyboard") jump(place);
         startComment({ page: p.id, place });
       }}
     >
       Comment
     </Item>
   );
-  if (readOnly) return pop(at, "Scene actions", talk);
+  const open = from === "Storyboard" && (
+    <Item icon={BookOpen} run={() => jump(place)}>
+      Open
+    </Item>
+  );
+  if (readOnly)
+    return pop(
+      at,
+      "Scene actions",
+      <>
+        {open}
+        {!act && talk}
+      </>,
+    );
   pop(
     at,
     "Scene actions",
     <>
-      {!act &&
-        (from === "Storyboard" ? (
-          <Item icon={BookOpen} run={() => jump(place)}>
-            Open in Pages
-          </Item>
-        ) : (
-          <Item icon={LayoutGrid} run={() => go("Storyboard", { place })}>
-            Show on storyboard
-          </Item>
-        ))}
+      {open || (
+        <Item
+          icon={LayoutGrid}
+          run={() => {
+            go("Storyboard", { place, plan: "" });
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                document
+                  .querySelector('.k[aria-current="true"]')
+                  ?.scrollIntoView({ block: "center" }),
+              ),
+            );
+          }}
+        >
+          Show on storyboard
+        </Item>
+      )}
+      {(!act || o.parent) && (
+        <Item icon={Pencil} run={() => rename(place)}>
+          Rename
+        </Item>
+      )}
       {!act && talk}
       <Item
         icon={StickyNote}
@@ -527,7 +557,7 @@ export function cardMenu(
                 <KindMenu
                   choose={(kind) => {
                     const n = addCard(kind, { after: place });
-                    if (from === "Manuscript") jump(n);
+                    if (from === "Manuscript") jump(n, "", "", true);
                   }}
                 />,
               )
@@ -595,22 +625,38 @@ function repeat(place: string) {
 }
 export function Manuscript() {
   const { state, conflicts } = useStudio();
-  const { comment, draft, filter } = useUi();
+  const { comment, draft, filter, open, place } = useUi();
   const { book, findings, edition } = state!;
   const { library, order, pages } = book;
   const tones = useTones(library);
   const sheet = useRef<HTMLDivElement>(null);
+  const { at, section, inside } = useMemo(
+    () => opened(book, open, place),
+    [book, open, place],
+  );
   const shown = useMemo(
     () =>
       findings.filter(
         (f) =>
-          order.some((o) => o.id === f.placement || o.page === f.page) &&
+          inside.some((o) =>
+            f.placement ? o.id === f.placement : o.page === f.page,
+          ) &&
           (live(f) || f.id === comment || (filter === "done" && !live(f))),
       ),
-    [findings, order, comment, filter],
+    [findings, inside, comment, filter],
   );
   const chosen = findings.find((f) => f.id === comment);
-  const last = order.filter((o) => !o.parent).at(-1);
+  const titled = (o: Place) => pages.find((x) => x.id === o.page);
+  const acts = order.filter((o) => titled(o)?.kind === "Sequence");
+  const peers = section ? acts : scenes(book).map((x) => x.place);
+  const n = peers.findIndex((o) => o.id === at?.id);
+  const [before, after] = [peers[n - 1], peers[n + 1]];
+  const above: Place[] = [];
+  for (let o = at; o?.parent;) {
+    o = order.find((x) => x.id === o!.parent)!;
+    above.unshift(o);
+  }
+  const act = section ? titled(at!) : undefined;
   return (
     <div
       className="ms"
@@ -635,33 +681,73 @@ export function Manuscript() {
       }}
     >
       <div className="page" ref={sheet}>
-        {order.map((o) => {
-          const p = pages.find((x) => x.id === o.page);
+        {at && (
+          <nav className="crumbs" aria-label="Where this is">
+            {above.map((o) => (
+              <Fragment key={o.id}>
+                <button onClick={() => jump(o.id)}>{titled(o)?.title}</button>
+                <ChevronRight aria-hidden />
+              </Fragment>
+            ))}
+            <span>{titled(at)?.title}</span>
+            <Glyph
+              icon={ChevronLeft}
+              tip={before ? "Previous: " + titled(before)?.title : "Previous"}
+              disabled={!before}
+              run={() => jump(before.id)}
+            />
+            <Glyph
+              icon={ChevronRight}
+              tip={after ? "Next: " + titled(after)?.title : "Next"}
+              disabled={!after}
+              run={() => jump(after.id)}
+            />
+          </nav>
+        )}
+        {act && (
+          <div className="sc act" id={"scene-" + at.id} data-page={act.id}>
+            <h1>
+              <Plain
+                single
+                value={act.title}
+                label="Act title"
+                owner={"title-" + at.id}
+                readOnly={edition.frozen}
+                change={(title) =>
+                  store.patch(
+                    act.id,
+                    (x) => ({ ...x, title }),
+                    "Renamed an act",
+                    act.id + "t",
+                  )
+                }
+              />
+            </h1>
+            {!edition.frozen && (
+              <Glyph
+                icon={Ellipsis}
+                tip="Act actions"
+                run={(el) => cardMenu(el, at.id, false, "Manuscript")}
+              />
+            )}
+          </div>
+        )}
+        {inside.map((o) => {
+          const p = titled(o);
           if (!p) return null;
-          if (p.kind === "Sequence")
+          if (p.kind === "Sequence") {
+            const all = children(order, o.id).filter(
+              (x) => titled(x)?.kind !== "Sequence",
+            ).length;
             return (
-              <div
-                className="act"
-                key={o.id}
-                id={"scene-" + o.id}
-                data-page={p.id}
-              >
-                <Plain
-                  single
-                  value={p.title}
-                  label="Act title"
-                  readOnly={edition.frozen}
-                  change={(title) =>
-                    store.patch(
-                      p.id,
-                      (x) => ({ ...x, title }),
-                      "Renamed an act",
-                      p.id + "t",
-                    )
-                  }
-                />
-              </div>
+              <button className="sub" key={o.id} onClick={() => jump(o.id)}>
+                <Icon kind={p.kind} />
+                <span>{p.title}</span>
+                <small>{all + (all === 1 ? " card" : " cards")}</small>
+                <ChevronRight aria-hidden />
+              </button>
             );
+          }
           const mine = shown.filter(
             (f) => f.page === p.id && (!f.placement || f.placement === o.id),
           );
@@ -688,12 +774,13 @@ export function Manuscript() {
                   <KindMenu
                     choose={(k) =>
                       jump(
-                        addCard(k, {
-                          parent:
-                            last && store.page(last.page)?.kind === "Sequence"
-                              ? last.id
-                              : "",
-                        }),
+                        addCard(
+                          k,
+                          section ? { parent: at!.id } : { after: at?.id },
+                        ),
+                        "",
+                        "",
+                        true,
                       )
                     }
                   />,
@@ -701,9 +788,29 @@ export function Manuscript() {
               }
             >
               <Plus aria-hidden />
-              {order.length ? "Next scene" : "First scene"}
+              {!at
+                ? "First scene"
+                : section
+                  ? "Add scene here"
+                  : "Add scene after this"}
             </button>
           </div>
+        )}
+        {(before || after) && (
+          <nav className="turn" aria-label="Previous and next">
+            {before && (
+              <button onClick={() => jump(before.id)}>
+                <ChevronLeft aria-hidden />
+                <span>{titled(before)?.title}</span>
+              </button>
+            )}
+            {after && (
+              <button className="on" onClick={() => jump(after.id)}>
+                <span>{titled(after)?.title}</span>
+                <ChevronRight aria-hidden />
+              </button>
+            )}
+          </nav>
         )}
       </div>
       <Margin findings={shown} sheet={sheet} />

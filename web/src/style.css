@@ -358,6 +358,22 @@ header nav button[aria-current="page"] {
   height: 14px;
   color: var(--mute);
 }
+.rail .twist {
+  flex: none;
+  width: 20px;
+  height: 26px;
+}
+.rail .into {
+  flex: 1;
+  height: 26px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-weight: inherit;
+}
+.rail .r:has(> .twist) {
+  gap: 0;
+}
 .rail .r.act {
   font-weight: 650;
   margin-top: var(--s1);
@@ -651,10 +667,107 @@ mark {
   grid-column: 4;
   position: relative;
 }
-.page .act {
-  font: 650 13px/20px var(--sans);
+.crumbs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 var(--s4) 0 34px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
   color: var(--mute);
-  padding: var(--s5) var(--s5) 0 40px;
+}
+.crumbs > button:not(.g),
+.crumbs > span {
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumbs > button:not(.g):hover {
+  background: #0000000a;
+  color: var(--ink);
+}
+.crumbs > span {
+  flex: 1;
+  color: var(--ink);
+}
+.crumbs > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.crumbs .g {
+  flex: none;
+}
+.sc h1 {
+  font: 600 26px/1.25 var(--serif);
+  flex: 1;
+  min-width: 0;
+}
+.sub:not(.k) {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: calc(100% - 80px);
+  margin: var(--s2) 40px 0;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  text-align: left;
+}
+.sub:not(.k):hover {
+  border-color: #b7adb9;
+}
+.sub:not(.k) span {
+  flex: 1;
+  min-width: 0;
+  font: 600 16px/1.3 var(--serif);
+}
+.sub:not(.k) svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.sub:not(.k) small {
+  color: var(--mute);
+}
+.turn {
+  display: flex;
+  gap: var(--s4);
+  margin: var(--s4) var(--s5) 0 34px;
+}
+.turn button {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--acc);
+}
+.turn button:hover {
+  background: var(--tint);
+}
+.turn .on {
+  margin-left: auto;
+}
+.turn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 .sc {
   display: flex;
@@ -1306,13 +1419,6 @@ div.hh[tabindex]:hover,
   color: var(--mute);
   font-size: 12px;
 }
-.head .g {
-  opacity: 0;
-}
-.head:hover .g,
-.head:focus-within .g {
-  opacity: 1;
-}
 .head .branch {
   width: 12px;
   height: 12px;
@@ -1338,7 +1444,7 @@ div.hh[tabindex]:hover,
 .k:hover {
   border-color: #b7adb9;
 }
-.k[aria-pressed="true"] {
+.k[aria-current="true"] {
   border-color: var(--acc);
   box-shadow: 0 0 0 1px var(--acc);
 }
@@ -1388,6 +1494,15 @@ div.hh[tabindex]:hover,
   line-height: 1.35;
   min-height: 0;
 }
+.k .f .n {
+  flex: none;
+  white-space: nowrap;
+}
+.k .avs {
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+}
 .k .f {
   display: flex;
   gap: var(--s2);
@@ -1395,33 +1510,29 @@ div.hh[tabindex]:hover,
   height: 18px;
   flex: none;
 }
-.k .f .g {
-  width: 22px;
-  height: 22px;
-  margin: -2px -4px -2px -6px;
+.k .menu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  color: var(--ink);
 }
-.act-on {
-  opacity: 0;
-  width: 0 !important;
+.k .menu:hover {
+  background: var(--tint);
 }
-.k:hover .act-on,
-.k:focus-within .act-on,
-.act-on:focus-visible {
-  opacity: 1;
-  width: 22px !important;
+.k .t {
+  margin-right: 24px;
 }
 .pic {
   position: absolute;
-  right: 0;
-  top: 0;
+  inset: 0 auto 0 0;
   width: 56px;
-  height: 76px;
-  border-radius: 0 5px 0 6px;
+  border-radius: 5px 0 0 5px;
   overflow: hidden;
 }
-.pic ~ .t,
-.pic ~ p {
-  margin-right: 56px;
+.k:has(> .pic) {
+  padding-left: 64px;
 }
 .k.sub {
   background: #f3f0ee;
@@ -2603,7 +2714,6 @@ legend {
     padding-left: var(--s4);
     padding-right: 40px;
   }
-  .page .act,
   .sc,
   .cx,
   .mi,
@@ -2662,16 +2772,13 @@ legend {
   .head .under {
     flex: none;
   }
-  .head .g {
-    opacity: 1;
-  }
   .add {
     height: 44px;
     grid-column: 1 / -1;
   }
-  .act-on {
-    opacity: 1;
-    width: 28px !important;
+  .k .menu {
+    width: 32px;
+    height: 32px;
   }
   .ct {
     padding: var(--s4);

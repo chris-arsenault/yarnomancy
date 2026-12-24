@@ -2,8 +2,10 @@ import { useState, type DragEvent } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Ellipsis,
   GitBranch,
+  ListChecks,
   MessageSquare,
   Play,
   Plus,
@@ -47,6 +49,11 @@ import { cardMenu } from "./Manuscript";
 import { choosePassages, slotText } from "./Passage";
 import { Thread, Compose } from "./Comments";
 
+const say = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
+const within = (b: Book, act: string) =>
+  children(b.order, act).filter(
+    (o) => b.pages.find((p) => p.id === o.page)?.kind !== "Sequence",
+  ).length;
 const count = (p: Page) => {
   const panels = p.parts.filter((b) => b.kind === "panel").length;
   const options = p.parts.filter((b) => b.kind === "option").length;
@@ -56,7 +63,6 @@ const count = (p: Page) => {
     (n, b) => n + b.body.split(/\s+/).filter(Boolean).length,
     0,
   );
-  const say = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
   return panels
     ? say(panels, "panel")
     : p.kind === "Choice"
@@ -148,7 +154,7 @@ export function Board() {
 }
 function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
   const { findings } = useStudio().state!;
-  const { place: current } = useUi();
+  const { place: current, naming } = useUi();
   const tones = useTones(book.library);
   const card = (o: Place) => book.pages.find((p) => p.id === o.page)!;
   const drop = useDrop((id, target, after) => {
@@ -236,9 +242,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                     }
                   />
                   <span className="under">
-                    <small>
-                      {cards.length} {cards.length === 1 ? "scene" : "scenes"}
-                    </small>
+                    <small>{say(within(book, act.id), "card")}</small>
                     {act.guard && (
                       <GitBranch
                         aria-hidden
@@ -285,13 +289,15 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                     tabIndex={0}
                     role="button"
                     aria-label={c.title}
-                    aria-pressed={o.id === current}
+                    aria-current={o.id === current}
                     draggable={!readOnly}
                     onDragStart={() => (carried = o.id)}
                     onDragEnd={() => (carried = "")}
                     {...(readOnly ? {} : drop.on(o.id))}
-                    onClick={() => setUi({ place: o.id })}
-                    onDoubleClick={() => jump(o.id)}
+                    onClick={(e) => {
+                      if (!(e.target as HTMLElement).closest("textarea"))
+                        jump(o.id);
+                    }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setUi({ place: o.id });
@@ -336,12 +342,13 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                       <span data-tip={cardName(c.kind)}>
                         <Icon kind={c.kind} />
                       </span>
-                      {o.id === current && !readOnly ? (
+                      {o.id === naming && !readOnly ? (
                         <Plain
                           single
                           value={c.title}
                           label="Card title"
                           owner={"title-" + o.id}
+                          onBlur={() => setUi({ naming: "" })}
                           change={(title) =>
                             store.patch(
                               c.id,
@@ -357,7 +364,11 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                     </div>
                     <p>{c.synopsis}</p>
                     <div className="f">
-                      <span className="n">{count(c)}</span>
+                      <span className="n">
+                        {c.kind === "Sequence"
+                          ? say(within(book, o.id), "card")
+                          : count(c)}
+                      </span>
                       {open > 0 && (
                         <span
                           className="n o"
@@ -401,16 +412,16 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                             />
                           ))}
                       </span>
-                      <Glyph
-                        className="act-on"
-                        icon={Ellipsis}
-                        tip="Card actions"
-                        run={(el) => {
-                          setUi({ place: o.id });
-                          cardMenu(el, o.id, readOnly, "Storyboard");
-                        }}
-                      />
                     </div>
+                    <Glyph
+                      className="menu"
+                      icon={Ellipsis}
+                      tip="Card actions"
+                      run={(el) => {
+                        setUi({ place: o.id });
+                        cardMenu(el, o.id, readOnly, "Storyboard");
+                      }}
+                    />
                   </article>
                 );
               })}
@@ -707,7 +718,11 @@ function Audience({
                   onDragStart={() => (carried = b.id)}
                   onDragEnd={() => (carried = "")}
                   {...(readOnly ? {} : drop.on(b.id))}
-                  onDoubleClick={() => jump(src.at.id, b.passages[0])}
+                  role="button"
+                  onClick={(e) => {
+                    if (!(e.target as HTMLElement).closest("button"))
+                      jump(src.at.id, b.passages[0]);
+                  }}
                   onKeyDown={(e) => {
                     if (e.target === e.currentTarget && e.key === "Enter")
                       jump(src.at.id, b.passages[0]);
@@ -737,23 +752,52 @@ function Audience({
                         />
                       ))}
                     </span>
-                    {!readOnly && (
-                      <Glyph
-                        className="act-on"
-                        icon={Trash2}
-                        tip="Leave out of this order"
-                        run={() =>
-                          write(
-                            groups.map((x) => ({
-                              ...x,
-                              slots: x.slots.filter((y) => y !== b),
-                            })),
-                            "Left out " + src.card.title,
-                          )
-                        }
-                      />
-                    )}
                   </div>
+                  <Glyph
+                    className="menu"
+                    icon={Ellipsis}
+                    tip="Card actions"
+                    run={(el) =>
+                      pop(
+                        el,
+                        "Card actions",
+                        <>
+                          <Item
+                            icon={BookOpen}
+                            run={() => jump(src.at.id, b.passages[0])}
+                          >
+                            Open
+                          </Item>
+                          {!readOnly && (
+                            <>
+                              <Item
+                                icon={ListChecks}
+                                run={() => choosePassages(el, p.id, b)}
+                              >
+                                Choose lines…
+                              </Item>
+                              <hr />
+                              <Item
+                                icon={Trash2}
+                                bad
+                                run={() =>
+                                  write(
+                                    groups.map((x) => ({
+                                      ...x,
+                                      slots: x.slots.filter((y) => y !== b),
+                                    })),
+                                    "Left out " + src.card.title,
+                                  )
+                                }
+                              >
+                                Leave out of this order
+                              </Item>
+                            </>
+                          )}
+                        </>,
+                      )
+                    }
+                  />
                 </article>
               );
             })}

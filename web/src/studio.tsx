@@ -43,6 +43,9 @@ export type Draft = {
 type Ui = {
   view: View;
   place: string;
+  // The card or section that Pages shows, and the card being named on the board.
+  open: string;
+  naming: string;
   cast: string;
   world: string;
   guide: string;
@@ -59,6 +62,8 @@ type Ui = {
 export const useUi = create<Ui>()(() => ({
   view: "Storyboard",
   place: "",
+  open: "",
+  naming: "",
   cast: "",
   world: "",
   guide: "",
@@ -82,6 +87,7 @@ export function setUi(change: Partial<Ui>) {
       JSON.stringify({
         view: ui.view === "Read" ? ui.back : ui.view,
         place: ui.place,
+        open: ui.open,
         cast: ui.cast,
         world: ui.world,
         guide: ui.guide,
@@ -101,6 +107,8 @@ export function restore(edition: string) {
     // Without a manuscript there is only knowledge to show.
     view: at?.product ? "Storyboard" : "World",
     place: "",
+    open: "",
+    naming: "",
     cast: "",
     world: "",
     guide: "",
@@ -130,8 +138,35 @@ export function go(view: View, change: Partial<Ui> = {}) {
     if (main()) main()!.scrollTop = scrolls.get(view) || 0;
   });
 }
-export function jump(place: string, part = "", comment = "") {
-  go("Manuscript", { place, comment });
+const isAct = (o: Place) => store.page(o.page)?.kind === "Sequence";
+// Pages shows one card, or a section with the cards directly inside it.
+export function opened(b: Book, open: string, place: string) {
+  const at =
+    b.order.find((o) => o.id === open) ||
+    b.order.find((o) => o.id === place) ||
+    scenes(b)[0]?.place ||
+    b.order[0];
+  const section = !!at && isAct(at);
+  return {
+    at,
+    section,
+    inside: section
+      ? b.order.filter((o) => o.parent === at.id)
+      : at
+        ? [at]
+        : [],
+  };
+}
+const inView = (place: string) =>
+  opened(store.book, getUi().open, "").inside.some((o) => o.id === place);
+// Open a card or section in Pages. With stay, a section that already shows the
+// card stays open.
+export function jump(place: string, part = "", comment = "", stay = false) {
+  const { open } = getUi();
+  const keep = stay && !!open && inView(place);
+  go("Manuscript", { place, comment, naming: "", open: keep ? open : place });
+  if (!keep) scrolls.set("Manuscript", 0);
+  if (!keep && !part) return;
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       const root = main(),
@@ -152,6 +187,13 @@ export function openEntry(entry: string) {
   if (shelf === "Cast") go("Cast", { cast: entry });
   else if (shelf === "Guides") go("Guides", { guide: entry });
   else go("World", { world: entry });
+}
+
+// Return to where the writer was, unless another card was picked meanwhile.
+export function openPages() {
+  const { place, open } = getUi();
+  if (!place || place === open || inView(place)) go("Manuscript");
+  else jump(place);
 }
 
 /* Knowledge: who and what a manuscript can draw on */
@@ -229,7 +271,7 @@ export function openFinding(f: Finding) {
   const at =
     b.order.find((o) => o.id === f.placement) ||
     b.order.find((o) => o.page === f.page);
-  if (at) jump(at.id, f.part, f.id);
+  if (at) jump(at.id, f.part, f.id, true);
   else go("Compare", { since: f.revision, comment: f.id });
 }
 export const isPlan = (p: Page) =>
@@ -481,8 +523,12 @@ export function addCard(
     order: insert(b.order, [o], parent, before),
   });
   setUi({ place: o.id });
-  if (kind !== "Sequence") focusOn("title-" + o.id, "all");
+  if (kind !== "Sequence") rename(o.id);
   return o.id;
+}
+export function rename(place: string) {
+  if (getUi().view === "Storyboard") setUi({ naming: place });
+  focusOn("title-" + place, "all");
 }
 export function KindMenu({
   choose,
@@ -577,7 +623,7 @@ export function splitScene(place: string, part: string) {
     pages: [{ ...p, parts: p.parts.slice(0, n) }, next, ...links],
     order: insert(b.order, [cont], o.parent, before),
   });
-  jump(cont.id);
+  jump(cont.id, "", "", true);
 }
 
 /* Passages */

@@ -427,8 +427,38 @@ async function ui() {
       await p.screenshot({ path: `target/${v.toLowerCase()}.png` });
     }
 
+    // A click opens the card, and Pages shows nothing else.
+    const pages = () =>
+      $(".page .scene").evaluateAll((all) =>
+        all.map((x) => x.getAttribute("aria-label")),
+      );
+    await tab("Storyboard");
+    for (const k of await $(".k").all())
+      assert(await k.getByRole("button", { name: "Card actions" }).isVisible());
+    await $(".k").filter({ hasText: "Six minutes" }).click();
+    await scene("Six minutes").waitFor();
+    assert.deepEqual(await pages(), ["Six minutes"]);
+    await click("Next: Back to the light");
+    await scene("Back to the light").waitFor();
+    assert.deepEqual(await pages(), ["Back to the light"]);
+    // The menu does not open the card behind it.
+    await tab("Storyboard");
+    const corner = $(".k").filter({ hasText: "Six minutes" });
+    await corner.getByRole("button", { name: "Card actions" }).click();
+    await p.screenshot({ path: "target/card-menu.png" });
+    await choose("Rename");
+    await p.keyboard.type("Seven minutes");
+    await p.keyboard.press("Enter");
+    await saved();
+    assert(await card("Seven minutes"));
+    await p.keyboard.press("Control+z");
+    await saved();
+    assert(await card("Six minutes"));
+    // An act shows the cards directly inside it.
+    await outline("The flooded coast");
+    assert.equal((await pages()).length, 6);
+
     // Writing saves itself, and one undo takes a run of typing back.
-    await tab("Pages");
     const finn = scene("The keeper’s signal").getByRole("textbox", {
       name: "Finn says",
     });
@@ -496,6 +526,10 @@ async function ui() {
     await other
       .locator("header nav button")
       .filter({ hasText: "Pages" })
+      .click();
+    await other
+      .locator(".rail button")
+      .filter({ hasText: "The flooded coast" })
       .click();
     const eda = other.locator(".p textarea").filter({ hasText: "Eda steers" });
     await revise(signal.parts[1], "Eda steers for the light.");
@@ -565,6 +599,7 @@ async function ui() {
     );
 
     // A mission grows its own parts, with both endings side by side.
+    await outline("Back to the light");
     const mission = $(".mi").first();
     await mission.getByRole("button", { name: "Add", exact: true }).click();
     await choose("If it succeeds");
@@ -794,7 +829,7 @@ async function ui() {
     await tab("Pages");
     await $(".page strong").first().waitFor();
     assert.match(await $(".page").innerText(), /second sentence/);
-    await click("Next scene");
+    await click("Add scene after this");
     await choose("Dialogue");
     await p.keyboard.type("Words");
     await saved();
@@ -816,7 +851,7 @@ async function ui() {
     assert.match(await scene("Words").innerText(), /Nobody answers/);
 
     // A writer who never leaves the keyboard: every word has to land somewhere.
-    await click("Next scene");
+    await click("Add scene after this");
     await choose("Scene");
     await p.keyboard.type("The boathouse");
     await p.keyboard.press("Enter");
@@ -1045,6 +1080,7 @@ async function ui() {
     await $(".pop .go").click();
     await saved();
     await tab("Pages");
+    await outline("Words");
     assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
     await tab("Cast");
     await outline("Deleted");
