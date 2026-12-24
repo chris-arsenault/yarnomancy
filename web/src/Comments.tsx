@@ -17,6 +17,7 @@ import {
   MessageSquare,
   Reply,
   RotateCcw,
+  SendHorizontal,
   TextSelect,
   X,
 } from "lucide-react";
@@ -248,7 +249,7 @@ export function Compose({ p }: { p: Page }) {
       </div>
       <span className="do">
         <Glyph
-          icon={Check}
+          icon={SendHorizontal}
           tip="Post  Enter"
           disabled={!text.trim() || busy}
           run={() => void post()}

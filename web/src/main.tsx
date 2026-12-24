@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BookOpen,
@@ -10,9 +10,7 @@ import {
   Copy,
   Globe,
   Landmark,
-  Layers,
   LayoutGrid,
-  Link2,
   LogOut,
   Menu,
   MessageSquare,
@@ -48,8 +46,8 @@ import {
   go,
   isShelf,
   jump,
-  type Level,
-  levelOf,
+  levelName,
+  levels,
   live,
   onShelf,
   shelfOf,
@@ -73,20 +71,23 @@ import { Read } from "./Read";
 import { Compare } from "./Compare";
 import { StateIcon } from "./Comments";
 import { addGuide, Guide } from "./Guide";
-import { Begin, Where } from "./Where";
+import { Begin, GoneWorlds, Where } from "./Where";
+import { Overview } from "./Overview";
 import "@fontsource-variable/source-sans-3";
 import "@fontsource-variable/source-serif-4";
 import "./style.css";
 
 // The view, what its tab says, and whether it needs a manuscript.
 const views: [View, string, LucideIcon, boolean][] = [
+  ["Overview", "Overview", Globe, false],
   ["Storyboard", "Storyboard", LayoutGrid, true],
-  ["Manuscript", "Writing", BookOpen, true],
+  ["Manuscript", "Pages", BookOpen, true],
   ["Cast", "Cast", Users, false],
   ["World", "Lore", Landmark, false],
   ["Threads", "Threads", Network, true],
   ["Guides", "Guides", ScrollText, false],
 ];
+const listName = (v: View) => (isShelf(v) ? title(v) + " list" : "Scene list");
 const title = (v: View) => views.find((x) => x[0] === v)?.[1] || v;
 
 function Account() {
@@ -313,36 +314,7 @@ function Rail() {
       {note}
     </button>
   );
-  // Which entries belong to this manuscript, to its world, or everywhere.
   const shelf = isShelf(u.view) && !u.filter ? u.view : undefined;
-  const levels: [Level, string, LucideIcon][] = [
-    ...(edition.product
-      ? [
-          ["manuscript", "only in " + edition.title, BookOpen] as [
-            Level,
-            string,
-            LucideIcon,
-          ],
-        ]
-      : []),
-    ["world", "shared by all of " + edition.world_title, Globe],
-    ["general", "for every world", Layers],
-  ];
-  const mark = (p: Page) => {
-    const level = levelOf(p);
-    if (u.level || level === "manuscript" || edition.world === "general")
-      return null;
-    const [, tip, I] = levels.find((x) => x[0] === level) || [
-      "",
-      "Used here, but belongs elsewhere",
-      Link2,
-    ];
-    return (
-      <em className="lv" data-tip={tip[0].toUpperCase() + tip.slice(1)}>
-        <I aria-hidden />
-      </em>
-    );
-  };
   let body: ReactNode;
   if (u.filter) {
     const list = findings.filter((f) => is[u.filter as "open"](f.status));
@@ -393,89 +365,96 @@ function Rail() {
             : "Nothing finished yet."}
       </p>
     );
-  } else if (u.view === "Cast") {
-    const cast = onShelf(book, "Cast");
-    const now = book.library.some((p) => p.id === u.cast)
-      ? u.cast
-      : cast[0]?.id;
+  } else if (shelf) {
+    const all = onShelf(book, shelf);
+    const open = { Cast: u.cast, World: u.world, Guides: u.guide }[shelf];
+    const now = book.library.some((p) => p.id === open) ? open : all[0]?.id;
     const story = scenes(book);
-    body = cast.map((p) => {
-      const n = story.reduce((s, x) => s + spoken(x.card, p.id), 0);
+    const add = {
+      Cast: "Add a character to ",
+      World: "Add lore to ",
+      Guides: "Add a guide to ",
+    }[shelf];
+    const entry = (p: Page) => {
+      const n =
+        shelf === "Cast"
+          ? story.reduce((s, x) => s + spoken(x.card, p.id), 0)
+          : story.filter((s) => uses(s.card, p.id)).length;
+      const what = shelf === "Cast" ? "line" : "scene";
       return row(
         p.id,
         p.id === now,
-        <Face p={p} tone={tones[p.id]} />,
+        shelf === "Cast" ? (
+          <Face p={p} tone={tones[p.id]} />
+        ) : (
+          <Icon kind={p.kind} />
+        ),
         p.title,
-        <>
-          {mark(p)}
-          {n > 0 && <b className="n">{n}</b>}
-        </>,
+        n > 0 && (
+          <b
+            className="n"
+            data-tip={
+              (shelf === "Cast" ? "" : "In ") +
+              n +
+              " " +
+              what +
+              (n === 1 ? "" : "s")
+            }
+          >
+            {n}
+          </b>
+        ),
         () => openEntry(p.id),
       );
+    };
+    body = [...levels(), "linked" as const].map((level) => {
+      const mine = onShelf(book, shelf, level);
+      const name =
+        level === "linked" ? "From elsewhere, used here" : levelName(level);
+      if (level === "linked" && !mine.length) return null;
+      const shutUp = fold.includes(level);
+      // Long lists of lore are easier to scan by kind.
+      const kinds = shelf === "World" && mine.length > 8;
+      return (
+        <section key={level} aria-label={name}>
+          <div className="grp">
+            <button
+              className="r act"
+              aria-expanded={!shutUp}
+              onClick={() => toggle(level)}
+            >
+              {shutUp ? (
+                <ChevronRight aria-hidden />
+              ) : (
+                <ChevronDown aria-hidden />
+              )}
+              <span>{name}</span>
+              <b className="n">{mine.length}</b>
+            </button>
+            {!readOnly && level !== "linked" && (
+              <Glyph
+                icon={Plus}
+                tip={add + (level === "general" ? "every world" : name)}
+                run={(el) =>
+                  shelf === "Guides"
+                    ? addGuide(el, level)
+                    : addEntry(el, shelf === "Cast", level)
+                }
+              />
+            )}
+          </div>
+          {!shutUp &&
+            mine.map((p, i) => (
+              <Fragment key={p.id}>
+                {kinds && p.kind !== mine[i - 1]?.kind && (
+                  <div className="kind">{p.kind}</div>
+                )}
+                {entry(p)}
+              </Fragment>
+            ))}
+        </section>
+      );
     });
-  } else if (u.view === "World") {
-    const all = onShelf(book, "World");
-    const story = scenes(book);
-    const kinds = [...new Set(all.map((p) => p.kind))].sort();
-    const first = all[0]?.id;
-    const now = book.library.some((p) => p.id === u.world) ? u.world : first;
-    body = kinds.map((k) => (
-      <div key={k}>
-        <button
-          className="r act"
-          aria-expanded={!fold.includes(k)}
-          onClick={() => toggle(k)}
-        >
-          {fold.includes(k) ? (
-            <ChevronRight aria-hidden />
-          ) : (
-            <ChevronDown aria-hidden />
-          )}
-          <span>{k}</span>
-        </button>
-        {!fold.includes(k) &&
-          all
-            .filter((p) => p.kind === k)
-            .map((p) => {
-              const n = story.filter((s) => uses(s.card, p.id)).length;
-              return row(
-                p.id,
-                p.id === now,
-                <Icon kind={k} />,
-                p.title,
-                <>
-                  {mark(p)}
-                  {n > 0 && (
-                    <b
-                      className="n"
-                      data-tip={"In " + n + (n === 1 ? " scene" : " scenes")}
-                    >
-                      {n}
-                    </b>
-                  )}
-                </>,
-                () => openEntry(p.id),
-                undefined,
-                1,
-              );
-            })}
-      </div>
-    ));
-  } else if (u.view === "Guides") {
-    const all = onShelf(book, "Guides");
-    const now = book.library.some((p) => p.id === u.guide)
-      ? u.guide
-      : all[0]?.id;
-    body = all.map((p) =>
-      row(
-        p.id,
-        p.id === now,
-        <ScrollText aria-hidden />,
-        p.title,
-        mark(p),
-        () => openEntry(p.id),
-      ),
-    );
   } else {
     const hidden = new Set(
       fold.flatMap((x) =>
@@ -552,58 +531,11 @@ function Rail() {
         .filter((p) => p.removed && shelfOf(p) === shelf)
         .sort((a, b) => a.title.localeCompare(b.title));
   return (
-    <aside className={"rail" + (u.drawer ? " open" : "")} aria-label="Outline">
-      {(filter || !shelf) && (
-        <div className="railTop">{filter || <span className="sp" />}</div>
-      )}
-      {shelf && (
-        <div className="railTop">
-          {edition.world === "general" ? (
-            <span className="sp" />
-          ) : (
-            <div
-              className="chips levels"
-              role="group"
-              aria-label="Show knowledge"
-            >
-              {levels.map(([level, tip, I]) => {
-                const n = onShelf(book, shelf, level).length;
-                return (
-                  <button
-                    key={level}
-                    aria-pressed={u.level === level}
-                    aria-label={n + " " + tip}
-                    data-tip={n + " " + tip}
-                    onClick={() =>
-                      setUi({ level: u.level === level ? "" : level })
-                    }
-                  >
-                    <I aria-hidden />
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {!readOnly && shelf && (
-            <Glyph
-              icon={Plus}
-              tip={
-                {
-                  Cast: "Add a character",
-                  World: "Add lore",
-                  Guides: "Add a guide",
-                }[shelf]
-              }
-              run={(el) =>
-                shelf === "Guides"
-                  ? addGuide(el)
-                  : addEntry(el, shelf === "Cast")
-              }
-            />
-          )}
-        </div>
-      )}
+    <aside
+      className={"rail" + (u.drawer ? " open" : "")}
+      aria-label={listName(u.view)}
+    >
+      <div className="railTop">{filter}</div>
       <nav aria-label="Contents">
         {body}
         {gone.length > 0 && (
@@ -641,7 +573,7 @@ function Rail() {
   );
 }
 function Status() {
-  const { saving, dirty, error, said, undo, redo, state } = useStudio();
+  const { saving, dirty, error, said, offer, undo, redo, state } = useStudio();
   const { findings, edition } = state!;
   const open = findings.filter((f) => f.status === "open").length;
   const ready = findings.filter((f) => f.status === "ready").length;
@@ -682,6 +614,9 @@ function Status() {
       <span className="said" role="status">
         {said}
         {said && undo === said && <button onClick={store.undo}>Undo</button>}
+        {said && offer?.said === said && (
+          <button onClick={offer.run}>{offer.label}</button>
+        )}
       </span>
       <span className="sp" />
       {(open > 0 || ready > 0) && (
@@ -698,7 +633,7 @@ function Studio() {
   const { state } = useStudio();
   const u = useUi();
   const e = state!.edition;
-  const full = u.view === "Read" || u.view === "Compare";
+  const full = ["Read", "Compare", "Overview"].includes(u.view);
   useEffect(() => {
     const pull = () =>
       document.visibilityState === "visible" && void store.refresh();
@@ -744,7 +679,7 @@ function Studio() {
           <Glyph
             className="ph"
             icon={Menu}
-            tip="Outline"
+            tip={listName(u.view)}
             run={() => setUi({ drawer: !u.drawer })}
           />
         )}
@@ -761,7 +696,11 @@ function Studio() {
         <nav aria-label="Views">
           {views.map(([v, name, I, needs]) => (
             <button
-              hidden={needs && !e.product}
+              hidden={
+                v === "Overview"
+                  ? !!e.product || e.world === "general"
+                  : needs && !e.product
+              }
               key={v}
               aria-current={u.view === v ? "page" : undefined}
               onClick={() =>
@@ -806,6 +745,8 @@ function Studio() {
           <Manuscript />
         ) : u.view === "Cast" || u.view === "World" ? (
           <Entry key={u.view} person={u.view === "Cast"} />
+        ) : u.view === "Overview" ? (
+          <Overview />
         ) : u.view === "Guides" ? (
           <Guide />
         ) : u.view === "Threads" ? (
@@ -850,6 +791,7 @@ function App() {
     return () => removeEventListener("signin", show);
   }, []);
   const [shown, setShown] = useState<string>();
+  if (!e && shown) setShown(undefined);
   if (e && shown !== e) {
     setShown(e);
     queueMicrotask(() => restore(e));
@@ -879,7 +821,12 @@ function App() {
       ) : cat ? (
         <div className="welcome">
           <h1>Yarnomancy</h1>
+          <p>
+            Plan, write and review illustrated and interactive stories. Each
+            manuscript takes place in a world, and a world can hold many.
+          </p>
           <Begin />
+          <GoneWorlds />
           <button
             className="sample"
             disabled={busy}

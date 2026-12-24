@@ -43,11 +43,12 @@ import {
 } from "./model";
 import { line, store, useStudio } from "./store";
 import { Art, Ask, choosePicture, Glyph, Icon, Item, pop, Region } from "./ui";
-import { focusOn, Formatted, Plain, Rich, selection } from "./Text";
+import { focusAfter, focusOn, Formatted, Plain, Rich, selection } from "./Text";
 import {
   addPart,
   Conditions,
   dropPart,
+  findPerson,
   jump,
   LinkMenu,
   newEntry,
@@ -124,7 +125,7 @@ const screenplay = [
 ];
 const hints: Record<string, string> = {
   heading: "INT. PLACE, TIME",
-  action: "What happens",
+  action: "What happens, or Enter for dialogue",
   line: "What they say",
   paragraph: "Write, or paste a script",
   briefing: "What the player needs to know",
@@ -212,7 +213,11 @@ export function addMenu(at: Element, p: Page, after = "") {
             "",
             (x) => x.kind !== "Mission" && x.id !== p.id,
           );
-        if (k === "line" && !people(store.book).length)
+        const page = store.page(p.id)!;
+        const i = after
+          ? page.parts.findIndex((b) => b.id === after)
+          : page.parts.length - 1;
+        if (k === "line" && !nextSpeaker(page.parts, i))
           return pickPerson(at, "", (id, made) => {
             if (made) store.edit("Added " + made.title, { library: [made] });
             addPart(p.id, after, line(id));
@@ -444,9 +449,7 @@ export function parseScript(text: string, prose: boolean) {
       );
       if (cue) {
         const who = cue[2].trim();
-        const known = [...cast, ...made].find(
-          (x) => x.title.toLowerCase() === who.toLowerCase(),
-        );
+        const known = findPerson(who, [...cast, ...made]);
         if (known || cue[1]) {
           const person = known || newEntry("Character", who);
           if (!known) made.push(person);
@@ -460,6 +463,29 @@ export function parseScript(text: string, prose: boolean) {
   return { parts, made };
 }
 
+// Turn a line of action into speech, adding the speaker to the cast if new.
+function speakAs(p: string, b: Block, cue: string, body = "") {
+  const [, name, direction = ""] = cue.match(
+    /^([^(]+?)\s*(?:\((.*?)\)?)?$/,
+  ) || ["", cue];
+  const known = findPerson(name);
+  const who = known || newEntry("Character", name.trim());
+  const page = store.page(p)!;
+  const next = {
+    ...page,
+    parts: page.parts.map((x) =>
+      x.id === b.id
+        ? { ...x, kind: "line", speaker: who.id, direction, body }
+        : x,
+    ),
+  };
+  const lib = isEntry(page);
+  store.edit("Gave " + who.title + " a line", {
+    library: [...(known ? [] : [who]), ...(lib ? [next] : [])],
+    pages: lib ? [] : [next],
+  });
+  focusOn(b.id);
+}
 function onKey(e: KeyboardEvent<HTMLTextAreaElement>, p: string, b: Block) {
   const t = e.currentTarget;
   const parts = store.page(p)!.parts;
@@ -469,11 +495,26 @@ function onKey(e: KeyboardEvent<HTMLTextAreaElement>, p: string, b: Block) {
   if (e.nativeEvent.isComposing) return;
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    if (b.kind === "screen") return t.blur();
+    if (b.kind === "screen") return void focusAfter(t);
+    // "@Mara", or MARA for someone already in the cast, starts her line.
+    if (b.kind === "action" && none && caret === b.body.length) {
+      const name = b.body.trim();
+      if (/^@[^:\n]+$/.test(name)) return speakAs(p, b, name.slice(1));
+      if (name && name === name.toUpperCase() && findPerson(name))
+        return speakAs(p, b, name);
+    }
     if (!b.body && ["line", "action"].includes(b.kind))
       return turnInto(p, b, b.kind === "line" ? "action" : "line", t);
     const rest = b.body.slice(t.selectionEnd);
     let next: Block;
+    const below = parts[i + 1];
+    if (
+      b.kind === "heading" &&
+      !rest &&
+      below?.kind === "action" &&
+      !below.body
+    )
+      return focusOn(below.id);
     if (b.kind === "heading" || b.kind === "transition")
       next = block("action", rest);
     else if (b.kind === "line")
@@ -728,7 +769,13 @@ export const Passage = memo(function Passage({
         change={set}
         label={title}
         owner={b.id}
-        placeholder={hints[b.kind]}
+        placeholder={
+          p.kind === GUIDE
+            ? "Write the advice"
+            : b.kind === "paragraph" && isEntry(p)
+              ? "Write about " + p.title
+              : hints[b.kind]
+        }
         marked={!!marks}
         readOnly={readOnly}
         next={() => addPart(p.id, b.id, block(b.kind))}
@@ -741,7 +788,13 @@ export const Passage = memo(function Passage({
     content = (
       <Plain
         value={b.body}
-        change={set}
+        change={(v) => {
+          const cue =
+            b.kind === "action" && v.match(/^@([^:\n]{1,80}):\s*(.*)$/);
+          if (cue && cue[1].trim()) speakAs(p.id, b, cue[1].trim(), cue[2]);
+          // The space typed after "@Mara:" is not part of what she says.
+          else set(b.kind === "line" && !b.body ? v.trimStart() : v);
+        }}
         label={who ? who.title + " says" : title}
         owner={b.id}
         placeholder={hints[b.kind]}

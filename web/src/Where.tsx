@@ -20,7 +20,8 @@ import {
 import { api, type Catalog, type Edition } from "./model";
 import { store, useStudio, worldKey } from "./store";
 import { Ask, Item, pop, shut } from "./ui";
-import { go } from "./studio";
+import { go, levelOf } from "./studio";
+import { example } from "./example";
 import { round } from "./Comments";
 
 const open = (id: string) => void store.open(id).catch(() => {});
@@ -71,6 +72,68 @@ async function createWorld(title: string) {
   return made.world;
 }
 // The first screen: name a world and the manuscript that takes place in it.
+export function GoneWorlds() {
+  const gone = useStudio().cat!.worlds.filter((w) => w.removed);
+  if (!gone.length) return null;
+  return (
+    <section className="gone">
+      <h3>Deleted worlds</h3>
+      {gone.map((w) => (
+        <div className="row" key={w.id}>
+          <Globe aria-hidden />
+          <span>{w.title}</span>
+          <button className="link" onClick={() => void restoreWorld(w)}>
+            Restore
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+async function restoreWorld(w: { id: string; title: string }) {
+  try {
+    await api("update_world", { world: w.id, removed: false });
+    await store.open(worldKey(w.id));
+    store.say("Restored " + w.title);
+  } catch (x) {
+    store.fail(x);
+  }
+}
+async function restoreManuscript(x: Edition) {
+  if (
+    await change(
+      "update_manuscript",
+      { product: x.product, removed: false },
+      "",
+    )
+  ) {
+    await store.open(x.id).catch(() => {});
+    store.say("Restored " + x.title);
+  }
+}
+export function newManuscript(at: Element) {
+  const world = store.get().state!.edition.world;
+  pop(
+    at,
+    "New manuscript",
+    <Ask
+      label="Manuscript title"
+      go="Start"
+      done={(title) => void begin(world, title)}
+    />,
+  );
+}
+async function removeWorld(e: Edition) {
+  const world = { id: e.world, title: e.world_title };
+  if (!(await change("update_world", { world: e.world, removed: true }, "")))
+    return;
+  await store.open().catch(() => {});
+  store.say(
+    "Deleted " + world.title,
+    "Restore",
+    () => void restoreWorld(world),
+  );
+}
 export function Begin() {
   const [world, setWorld] = useState("");
   const [title, setTitle] = useState("");
@@ -83,28 +146,34 @@ export function Begin() {
         if (busy) return;
         setBusy(true);
         try {
-          await begin(await createWorld(world.trim()), title.trim());
+          const id = await createWorld(world.trim());
+          if (title.trim()) await begin(id, title.trim());
+          else await store.open(worldKey(id));
         } catch (x) {
           store.fail(x);
         }
         setBusy(false);
       }}
     >
-      <input
-        className="big"
-        aria-label="World"
-        placeholder="World, such as Bellwater"
-        value={world}
-        onChange={(e) => setWorld(e.target.value)}
-      />
-      <input
-        className="big"
-        aria-label="Manuscript title"
-        placeholder="Manuscript that takes place there"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-      <button className="go" disabled={busy || !world.trim() || !title.trim()}>
+      <label>
+        World
+        <input
+          className="big"
+          placeholder="Such as Bellwater"
+          value={world}
+          onChange={(e) => setWorld(e.target.value)}
+        />
+      </label>
+      <label>
+        First manuscript, if you have one in mind
+        <input
+          className="big"
+          placeholder="Such as The Last Light"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <button className="go" disabled={busy || !world.trim()}>
         Start
       </button>
     </form>
@@ -199,21 +268,50 @@ function WorldMenu({ at }: { at: Element }) {
             icon={Trash2}
             bad
             disabled={inside > 0}
-            run={async () => {
-              const done = await change(
-                "update_world",
-                { world: e.world, removed: true },
-                "",
+            run={() => {
+              const n = store.book.library.filter(
+                (p) => !p.removed && levelOf(p) === "world",
+              ).length;
+              if (!n) return void removeWorld(e);
+              pop(
+                at,
+                "Delete " + e.world_title,
+                <div className="card">
+                  <p>
+                    {n === 1 ? "1 entry goes" : n + " entries go"} with it. You
+                    can restore the world later, with everything in it.
+                  </p>
+                  <button
+                    className="go bad"
+                    data-first
+                    onClick={() => {
+                      shut();
+                      void removeWorld(e);
+                    }}
+                  >
+                    Delete {e.world_title}
+                  </button>
+                </div>,
               );
-              if (!done) return;
-              await store.open().catch(() => {});
-              store.say(`Deleted ${e.world_title}. Restore it from this menu.`);
             }}
           >
             Delete {e.world_title}
             {inside > 0 && <small>Has manuscripts</small>}
           </Item>
         </>
+      )}
+      {!cat.editions.some((x) => x.title === "The Last Light") && (
+        <Item
+          icon={BookOpen}
+          run={() =>
+            void example().then(
+              (id) => store.open(id),
+              (x) => store.fail(x),
+            )
+          }
+        >
+          Add the sample world
+        </Item>
       )}
       {gone.length > 0 && (
         <Item
@@ -228,16 +326,7 @@ function WorldMenu({ at }: { at: Element }) {
                   <Item
                     key={w.id}
                     icon={Globe}
-                    run={async () => {
-                      if (
-                        await change(
-                          "update_world",
-                          { world: w.id, removed: false },
-                          "Restored " + w.title,
-                        )
-                      )
-                        open(worldKey(w.id));
-                    }}
+                    run={() => void restoreWorld(w)}
                   >
                     {w.title}
                   </Item>
@@ -276,24 +365,11 @@ function ManuscriptMenu({ at }: { at: Element }) {
         on={!e.product}
         run={() => e.product && open(worldKey(e.world))}
       >
-        No manuscript
-        <small>What all of {e.world_title} shares</small>
+        All of {e.world_title}
+        <small>What every manuscript here shares</small>
       </Item>
       <hr />
-      <Item
-        icon={Plus}
-        run={() =>
-          pop(
-            at,
-            "New manuscript",
-            <Ask
-              label="Manuscript title"
-              go="Start"
-              done={(title) => void begin(e.world, title)}
-            />,
-          )
-        }
-      >
+      <Item icon={Plus} run={() => newManuscript(at)}>
         New manuscript…
       </Item>
       {e.product && (
@@ -365,7 +441,11 @@ function ManuscriptMenu({ at }: { at: Element }) {
               );
               if (!done) return;
               await store.open(worldKey(e.world)).catch(() => {});
-              store.say(`Deleted ${e.title}. Restore it from this menu.`);
+              store.say(
+                "Deleted " + e.title,
+                "Restore",
+                () => void restoreManuscript(e),
+              );
             }}
           >
             Delete {e.title}
@@ -385,16 +465,7 @@ function ManuscriptMenu({ at }: { at: Element }) {
                   <Item
                     key={x.product}
                     icon={BookX}
-                    run={async () => {
-                      if (
-                        await change(
-                          "update_manuscript",
-                          { product: x.product, removed: false },
-                          "Restored " + x.title,
-                        )
-                      )
-                        open(x.id);
-                    }}
+                    run={() => void restoreManuscript(x)}
                   >
                     {x.title}
                   </Item>
@@ -500,6 +571,56 @@ export function Where() {
   return (
     <div className="where">
       <button
+        className="ed one"
+        aria-label="Where you are"
+        onClick={(x) => {
+          const at = x.currentTarget;
+          pop(
+            at,
+            "Where you are",
+            <>
+              <Item
+                icon={general ? Layers : Globe}
+                run={() => pop(at, "World", <WorldMenu at={at} />)}
+              >
+                {e.world_title}
+                <small>World</small>
+              </Item>
+              {!general && (
+                <Item
+                  icon={BookOpen}
+                  run={() => pop(at, "Manuscript", <ManuscriptMenu at={at} />)}
+                >
+                  {e.title || "All of " + e.world_title}
+                  <small>Manuscript</small>
+                </Item>
+              )}
+              {e.product && (
+                <Item
+                  icon={e.frozen ? Lock : GitBranch}
+                  run={() => pop(at, "Version", <VersionMenu at={at} />)}
+                >
+                  {e.name}
+                  <small>Version</small>
+                </Item>
+              )}
+            </>,
+          );
+        }}
+      >
+        <span>
+          <b>{e.title || (general ? "General" : "All of " + e.world_title)}</b>
+          <small>
+            {e.product
+              ? e.world_title + " · " + e.name
+              : general
+                ? "Applies in every world"
+                : "World"}
+          </small>
+        </span>
+        <ChevronDown aria-hidden />
+      </button>
+      <button
         className="ed world"
         aria-label={"World: " + e.world_title}
         data-tip="World"
@@ -516,7 +637,7 @@ export function Where() {
           <ChevronRight className="sep" aria-hidden />
           <button
             className={"ed title" + (e.product ? "" : " no")}
-            aria-label={"Manuscript: " + (e.title || "none")}
+            aria-label={"Manuscript: " + (e.title || "all of " + e.world_title)}
             data-tip="Manuscript"
             onClick={(x) =>
               pop(
@@ -526,7 +647,7 @@ export function Where() {
               )
             }
           >
-            <span>{e.title || "No manuscript"}</span>
+            <span>{e.title || "All of " + e.world_title}</span>
             <ChevronDown aria-hidden />
           </button>
         </>

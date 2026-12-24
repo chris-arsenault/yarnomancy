@@ -33,6 +33,7 @@ export function Plain({
   onKeyDown,
   onPaste,
   onBlur,
+  onward,
 }: {
   value: string;
   change: (v: string) => void;
@@ -46,11 +47,19 @@ export function Plain({
   onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste?: (e: ClipboardEvent<HTMLTextAreaElement>) => void;
   onBlur?: () => void;
+  // Enter carries on in the next field instead of finishing.
+  onward?: boolean;
 }) {
+  const [on, setOn] = useState(false);
+  const styled = !on && /[*_]/.test(value);
   return (
-    <span className={"ta " + className}>
+    <span className={"ta " + className + (styled ? " styled" : "")}>
       <span className="mirror" aria-hidden>
-        {marks ? highlight(value, marks) : value || placeholder}
+        {marks
+          ? highlight(value, marks, styled)
+          : styled
+            ? emphasis(value)
+            : value || placeholder}
         {"\u200b"}
       </span>
       <textarea
@@ -75,24 +84,44 @@ export function Plain({
           onKeyDown?.(e);
           if (single && e.key === "Enter" && !e.defaultPrevented) {
             e.preventDefault();
-            e.currentTarget.blur();
+            if (!onward || !focusAfter(e.currentTarget)) e.currentTarget.blur();
           }
         }}
         onPaste={onPaste}
-        onBlur={onBlur}
+        onFocus={() => setOn(true)}
+        onBlur={() => {
+          setOn(false);
+          onBlur?.();
+        }}
       />
     </span>
   );
 }
-function highlight(text: string, marks: string[]): ReactNode {
+// Agents and pasted scripts mark emphasis as *this*. Show it as type until the
+// caret is in the line.
+export function emphasis(text: string): ReactNode {
+  return text
+    .split(/(\*\*\S(?:.*?\S)?\*\*|\*\S(?:.*?\S)?\*|\b_\S(?:.*?\S)?_\b)/)
+    .map((x, i) =>
+      i % 2 === 0 ? (
+        x
+      ) : x.startsWith("**") ? (
+        <strong key={i}>{x.slice(2, -2)}</strong>
+      ) : (
+        <em key={i}>{x.slice(1, -1)}</em>
+      ),
+    );
+}
+function highlight(text: string, marks: string[], styled: boolean): ReactNode {
+  const show = styled ? emphasis : (x: string) => x;
   const part = marks.find((m) => m && m !== text && text.includes(m));
-  if (!part) return <mark>{text}</mark>;
+  if (!part) return <mark>{show(text)}</mark>;
   const i = text.indexOf(part);
   return (
     <>
-      {text.slice(0, i)}
-      <mark>{part}</mark>
-      {text.slice(i + part.length)}
+      {show(text.slice(0, i))}
+      <mark>{show(part)}</mark>
+      {show(text.slice(i + part.length))}
     </>
   );
 }
@@ -293,6 +322,40 @@ function Editing({
     </div>
   );
 }
+function enter(el: HTMLElement, caret: number | "end" | "all") {
+  if (el instanceof HTMLTextAreaElement) {
+    el.focus({ preventScroll: true });
+    const n = typeof caret === "number" ? caret : el.value.length;
+    el.setSelectionRange(caret === "all" ? 0 : n, n);
+  } else {
+    const b = el.getBoundingClientRect();
+    el.dispatchEvent(
+      new MouseEvent("mouseup", {
+        bubbles: true,
+        clientX: b.right - 4,
+        clientY: b.bottom - 4,
+      }),
+    );
+  }
+  el.scrollIntoView({ block: "nearest" });
+}
+// Move to the field after this one, so typing on is never lost.
+export function focusAfter(
+  from: HTMLElement,
+  within = ".pop, main",
+  caret: number | "end" = "end",
+) {
+  const all = [
+    ...from
+      .closest(within)!
+      .querySelectorAll<HTMLElement>(
+        "textarea:not([readonly]), .rich[data-owner]",
+      ),
+  ];
+  const next = all[all.indexOf(from) + 1];
+  if (next) enter(next, caret);
+  return !!next;
+}
 export function focusOn(owner: string, caret: number | "end" | "all" = "end") {
   const put = (again: boolean) => {
     const el = document.querySelector<HTMLElement>(
@@ -302,21 +365,7 @@ export function focusOn(owner: string, caret: number | "end" | "all" = "end") {
       if (again) requestAnimationFrame(() => put(false));
       return;
     }
-    if (el instanceof HTMLTextAreaElement) {
-      el.focus({ preventScroll: true });
-      const n = typeof caret === "number" ? caret : el.value.length;
-      el.setSelectionRange(caret === "all" ? 0 : n, n);
-    } else {
-      const b = el.getBoundingClientRect();
-      el.dispatchEvent(
-        new MouseEvent("mouseup", {
-          bubbles: true,
-          clientX: b.right - 4,
-          clientY: b.bottom - 4,
-        }),
-      );
-    }
-    el.scrollIntoView({ block: "nearest" });
+    enter(el, caret);
   };
   // Before the next key arrives, or its letter goes to the old line.
   queueMicrotask(() => {

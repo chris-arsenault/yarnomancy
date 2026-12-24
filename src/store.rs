@@ -2,6 +2,7 @@ use crate::model::*;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, query, query_as, query_scalar, types::Json};
+use std::collections::HashSet;
 pub type Db = PgConnection;
 pub fn s<'a>(a: &'a Value, k: &str) -> &'a str {
     a[k].as_str().unwrap_or_default()
@@ -199,7 +200,9 @@ async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
     }
     for l in &p.links {
         let ok:bool=query_scalar("SELECT EXISTS(SELECT FROM relation r JOIN library a ON a.page=$3 JOIN page t ON (t.version,t.id)=(a.version,a.page) WHERE r.name=$1 AND (r.source IS NULL OR r.source=$2) AND (r.target IS NULL OR r.target=t.kind))").bind(&l.verb).bind(&p.kind).bind(&l.target).fetch_one(&mut *db).await?;
-        ensure!(ok, "Check the source and target kinds for {}", l.verb);
+        if !ok {
+            return Err(link_error(db, p, l).await?);
+        }
         query("INSERT INTO link VALUES($1,$2,$3,$4,$5)")
             .bind(p.version)
             .bind(&p.id)
@@ -208,6 +211,62 @@ async fn save_page(db: &mut Db, p: &Page) -> Result<()> {
             .bind(&l.detail)
             .execute(&mut *db)
             .await?;
+    }
+    Ok(())
+}
+async fn link_error(db: &mut Db, p: &Page, l: &Link) -> Result<anyhow::Error> {
+    let known: Vec<(String, Option<String>, Option<String>)> =
+        query_as("SELECT name,source,target FROM relation ORDER BY name")
+            .fetch_all(&mut *db)
+            .await?;
+    let Some((_, source, target)) = known.iter().find(|r| r.0 == l.verb) else {
+        let names: Vec<_> = known.iter().map(|r| r.0.as_str()).collect();
+        return Ok(anyhow::anyhow!(
+            "Unknown relationship {}. Use one of these or define_relationship: {}",
+            l.verb,
+            names.join(", ")
+        ));
+    };
+    let entry = library(db).await?.into_iter().find(|x| x.id == l.target);
+    let Some(entry) = entry else {
+        return Ok(anyhow::anyhow!("Missing library entry {}", l.target));
+    };
+    let any = |k: &Option<String>| k.clone().unwrap_or_else(|| "any entry".into());
+    Ok(anyhow::anyhow!(
+        "\"{}\" goes from {} to {}, not from {} to {}",
+        l.verb,
+        any(source),
+        any(target),
+        p.kind,
+        entry.kind
+    ))
+}
+// Check IDs in new scopes, so an entry cannot vanish into a world that is not there.
+async fn check_scopes(db: &mut Db, p: &Page, old: Option<&Page>) -> Result<()> {
+    for scope in &p.scopes {
+        if old.is_some_and(|x| x.scopes.contains(scope)) {
+            continue;
+        }
+        for term in scope.split_whitespace() {
+            let (sql, id, what) = if let Some(id) = term.strip_prefix("world=") {
+                ("SELECT EXISTS(SELECT FROM world WHERE id=$1)", id, "world")
+            } else if let Some(id) = term.strip_prefix("product=") {
+                (
+                    "SELECT EXISTS(SELECT FROM product WHERE id=$1)",
+                    id,
+                    "manuscript",
+                )
+            } else {
+                continue;
+            };
+            ensure!(
+                query_scalar::<_, bool>(sql)
+                    .bind(id)
+                    .fetch_one(&mut *db)
+                    .await?,
+                "There is no {what} with the ID {id}. The studio tool lists them."
+            );
+        }
     }
     Ok(())
 }
@@ -276,8 +335,9 @@ pub async fn save_reference(db: &mut Db, a: &Value, author: &str) -> Result<Valu
     ensure!(
         !old.is_some_and(|x| !x.scopes.iter().any(|g| g == "*"))
             || !p.scopes.iter().any(|g| g == "*"),
-        "Use the canon review to share a scoped entry"
+        "To apply an existing entry everywhere, call review_canon and then promote_reference"
     );
+    check_scopes(db, &p, old).await?;
     persist_reference(db, p, author).await
 }
 pub async fn persist_reference(db: &mut Db, mut p: Page, author: &str) -> Result<Value> {
@@ -333,6 +393,7 @@ pub fn guard(e: &Edition, a: &Value) -> Result<()> {
 // material it touches changed after the revision its author read.
 pub async fn seen(db: &mut Db, e: &Edition, a: &Value) -> Result<i64> {
     let rev = num(a, "expected");
+    ensure!(rev > 0, "Supply expected, the head of the edition you read");
     ensure!(
         rev == e.head
             || query_scalar::<_, bool>(
@@ -342,7 +403,7 @@ pub async fn seen(db: &mut Db, e: &Edition, a: &Value) -> Result<i64> {
             .bind(rev)
             .fetch_one(db)
             .await?,
-        "Supply expected from a revision of this edition"
+        "{rev} is not a revision of this edition. Read it again and use its head."
     );
     Ok(rev)
 }
@@ -387,7 +448,7 @@ pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Va
                 && g.split_whitespace().count() == 1
                 && !g.starts_with("product=")
                 && !g.starts_with("world=")),
-            "Context terms must be key=value"
+            "Context terms must be key=value without spaces, such as medium=interactive-story"
         );
         query("INSERT INTO product(id,title,context,world) VALUES($1,$2,$3,$4)")
             .bind(&product)
@@ -483,6 +544,7 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) 
         }
         changed.push(p);
     }
+    let here: HashSet<String> = b.library.iter().map(|p| p.id.clone()).collect();
     let summary = if !s(a, "summary").is_empty() {
         s(a, "summary")
     } else {
@@ -516,6 +578,16 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, author: &str, op: &str) 
     b.pages
         .retain(|p| p.plan() || b.order.iter().any(|x| x.page == p.id));
     b.library = library(db).await?;
+    for page in b.pages.iter().filter(|p| touched.contains(&p.id)) {
+        for id in page.references().filter(|id| !here.contains(*id)) {
+            if let Some(entry) = b.library.iter().find(|x| x.id == id) {
+                anyhow::bail!(
+                    "{} does not apply to this manuscript. Use an entry from read_library with this edition, or change its scopes first.",
+                    entry.title
+                );
+            }
+        }
+    }
     b.validate()?;
     b.scope(&e.product, &e.context);
     snapshot(db, &b, &e.id, rev).await?;

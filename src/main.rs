@@ -16,7 +16,7 @@ use axum::{
 };
 use model::*;
 use serde_json::{Value, json};
-use sqlx::{PgPool, postgres::PgPoolOptions, query};
+use sqlx::{PgPool, postgres::PgPoolOptions, query, query_scalar};
 use std::{env, net::Ipv4Addr, sync::Arc};
 use store::*;
 
@@ -109,9 +109,27 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
             .await?;
     }
     let byline = actor.0.map(|account| format!("{author} · {account}"));
-    let result = dispatch(&mut db, name, a, byline.as_deref().unwrap_or(author)).await?;
+    let mut result = dispatch(&mut db, name, a, byline.as_deref().unwrap_or(author)).await?;
     if a["preview"] == true {
         db.rollback().await?;
+        // Nothing here was saved, so leave out what a later save would refer to.
+        if let Some(out) = result.as_object_mut() {
+            out.remove("head");
+            out.remove("version");
+            for page in out
+                .get_mut("pages")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                page.as_object_mut().map(|p| p.remove("version"));
+            }
+            out.insert("preview".into(), json!(true));
+            out.insert(
+                "note".into(),
+                json!("Nothing was saved. IDs of new items will differ."),
+            );
+        }
     } else {
         db.commit().await?;
     }
@@ -291,6 +309,41 @@ async fn find_entries(db: &mut Db, a: &Value) -> Result<Vec<Page>> {
     items.retain(|x| !x.removed && json!(x).to_string().to_lowercase().contains(&q));
     Ok(items)
 }
+async fn define(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
+    if op == "define_kind" {
+        let name = required(a, "name")?;
+        let made = query("INSERT INTO kind VALUES($1) ON CONFLICT DO NOTHING")
+            .bind(name)
+            .execute(&mut *db)
+            .await?;
+        ensure!(made.rows_affected() == 1, "{name} is already a kind");
+        return Ok(json!({"kind":name}));
+    }
+
+    let name = required(a, "name")?;
+    let kinds: Vec<String> = query_scalar("SELECT name FROM kind ORDER BY name")
+        .fetch_all(&mut *db)
+        .await?;
+    for kind in [s(a, "source"), s(a, "target")] {
+        ensure!(
+            kind.is_empty() || kinds.iter().any(|k| k == kind),
+            "Unknown kind {kind}. Kinds: {}",
+            kinds.join(", ")
+        );
+    }
+    let made =
+        query("INSERT INTO relation VALUES($1,NULLIF($2,''),NULLIF($3,'')) ON CONFLICT DO NOTHING")
+            .bind(name)
+            .bind(s(a, "source"))
+            .bind(s(a, "target"))
+            .execute(&mut *db)
+            .await?;
+    ensure!(
+        made.rows_affected() == 1,
+        "{name} is already a relationship"
+    );
+    Ok(json!({"relationship":name,"source":a["source"],"target":a["target"]}))
+}
 async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Value> {
     Ok(match name {
         "studio" => catalog(db).await?,
@@ -310,22 +363,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
             json!(pages(db,"SELECT id AS page,version FROM page WHERE version=$1 AND id IN (SELECT page FROM library)",rev).await?.into_iter().find(|p|p.id==s(a,"id")).context("Unknown reference revision")?)
         }
         "read_library" => json!(find_entries(db, a).await?),
-        "define_kind" => {
-            query("INSERT INTO kind VALUES($1)")
-                .bind(required(a, "name")?)
-                .execute(&mut *db)
-                .await?;
-            catalog(db).await?
-        }
-        "define_relationship" => {
-            query("INSERT INTO relation VALUES($1,NULLIF($2,''),NULLIF($3,''))")
-                .bind(required(a, "name")?)
-                .bind(s(a, "source"))
-                .bind(s(a, "target"))
-                .execute(&mut *db)
-                .await?;
-            catalog(db).await?
-        }
+        "define_kind" | "define_relationship" => define(db, a, name).await?,
         _ => {
             let e = edition(db, required(a, "edition")?).await?;
             match name {
@@ -383,10 +421,16 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .position(|p| p.id == s(a, "placement"))
                 .context("Select a scene placement")?;
             let page = b.page(&b.order[n].page)?;
-            let nearby = b.order[n.saturating_sub(1)..(n + 2).min(b.order.len())]
-                .iter()
-                .map(|p| b.page(&p.page))
-                .collect::<Result<Vec<_>>>()?;
+            let nearby = |forward| {
+                b.neighbors(n, forward)
+                    .into_iter()
+                    .map(|p| {
+                        let terms = b.conditions(p).join(" ");
+                        Ok(json!({"placement":p.id,"only_if":terms,"page":b.page(&p.page)?}))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            };
+            let (before, after) = (nearby(false)?, nearby(true)?);
             let refs = b
                 .library
                 .iter()
@@ -404,7 +448,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .iter()
                 .filter(|p| p.parts.iter().any(|part| part.destination == b.order[n].id))
                 .collect::<Vec<_>>();
-            json!({"edition":e,"page":page,"used_by":uses,"context":nearby,"references":refs,"findings":comments})
+            json!({"edition":e,"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"references":refs,"findings":comments})
         }
         _ => {
             let view = s(a, "view");

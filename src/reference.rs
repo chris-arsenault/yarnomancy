@@ -56,6 +56,7 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
 // library page, portrait, author note, or invisible passage into the reader view.
 pub fn journal(book: &Book, a: &Value) -> Result<Value> {
     let route = strings(a, "route")?;
+    book.check_route(&route)?;
     let end = required(a, "placement")?;
     let mut entries = vec![];
     for place in book.visible(&route) {
@@ -137,8 +138,8 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
         "Entry changed. Review the new version first."
     );
     ensure!(
-        json!(versions) == a["versions"],
-        "Review the full set of scoped dependencies before sharing"
+        json!(versions) == a.get("versions").cloned().unwrap_or(json!([])),
+        "This also shares the entries it links to. Pass versions from review_canon."
     );
     for dependency in dependencies {
         let mut shared = dependency.clone();

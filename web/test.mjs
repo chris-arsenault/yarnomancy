@@ -386,10 +386,33 @@ async function ui() {
     (await story()).pages.find((x) => x.title === title);
   try {
     await p.goto(base);
+    // Deleting the only world leaves a way back.
+    await p.screenshot({ path: "target/first.png" });
+    await field("World").fill("Solo");
+    await p.keyboard.press("Enter");
+    await $(".ov h1").filter({ hasText: "Solo" }).waitFor();
+    await tab("Lore");
+    await $(".blank .go").click();
+    await choose("Place");
+    await $(".pop input").fill("Pier");
+    await p.keyboard.press("Enter");
+    await saved();
+    const dropSolo = async () => {
+      await $(".where .world").click();
+      await choose("Delete Solo");
+      assert.match(await $(".pop").innerText(), /1 entry goes with it/);
+      await $(".pop .go").click();
+      await $(".gone").getByText("Solo").waitFor();
+    };
+    await dropSolo();
+    await p.screenshot({ path: "target/first-deleted.png" });
+    await click("Restore");
+    await $(".ov").getByText("Pier").waitFor();
+    await dropSolo();
     await $(".sample").click();
     await $(".k").first().waitFor();
     assert.equal(await $(".k").count(), 6);
-    for (const v of ["Storyboard", "Writing", "Cast", "Lore", "Threads"]) {
+    for (const v of ["Storyboard", "Pages", "Cast", "Lore", "Threads"]) {
       await tab(v);
       await $("main .page, main .ct, main .th, main .bd").first().waitFor();
       await fits(v);
@@ -397,7 +420,7 @@ async function ui() {
     }
 
     // Writing saves itself, and one undo takes a run of typing back.
-    await tab("Writing");
+    await tab("Pages");
     const finn = scene("The keeper’s signal").getByRole("textbox", {
       name: "Finn says",
     });
@@ -619,12 +642,22 @@ async function ui() {
     await $(".pop input").fill("Table read");
     await p.keyboard.press("Enter");
     await $("footer").filter({ hasText: "read only" }).waitFor();
-    await tab("Writing");
+    await tab("Pages");
     assert.equal(await $(".page textarea:not([readonly])").count(), 0);
     assert.equal(await p.getByLabel("Add to this scene").count(), 0);
     await $(".version").click();
     await choose("Draft");
     await $("footer").filter({ hasText: "Saved" }).waitFor();
+
+    // Between phone and desktop, nothing overlaps or loses its name.
+    await p.setViewportSize({ width: 900, height: 700 });
+    for (const v of ["Cast", "Lore", "Guides", "Pages"]) {
+      await tab(v);
+      await fits("900 " + v);
+    }
+    await tab("Cast");
+    await p.screenshot({ path: "target/mid.png" });
+    assert.equal(await $(".version span").innerText(), "Draft");
 
     // Phone
     const desk = p;
@@ -637,13 +670,13 @@ async function ui() {
     p.setDefaultTimeout(6000);
     await p.goto(base);
     await $(".k").first().waitFor();
-    for (const v of ["Storyboard", "Writing", "Cast", "Lore", "Threads"]) {
+    for (const v of ["Storyboard", "Pages", "Cast", "Lore", "Threads"]) {
       await tab(v);
       await fits("Phone " + v);
       await p.screenshot({ path: `target/phone-${v.toLowerCase()}.png` });
     }
-    await tab("Writing");
-    await p.getByRole("button", { name: "Outline", exact: true }).tap();
+    await tab("Pages");
+    await p.getByRole("button", { name: "Scene list", exact: true }).tap();
     await p.screenshot({ path: "target/phone-outline.png" });
     await $(".rail button").filter({ hasText: "Six minutes" }).tap();
     assert.equal(await $(".rail").isVisible(), false);
@@ -675,7 +708,7 @@ async function ui() {
     await p.keyboard.type("The second sentence.");
     await saved();
     await p.reload();
-    await tab("Writing");
+    await tab("Pages");
     await $(".page strong").first().waitFor();
     assert.match(await $(".page").innerText(), /second sentence/);
     await click("Next scene");
@@ -699,25 +732,98 @@ async function ui() {
     assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
     assert.match(await scene("Words").innerText(), /Nobody answers/);
 
+    // A writer who never leaves the keyboard: every word has to land somewhere.
+    await click("Next scene");
+    await choose("Scene");
+    await p.keyboard.type("The boathouse");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("INT. BOATHOUSE, DAWN");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Rain on the tin roof.");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("@Mara: You came back.");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Only for the lamp.");
+    await p.keyboard.press("Enter");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("@Odo (quietly)");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Shut the door.");
+    await saved();
+    const written1 = (await tool("studio")).editions.find(
+      (e) => e.title === "New story",
+    ).id;
+    const shed = async (title) => {
+      const { book } = await tool("read_edition", { edition: written1 });
+      const who = (id) => book.library.find((x) => x.id === id)?.title;
+      return book.pages
+        .find((x) => x.title === title)
+        .parts.map((b) => [b.kind, who(b.speaker), b.direction, b.body]);
+    };
+    assert.deepEqual(await shed("The boathouse"), [
+      ["heading", undefined, undefined, "INT. BOATHOUSE, DAWN"],
+      ["action", undefined, undefined, "Rain on the tin roof."],
+      ["line", "Mara", undefined, "You came back."],
+      ["line", "Mara", undefined, "Only for the lamp."],
+      ["line", "Odo", "quietly", "Shut the door."],
+    ]);
+    // Enter in the speaker picker adds a new name, then finds it again.
+    const swap = async (from, name) => {
+      await scene("The boathouse")
+        .locator(".p.line .who button, .p.line button.who")
+        .filter({ hasText: from })
+        .last()
+        .click();
+      await p.keyboard.type(name);
+      await p.keyboard.press("Enter");
+      await $(".pop").waitFor({ state: "detached" });
+    };
+    await swap("Odo", "Orla");
+    await p.keyboard.type(" Now.");
+    await saved();
+    assert.deepEqual((await shed("The boathouse")).at(-1).slice(1), [
+      "Orla",
+      "quietly",
+      "Shut the door. Now.",
+    ]);
+    await swap("Orla", "od");
+    await saved();
+    assert.equal((await shed("The boathouse")).at(-1)[1], "Odo");
+    // Emphasis reads as type until the caret is in the line.
+    const rain = scene("The boathouse").locator(".p.action textarea").first();
+    await rain.fill("Rain on the *tin* roof.");
+    await scene("The boathouse").getByLabel("Scene title").focus();
+    assert.equal(
+      await scene("The boathouse").locator(".p.action em").innerText(),
+      "tin",
+    );
+    // The first sitting can be compared with how the version began.
+    await $(".version").click();
+    await choose("See what changed");
+    await $("ins").filter({ hasText: "Shut" }).first().waitFor();
+    await p.screenshot({ path: "target/compare-first.png" });
+    await p.keyboard.press("Escape");
+
     // Cast and world
     await tab("Cast");
-    await click("Add a character");
+    await click("Add a character to New story");
     await $(".pop input").fill("Greta");
     await p.keyboard.press("Enter");
     await field("Role").fill("Navigator");
     await saved();
     await tab("Lore");
-    await click("Add lore");
+    await click("Add lore to All of Bellwater");
     await choose("Place");
     await $(".pop input").fill("Reach");
     await p.keyboard.press("Enter");
     await saved();
     assert.equal(await field("Name").inputValue(), "Reach");
-    await click("All of Bellwater");
     await p.screenshot({ path: "target/share.png" });
-    await choose("Everywhere");
+    await click("Everywhere");
     await $(".pop .go").click();
-    await p.getByRole("button", { name: "Everywhere", exact: true }).waitFor();
+    await $('.seg [aria-pressed="true"]')
+      .filter({ hasText: "Everywhere" })
+      .waitFor();
     await fits("Lore");
 
     // The new manuscript shares Bellwater's lore, not the other one's cast.
@@ -725,10 +831,13 @@ async function ui() {
     await tab("Cast");
     assert.equal(await $(".rail .r").filter({ hasText: "Eda" }).count(), 0);
     await tab("Lore");
-    await $('.levels button[aria-label$="for every world"]').click();
-    assert.equal(await $(".rail").getByText("Bellwater Sound").count(), 0);
-    await outline("Reach");
-    await $('.levels button[aria-label$="for every world"]').click();
+    const group = (name) => $(`.rail section[aria-label="${name}"]`);
+    await group("Everywhere").getByText("Reach").click();
+    await group("All of Bellwater").getByText("Bellwater Sound").waitFor();
+    assert.equal(
+      await group("Everywhere").getByText("Bellwater Sound").count(),
+      0,
+    );
 
     // Guides are the writer's own content, and agents receive them.
     await tab("Guides");
@@ -757,9 +866,13 @@ async function ui() {
     // A world can be open by itself, and another world starts empty.
     await $(".title").click();
     await p.screenshot({ path: "target/manuscripts.png" });
-    await choose("No manuscript");
+    await choose("All of Bellwater");
     await $(".title.no").waitFor();
+    await $(".ov").getByText("The Last Light").waitFor();
+    await p.screenshot({ path: "target/overview.png" });
+    await fits("Overview");
     assert.deepEqual(await $("header nav button:visible").allInnerTexts(), [
+      "Overview",
       "Cast",
       "Lore",
       "Guides",
@@ -778,6 +891,28 @@ async function ui() {
     await tab("Lore");
     await outline("Reach");
     assert.equal(await $(".rail").getByText("Bellwater Sound").count(), 0);
+    await tab("Overview");
+    // A manuscript with no cast of its own asks who is speaking.
+    await p.locator(".ov .go").click();
+    await $(".pop input").fill("Dust");
+    await p.keyboard.press("Enter");
+    await $(".start button").filter({ hasText: "Dialogue" }).click();
+    await p.keyboard.type("Well");
+    await p.keyboard.press("Enter");
+    await p.keyboard.press("Enter");
+    await field("Find or add a character").waitFor();
+    await p.keyboard.type("Ansel");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Dry again.");
+    await saved();
+    assert.equal(await field("Ansel says").inputValue(), "Dry again.");
+    await $(".title").click();
+    await choose("Delete Dust");
+    await $("footer .said button").filter({ hasText: "Restore" }).click();
+    await $(".title").filter({ hasText: "Dust" }).waitFor();
+    await $(".title").click();
+    await choose("Delete Dust");
+    await $(".title.no").waitFor();
     await $(".where .world").click();
     await choose("Delete Dry Land");
     await $(".title").filter({ hasText: /\w/ }).waitFor();
@@ -808,7 +943,8 @@ async function ui() {
     await outline("Reach");
 
     // Deleting is a new version: undo, the Deleted list and old lines all work.
-    await click("Delete Reach");
+    await click("Entry actions");
+    await choose("Delete Reach");
     await $(".pop .go").click();
     await saved();
     assert.equal(
@@ -820,11 +956,12 @@ async function ui() {
     assert((await tool("read_library")).some((x) => x.title === "Reach"));
     await tab("Cast");
     await outline("Odo");
-    await click("Delete Odo");
+    await click("Entry actions");
+    await choose("Delete Odo");
     await p.screenshot({ path: "target/delete.png" });
     await $(".pop .go").click();
     await saved();
-    await tab("Writing");
+    await tab("Pages");
     assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
     await tab("Cast");
     await outline("Deleted");
@@ -833,10 +970,11 @@ async function ui() {
     await p.screenshot({ path: "target/deleted.png" });
     await click("Restore");
     await saved();
-    await click("Delete Odo");
+    await click("Entry actions");
+    await choose("Delete Odo");
     // Taking back a new entry removes it.
     await p.keyboard.press("Escape");
-    await click("Add a character");
+    await click("Add a character to New story");
     await $(".pop input").fill("Mistake");
     await p.keyboard.press("Enter");
     await saved();
@@ -910,6 +1048,7 @@ try {
     await editorial();
     await composition();
     await worlds();
+    await agents();
   }
 } finally {
   if (browser) await browser.close();
@@ -998,6 +1137,178 @@ async function worlds() {
   const cat = await tool("studio");
   const again = cat.editions.find((e) => e.id === a.edition);
   assert.deepEqual([again.title, again.world], ["A again", north]);
+}
+async function agents() {
+  const world = (await tool("create_world", { title: "Vale" })).world;
+  const far = (await tool("create_world", { title: "Far" })).world;
+  const m = await tool("start_manuscript", { title: "Vale one", world });
+  const n = await tool("start_manuscript", { title: "Far one", world: far });
+  const { edition } = m;
+  const person = (title, scope, aliases = "") =>
+    tool("write_reference", {
+      page: { kind: "Character", title, scopes: [scope], profile: { aliases } },
+    });
+  const ibby = await person(
+    "Ibby Sallow",
+    "product=" + m.product,
+    "Miss Sallow; Ib",
+  );
+  const bad = (name, args, want) =>
+    tool(name, args, true).then((x) => assert.match(x, want, name));
+
+  // Speech stays with the people of this manuscript.
+  await bad(
+    "write_card",
+    {
+      edition: n.edition,
+      expected: n.head,
+      page: {
+        kind: "Dialogue",
+        title: "Leak",
+        parts: [{ kind: "line", speaker: ibby.id, body: "Hello." }],
+      },
+    },
+    /Ibby Sallow does not apply/,
+  );
+  // Mistakes are named instead of being ignored.
+  await bad(
+    "write_reference",
+    { page: { kind: "Lore", title: "Lost", scopes: ["world=abc"] } },
+    /no world with the ID abc/,
+  );
+  await bad("read_library", { editon: edition }, /no argument editon/);
+  await bad(
+    "write_card",
+    { edition, expected: String(m.head), page: { kind: "Prose", title: "x" } },
+    /whole number/,
+  );
+  await bad("write_card", { edition, page: {} }, /Supply expected/);
+  await bad("define_kind", { name: "Lore" }, /already a kind/);
+  await bad(
+    "define_relationship",
+    { name: "keeps", source: "Nope" },
+    /Unknown kind Nope/,
+  );
+  const place = await tool("write_reference", {
+    page: { kind: "Place", title: "Bridge", scopes: ["world=" + world] },
+  });
+  const linked = (verb) => ({
+    page: {
+      kind: "Faction",
+      title: "Tellers",
+      scopes: ["world=" + world],
+      links: [{ verb, target: place.id }],
+    },
+  });
+  await bad("write_reference", linked("located in"), /goes from Place/);
+  await bad("write_reference", linked("sits on"), /Unknown relationship/);
+
+  // Branches meet again: the last scene follows either answer.
+  const card = (id) => ({ id, kind: "Scene", title: id });
+  const text = (body) => [{ kind: "action", body }];
+  const saved = await tool("arrange_storyboard", {
+    edition,
+    expected: m.head,
+    pages: [
+      {
+        ...card("ask"),
+        kind: "Choice",
+        parts: [
+          { kind: "option", body: "Tell them", cue: "tell=aloud" },
+          { kind: "option", body: "Say nothing", cue: "tell=silent" },
+        ],
+      },
+      { ...card("loud"), parts: text("She says it.") },
+      { ...card("quiet"), parts: text("She does not.") },
+      { ...card("after"), parts: text("The cart goes over.") },
+    ],
+    order: [
+      { id: "p1", page: "ask" },
+      { id: "p2", page: "loud", guard: "tell=aloud" },
+      { id: "p3", page: "quiet", guard: "tell=silent" },
+      { id: "p4", page: "after" },
+    ],
+  });
+  const near = async (placement) => {
+    const x = await tool("prepare_scene", { edition, placement });
+    const list = (y = []) => y.map((c) => [c.page.title, c.only_if]);
+    return [list(x.before), list(x.after)];
+  };
+  assert.deepEqual(await near("p4"), [
+    [
+      ["ask", undefined],
+      ["loud", "tell=aloud"],
+      ["quiet", "tell=silent"],
+    ],
+    [],
+  ]);
+  assert.deepEqual(await near("p2"), [
+    [["ask", undefined]],
+    [["after", undefined]],
+  ]);
+  const heard = await tool("read_experience", {
+    edition,
+    route: ["tell=silent"],
+  });
+  assert.deepEqual(
+    heard.map((x) => [x.placement, x.kind]),
+    [
+      ["p1", "Choice"],
+      ["p3", "Scene"],
+      ["p4", "Scene"],
+    ],
+  );
+  await bad(
+    "read_experience",
+    { edition, route: ["tell=banana"] },
+    /tell=aloud, tell=silent/,
+  );
+
+  // A preview says so, and offers nothing to build on.
+  const spoken = {
+    edition,
+    expected: saved.head,
+    page: { kind: "Dialogue", title: "Bridge" },
+    script: "@Miss Sallow: Mind the third plank.",
+  };
+  const preview = await tool("write_card", { ...spoken, preview: true });
+  assert.equal(preview.preview, true);
+  assert.equal(preview.head, undefined);
+  assert.equal(
+    (await tool("read_storyboard", { edition })).edition.head,
+    saved.head,
+  );
+  const said = await tool("write_card", spoken);
+  // Other names work, and unused fields are left out.
+  assert.deepEqual(Object.keys(said.pages[0].parts[0]).sort(), [
+    "body",
+    "id",
+    "kind",
+    "speaker",
+  ]);
+  assert.equal(said.pages[0].parts[0].speaker, ibby.id);
+  await bad(
+    "write_card",
+    { ...spoken, expected: said.head, script: "@Nobody: Hm." },
+    /called Nobody.*Ibby Sallow/,
+  );
+
+  // An agent can make an existing entry apply everywhere.
+  await bad(
+    "write_reference",
+    { page: { ...place, scopes: ["*"] } },
+    /promote_reference/,
+  );
+  await tool("promote_reference", {
+    id: place.id,
+    reference_version: place.version,
+  });
+  assert(
+    (await tool("read_library", { edition: n.edition })).some(
+      (x) => x.id === place.id,
+    ),
+  );
+  console.log("Agent mistakes, branches, previews and promotion passed");
 }
 async function composition() {
   const draft = await tool("start_manuscript", {
@@ -1213,9 +1524,9 @@ async function composition() {
   assert(report.products.some((x) => x.id === other.product));
   assert.match(
     await tool("promote_reference", { id: mara.id }, true),
-    /Unknown MCP/,
+    /reference_version/,
   );
-  await call("/api/promote_reference", {
+  await tool("promote_reference", {
     id: mara.id,
     reference_version: mara.version,
     versions: report.versions,

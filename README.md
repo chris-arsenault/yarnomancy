@@ -12,16 +12,16 @@ Name a world and the first manuscript that takes place in it, or choose **The La
 
 ## Worlds, manuscripts and versions
 
-The header has a selector for each. A manuscript takes place in one world, and a world can hold many manuscripts. Choose **No manuscript** to work on what the whole world shares, or **General** for what applies in every world. Each menu creates, renames, deletes and restores its own kind of thing.
+The header has a selector for each. A manuscript takes place in one world, and a world can hold many manuscripts. Choose **All of** the world to open its own page and work on what its manuscripts share, or **General** for what applies in every world. Each menu creates, renames, deletes and restores its own kind of thing.
 
-**Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. The counts above the list narrow it to one of these. New characters start in the manuscript. New lore and guides start in the world. The control on each entry changes where it applies.
+**Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. Lists are grouped that way, and the + beside each group adds to it. **This manuscript**, **This world** and **Everywhere** on each entry change where it applies.
 
 ## Write and revise
 
 Writing saves as you type. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
 
-1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Writing. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
-2. **Writing** is the whole story on one page. Click and type. Enter continues the conversation with the next speaker, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
+1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Pages. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
+2. **Pages** is the whole manuscript as text. Click and type. Enter on an empty line starts dialogue, and after a line it continues the conversation with the next speaker. Type `@Name:` to give someone a line, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
 3. **Comic pages** are edited as pages. Drag the gaps between panels to resize them, drag speech into place, and type captions on the panel. Add a JPEG, PNG or WebP picture up to 3.5 MB and reframe it from the panel menu.
 4. **Missions** run from briefing through goals and play to an ending, with success and failure side by side. **Player choices** each name the scene they lead to.
 5. **Cast** and **Lore** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. **Everywhere** shows what else will be shared first. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
@@ -29,7 +29,7 @@ Writing saves as you type. The status bar shows whether everything is saved and 
 7. **Read** plays the story as the audience meets it, stopping at choices and mission endings. Titles, notes, synopses and art briefs stay hidden. Use a heading when the audience should see a title.
 8. **Comments** sit beside the line they are about. Comment on a line, a range, a scene, part of a picture, a character or a thread. The counts above the outline list open, ready to check and finished comments for the whole story.
 9. **Guides** hold style rules, voice notes and review checklists. Write one or bring in a text or Markdown file. Agents call `read_guides` to get the ones that apply. The studio comes with none of its own.
-10. The version menu in the header holds earlier and alternate versions. **See what changed** compares now with any earlier sitting. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
+10. The version menu in the header holds earlier and alternate versions. **See what changed** compares now with any earlier sitting, how this version began, or another version. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
 
 When someone else, or an agent, changes the same story, their changes appear alongside yours. If you both changed the same line, the line shows both and asks which to keep. Unsaved writing is kept in the browser and restored when the story is next opened there.
 
@@ -47,7 +47,7 @@ Yarnomancy serves deterministic reading views and stores feedback. The chat clie
 | `compare_exchange` | A passage range in an earlier revision and now, with adjacent writing |
 | `read_guides` | The writing guides that apply to a manuscript, in full |
 | `read_world` | Knowledge a whole world shares, and its manuscripts |
-| `review_canon` | Impact of sharing a scoped entry and its dependencies |
+| `review_canon`, then `promote_reference` | Impact of making an entry apply everywhere, then doing it |
 | `read_edition` with `view=manuscript` | Ordered placements, writing and character names |
 | `read_edition` with `view=continuity` | The manuscript and scoped library |
 | `read_edition` with `view=editorial` (default) | Full working context, notes and findings |

@@ -73,6 +73,7 @@ pub fn audience(b: &Book, p: &Page, route: &[String]) -> Result<Vec<Value>> {
 }
 pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
     let route = strings(a, "route")?;
+    book.check_route(&route)?;
     let r = Reader {
         book,
         visible: book.visible(&route),
@@ -85,7 +86,7 @@ pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
         .find(|p| p.id == id)
         .context("Select an experience in this edition")?;
     ensure!(plan.kind == "Experience", "Choose an experience");
-    let end = required(a, "screen")?;
+    let end = s(a, "screen");
     let mut out = vec![];
     for group in plan.parts.chunk_by(|_, next| next.kind != "screen") {
         let screen = &group[0];
@@ -97,17 +98,19 @@ pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
             passages.extend(r.passage(b)?)
         }
         if !passages.is_empty() {
-            out.push(json!({"passages":passages}));
+            out.push(json!({"screen":screen.id,"passages":passages}));
         }
         if screen.id == end {
             return Ok(out);
         }
     }
-    anyhow::bail!("Select a screen on this route")
+    ensure!(end.is_empty(), "Select a screen on this route");
+    Ok(out)
 }
 
 pub fn story(book: &Book, a: &Value) -> Result<Value> {
     let route = strings(a, "route")?;
+    book.check_route(&route)?;
     let order = book.visible(&route);
     let mut result = vec![];
     for page in book

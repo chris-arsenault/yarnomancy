@@ -1,5 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, GitBranchPlus, RotateCcw, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { emphasis } from "./Text";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  GitBranch,
+  GitBranchPlus,
+  History,
+  Lock,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { api, type Block, type Page, type Revision, type State } from "./model";
 import { same, store, useStudio } from "./store";
 import { Art, Ask, cardName, Glyph, Icon, Item, pop } from "./ui";
@@ -47,14 +58,19 @@ export function diff(a: string, b: string): Bit[] {
 function Words({ was, now }: { was?: string; now?: string }) {
   return diff(was || "", now || "").map((b, i) =>
     b.op === 0 ? (
-      b.t
+      <Fragment key={i}>{emphasis(b.t)}</Fragment>
     ) : b.op > 0 ? (
-      <ins key={i}>{b.t}</ins>
+      <ins key={i}>{emphasis(b.t)}</ins>
     ) : (
-      <del key={i}>{b.t}</del>
+      <del key={i}>{emphasis(b.t)}</del>
     ),
   );
 }
+const moment = (when: string) =>
+  new Date(when).toLocaleString([], {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 // Saves close together by one person are one sitting.
 type Sitting = {
   id: number;
@@ -100,6 +116,11 @@ export function Compare() {
   const [history, setHistory] = useState<Revision[]>([]);
   const [old, setOld] = useState<State>();
   const [pick, setPick] = useState(u.since);
+  const [other, setOther] = useState("");
+  const cat = useStudio().cat!;
+  const versions = cat.editions.filter(
+    (x) => x.product === edition.product && x.id !== edition.id,
+  );
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void store
@@ -112,6 +133,16 @@ export function Compare() {
   // A comment points at an exact revision, which can sit inside a sitting.
   const stops = useMemo(() => {
     const list = groups.slice(0, -1);
+    // The first save is the version as it began, before anyone changed it.
+    const first = history.at(-1);
+    if (first && groups[0].id !== first.id)
+      list.push({
+        id: first.id,
+        author: first.author.split(" · ")[0],
+        when: first.created,
+        about: ["When this version began"],
+        agent: false,
+      });
     if (u.since && !groups.some((g) => g.id === u.since)) {
       const r = history.find((x) => x.id === u.since);
       if (r)
@@ -126,16 +157,20 @@ export function Compare() {
     return list.sort((a, b) => a.id - b.id);
   }, [groups, history, u.since]);
   const at = pick || stops.at(-1)?.id || 0;
+  const shown = stops.find((s) => s.id === at);
   useEffect(() => {
     let live = true;
-    if (at)
-      api<State>("read_edition", { edition: edition.id, at })
+    if (at || other)
+      api<State>(
+        "read_edition",
+        other ? { edition: other } : { edition: edition.id, at },
+      )
         .then((x) => live && setOld(x))
         .catch((x) => store.fail(x));
     return () => {
       live = false;
     };
-  }, [at, edition.id]);
+  }, [at, other, edition.id]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) =>
       e.key === "Escape" && !document.querySelector(".pop") && go(getUi().back);
@@ -206,8 +241,18 @@ export function Compare() {
   return (
     <div className="ms cmp">
       <div className="page" ref={box}>
+        {!at && !other && history.length > 0 && (
+          <p className="same">
+            Nothing has been changed in this version yet.
+            {versions.length > 0 && " Choose another version to compare with."}
+          </p>
+        )}
         {old && !rows.length && !plans.length && !moved && (
-          <p className="same">Nothing has changed since then.</p>
+          <p className="same">
+            {other
+              ? "These two versions are the same."
+              : "Nothing has changed since then."}
+          </p>
         )}
         {moved && <p className="same">The scenes were in a different order.</p>}
         {rows.map(({ o, was, now }) => (
@@ -217,7 +262,7 @@ export function Compare() {
             restore={edition.frozen ? undefined : () => restore(was, now)}
           />
         ))}
-        {plans.length > 0 && <div className="act">Cast, world and threads</div>}
+        {plans.length > 0 && <div className="act">Cast, lore and threads</div>}
         {plans.map(({ was, now }) => (
           <Changed
             key={(now || was)!.id}
@@ -228,27 +273,80 @@ export function Compare() {
       </div>
       <div className="vb">
         <Glyph icon={X} tip="Close comparison  Esc" run={() => go(u.back)} />
-        <span className="lead">
-          {stops.length ? "Since" : "No earlier versions yet"}
-        </span>
+        {stops.length || versions.length ? (
+          <button
+            className="quiet lead"
+            onClick={(ev) =>
+              pop(
+                ev.currentTarget,
+                "Compare with",
+                <>
+                  <h4>Compare with</h4>
+                  <div className="list">
+                    {[...stops].reverse().map((s) => (
+                      <Item
+                        key={s.id}
+                        icon={History}
+                        on={!other && s.id === at}
+                        run={() => {
+                          setOther("");
+                          setPick(s.id);
+                        }}
+                      >
+                        {s.about[0] === "When this version began"
+                          ? s.about[0]
+                          : s.author + ": " + s.about.slice(0, 2).join("; ")}
+                        <small>{moment(s.when)}</small>
+                      </Item>
+                    ))}
+                    {versions.map((x) => (
+                      <Item
+                        key={x.id}
+                        icon={x.frozen ? Lock : GitBranch}
+                        on={x.id === other}
+                        run={() => setOther(x.id)}
+                      >
+                        {x.name}
+                        <small>{x.frozen ? "Frozen version" : "Version"}</small>
+                      </Item>
+                    ))}
+                  </div>
+                </>,
+              )
+            }
+          >
+            Compared with{" "}
+            <b>
+              {versions.find((x) => x.id === other)?.name ||
+                (shown?.about[0] === "When this version began"
+                  ? "when this version began"
+                  : shown
+                    ? moment(shown.when)
+                    : "…")}
+            </b>
+            <ChevronDown aria-hidden />
+          </button>
+        ) : (
+          <span className="lead" />
+        )}
         <div className="tk">
           {stops.map((s) => (
             <button
               key={s.id}
               className={s.agent ? "ag" : ""}
-              aria-pressed={s.id === at}
+              aria-pressed={!other && s.id === at}
               data-tip={
                 s.author +
                 ", " +
-                new Date(s.when).toLocaleString([], {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }) +
+                moment(s.when) +
                 ": " +
                 s.about.slice(0, 3).join("; ")
               }
               aria-label={s.author + ", " + new Date(s.when).toLocaleString()}
-              onClick={() => setPick(s.id)}
+              onClick={() => {
+                setOther("");
+                setPick(s.id);
+              }}
             />
           ))}
         </div>
@@ -258,7 +356,7 @@ export function Compare() {
         <Glyph
           icon={GitBranchPlus}
           tip="Start a version from this point"
-          disabled={!at}
+          disabled={!at || !!other}
           run={(el) =>
             pop(
               el,

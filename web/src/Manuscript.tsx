@@ -30,7 +30,7 @@ import {
 } from "./model";
 import { store, useStudio } from "./store";
 import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
-import { Plain } from "./Text";
+import { focusAfter, Plain } from "./Text";
 import {
   addCard,
   addPart as add,
@@ -141,6 +141,12 @@ function SceneBody({
             owner={"title-" + place.id}
             placeholder="Untitled"
             readOnly={readOnly}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || readOnly) return;
+              e.preventDefault();
+              if (!focusAfter(e.currentTarget, ".scene", 0) && !p.parts.length)
+                add(p.id, "", fresh("action", p, ""));
+            }}
             change={(title) =>
               store.patch(
                 p.id,
@@ -404,7 +410,7 @@ export function cardMenu(
       {!act &&
         (from === "Storyboard" ? (
           <Item icon={BookOpen} run={() => jump(place)}>
-            Open in manuscript
+            Open in Pages
           </Item>
         ) : (
           <Item icon={LayoutGrid} run={() => go("Storyboard", { place })}>

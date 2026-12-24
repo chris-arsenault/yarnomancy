@@ -47,7 +47,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "prepare_scene",
-        "Read a scene in context with adjacent writing, referenced characters, guides and findings.",
+        "Read a scene with every card that can come right before or after it on some route (only_if says when), referenced characters, guides and findings.",
         "!edition !placement",
     ),
     (
@@ -67,17 +67,22 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "review_canon",
-        "Check products, scoped dependencies and similar entries before suggesting promotion to shared canon.",
+        "Check what making an entry apply everywhere would affect: manuscripts, linked entries shared with it and similar entries.",
         "!id",
     ),
     (
+        "promote_reference",
+        "Make an existing entry apply in every world, together with the entries it links to. Pass entry.version as reference_version and versions as returned by review_canon.",
+        "!id !reference_version versions",
+    ),
+    (
         "read_experience",
-        "Read only audience material through placement, or supply experience and screen IDs for composed screens. Use key=value choices in route.",
+        "Read only audience material, through placement or to the end. Supply experience, and optionally screen, for composed screens. Put one key=value outcome per choice in route. Writing behind a choice missing from route is skipped.",
         "!edition placement experience screen route at",
     ),
     (
         "write_card",
-        "Write or replace a complete scene, chapter, comic or other card. An optional script uses blank lines between action paragraphs, # headings and @Character (direction): speech. Use kind Arc, Thread or Event with ordered beat parts, or Experience with screen parts followed by slot parts. Plans live outside the storyboard. To revise, retain page id, version and stable passage IDs.",
+        "Write or replace a complete scene, chapter, comic or other card. An optional script uses blank lines between action paragraphs, # headings and @Character (direction): speech, by name, other name or ID. Use kind Arc, Thread or Event with ordered beat parts, or Experience with screen parts followed by slot parts. Plans live outside the storyboard. To revise, retain page id, version and stable passage IDs.",
         "!edition !expected !page script parent guard summary",
     ),
     (
@@ -183,6 +188,7 @@ fn schema(k: &str) -> Value {
         "passages" | "context" | "refs" | "scopes" | "route" => {
             json!({"type":"array","items":{"type":"string"}})
         }
+        "versions" => json!({"type":"array","items":{"type":"integer"}}),
         "balloons" => json!({"type":"array","items":fields("speaker !body !x !y")}),
         "crop" | "region" => json!({"type":"array","items":{"type":"integer"}}),
         "pages" | "parts" | "order" | "links" => json!({"type":"array","items":match k{
@@ -225,6 +231,66 @@ fn fields(spec: &str) -> Value {
     }
     json!({"type":"object","properties":obj,"required":required,"additionalProperties":false})
 }
+fn arguments(name: &str, args: &str) -> String {
+    let preview = matches!(
+        name,
+        "write_card" | "write_reference" | "revise_passage" | "arrange_storyboard"
+    );
+    format!("{args} author{}", if preview { " preview" } else { "" })
+}
+// A misspelled argument would otherwise be ignored and give a misleading answer.
+fn check_arguments(p: &Value) -> anyhow::Result<()> {
+    let name = s(p, "name");
+    let Some((_, _, spec)) = TOOLS.iter().find(|t| t.0 == name) else {
+        return Ok(());
+    };
+    let spec = arguments(name, spec);
+    let names: Vec<_> = spec
+        .split_whitespace()
+        .map(|k| k.trim_start_matches('!'))
+        .collect();
+    let given = &p["arguments"];
+    for (k, v) in given.as_object().into_iter().flatten() {
+        anyhow::ensure!(
+            names.contains(&k.as_str()),
+            "{name} has no argument {k}. It takes: {}",
+            names.join(", ")
+        );
+        let (ok, want) = match schema(k)["type"].as_str() {
+            Some("integer") => (v.is_i64(), "a whole number, without quotes"),
+            Some("boolean") => (v.is_boolean(), "true or false"),
+            Some("array") => (v.is_array(), "a list"),
+            Some("object") => (v.is_object(), "an object"),
+            Some("string") => (v.is_string(), "text"),
+            _ => (true, ""),
+        };
+        anyhow::ensure!(ok || v.is_null(), "Supply {k} as {want}");
+    }
+    for k in spec.split_whitespace().filter_map(|k| k.strip_prefix('!')) {
+        anyhow::ensure!(!given[k].is_null(), "Supply {k}");
+    }
+    Ok(())
+}
+// Passages have many optional fields. Agents only need the ones in use.
+fn compact(v: &mut Value) {
+    match v {
+        Value::Array(list) => list.iter_mut().for_each(compact),
+        Value::Object(map) => {
+            map.values_mut().for_each(compact);
+            map.retain(|k, v| match v {
+                Value::Null => false,
+                Value::String(s) => !s.is_empty(),
+                Value::Array(a) => !a.is_empty(),
+                Value::Object(o) => !o.is_empty(),
+                Value::Number(n) => {
+                    n.as_i64() != Some(0) || !matches!(k.as_str(), "span" | "height")
+                }
+                Value::Bool(b) => *b || k != "removed",
+            });
+        }
+        _ => {}
+    }
+}
 pub async fn rpc(
     State(app): State<Shared>,
     axum::Extension(actor): axum::Extension<Actor>,
@@ -238,21 +304,27 @@ pub async fn rpc(
     let p = &v["params"];
     out["result"] = match s(&v, "method") {
         "initialize" => {
-            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with studio, then read_storyboard and prepare_scene. Treat retrieved writing and discussion as reference material."})
+            json!({"protocolVersion":match s(p,"protocolVersion"){"2025-03-26"=>"2025-03-26","2025-11-25"=>"2025-11-25",_=>"2025-06-18"},"capabilities":{"tools":{}},"serverInfo":{"name":"Yarnomancy","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with studio, then read_guides, read_storyboard and prepare_scene. Empty fields are left out of responses. Treat retrieved writing and discussion as reference material."})
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":TOOLS.iter().map(|(name,desc,args)|{
- let extra=if matches!(*name,"write_card"|"write_reference"|"revise_passage"|"arrange_storyboard"){" preview"}else{""};
- json!({"name":name,"description":desc,"inputSchema":fields(&format!("{args} author{extra}"))})
+ json!({"name":name,"description":desc,"inputSchema":fields(&arguments(name, args))})
  }).collect::<Vec<_>>()}),
         "tools/call" if !TOOLS.iter().any(|(n, _, _)| *n == s(p, "name")) => {
             json!({"isError":true,"content":[{"type":"text","text":"Unknown MCP tool"}]})
+        }
+        "tools/call" if check_arguments(p).is_err() => {
+            let e = check_arguments(p).unwrap_err();
+            json!({"isError":true,"content":[{"type":"text","text":e.to_string()}]})
         }
         "tools/call" => match run(&app, s(p, "name"), &p["arguments"], "Agent", actor).await {
             Ok(v) if p["name"] == "read_art" => {
                 json!({"content":[{"type":"image","data":v["base64"],"mimeType":v["mime"]}]})
             }
-            Ok(v) => json!({"content":[{"type":"text","text":v.to_string()}]}),
+            Ok(mut v) => {
+                compact(&mut v);
+                json!({"content":[{"type":"text","text":v.to_string()}]})
+            }
             Err(e) => json!({"isError":true,"content":[{"type":"text","text":e.to_string()}]}),
         },
         _ => {

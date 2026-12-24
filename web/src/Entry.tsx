@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  Layers,
-  type LucideIcon,
   ArrowRight,
   BookOpen,
   Copy,
+  Ellipsis,
   EyeOff,
   Globe,
   MessageCircle,
@@ -33,7 +32,10 @@ import {
   uses,
   useTones,
   useUi,
-  homeFor,
+  levelFor,
+  levelName,
+  type Level,
+  scopeAt,
   levelOf,
   onShelf,
   shelfOf,
@@ -43,19 +45,24 @@ import { manuscripts } from "./Where";
 import { Passage, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
 
-export function addEntry(at: Element, person: boolean) {
+export function addEntry(
+  at: Element,
+  person: boolean,
+  level = levelFor(person ? "Character" : ""),
+) {
   if (person)
     return pop(
       at,
       "New character",
       <>
+        <h4>Add to: {levelName(level)}</h4>
         <Ask
           label="Character’s name"
           go="Add"
-          done={(title) => create("Character", title)}
+          done={(title) => create("Character", title, level)}
         />
         <hr />
-        <Item icon={Globe} run={() => void borrow(at, "Cast")}>
+        <Item icon={Globe} run={() => void borrow(at, "Cast", level)}>
           From another world or manuscript…
         </Item>
       </>,
@@ -67,6 +74,7 @@ export function addEntry(at: Element, person: boolean) {
     at,
     "Add lore",
     <>
+      <h4>Add to: {levelName(level)}</h4>
       <div className="list">
         {kinds.map((k) => (
           <Item
@@ -76,7 +84,11 @@ export function addEntry(at: Element, person: boolean) {
               pop(
                 at,
                 "New " + k.toLowerCase(),
-                <Ask label={k + " name"} go="Add" done={(t) => create(k, t)} />,
+                <Ask
+                  label={k + " name"}
+                  go="Add"
+                  done={(t) => create(k, t, level)}
+                />,
               )
             }
           >
@@ -104,7 +116,7 @@ export function addEntry(at: Element, person: boolean) {
                       <Ask
                         label={kind + " name"}
                         go="Add"
-                        done={(t) => create(kind, t)}
+                        done={(t) => create(kind, t, level)}
                       />,
                     );
                   },
@@ -117,14 +129,14 @@ export function addEntry(at: Element, person: boolean) {
       >
         Another kind…
       </Item>
-      <Item icon={Globe} run={() => void borrow(at, "World")}>
+      <Item icon={Globe} run={() => void borrow(at, "World", level)}>
         From another world or manuscript…
       </Item>
     </>,
   );
 }
-function create(kind: string, title: string) {
-  const p = newEntry(kind, title);
+function create(kind: string, title: string, level: Level) {
+  const p = newEntry(kind, title, level);
   store.edit("Added " + title, { library: [p] });
   openEntry(p.id);
 }
@@ -187,7 +199,7 @@ export function removeEntry(at: Element, p: Page) {
     </div>,
   );
 }
-export async function borrow(at: Element, shelf: Shelf) {
+export async function borrow(at: Element, shelf: Shelf, level: Level) {
   const all = await api<Page[]>("read_library").catch((x) => {
     store.fail(x);
     return [];
@@ -209,7 +221,7 @@ export async function borrow(at: Element, shelf: Shelf) {
       choose={async (p) => {
         try {
           await api("write_reference", {
-            page: { ...p, scopes: [...p.scopes, homeFor(p.kind)] },
+            page: { ...p, scopes: [...p.scopes, scopeAt(level)] },
           });
           await store.refresh();
           openEntry(p.id);
@@ -241,10 +253,20 @@ function Share({ p }: { p: Page }) {
   return (
     <div className="card">
       <p>
-        {p.title} will apply to{" "}
-        {[...(report?.products.map((x) => x.title) || []), ""].join(", ")}
-        and every future manuscript in any world. Frozen versions stay as they
-        are.
+        {report?.products.length
+          ? p.title +
+            " will also apply to " +
+            report.products
+              .slice(0, 6)
+              .map((x) => x.title)
+              .join(", ") +
+            (report.products.length > 6
+              ? " and " + (report.products.length - 6) + " more"
+              : "") +
+            ", and to every future manuscript in any world."
+          : p.title +
+            " will apply to every future manuscript in any world."}{" "}
+        Frozen versions stay as they are.
       </p>
       {!!report?.dependencies.length && (
         <p>
@@ -302,66 +324,152 @@ function scopeWord(p: Page) {
   if (p.scopes.includes("*")) return "Everywhere";
   return p.scopes.map((g) => g.split(/\s+/).map(name).join(", ")).join(" and ");
 }
-function scopeMenu(at: Element, p: Page) {
+const setScope = (p: Page, scope: string) =>
+  store.patch(
+    p.id,
+    (x) => ({ ...x, scopes: [scope] }),
+    "Changed where " + p.title + " applies",
+  );
+// From a wider place, choose the one world or manuscript an entry belongs to.
+function narrow(at: Element, p: Page) {
   const { cat, state } = store.get();
   const e = state!.edition;
-  const set = (scope: string) =>
-    store.patch(
-      p.id,
-      (x) => ({ ...x, scopes: [scope] }),
-      "Changed where " + p.title + " applies",
-    );
-  const row = (scope: string, title: string, icon: LucideIcon) => (
-    <Item
-      key={scope}
-      icon={icon}
-      on={p.scopes.length === 1 && p.scopes[0] === scope}
-      run={() => set(scope)}
-    >
-      {title}
-    </Item>
-  );
-  const all = p.scopes.includes("*");
   const general = e.world === "general";
   pop(
     at,
     "Where this applies",
     <>
-      <h4>Where {p.title} applies</h4>
+      <h4>{p.title} applies only to</h4>
       <div className="list">
-        {manuscripts(cat!, e.world)
-          .filter((x) => !e.product || x.product === e.product)
-          .map((x) => row("product=" + x.product, "Only " + x.title, BookOpen))}
         {(general
-          ? cat!.worlds.filter((w) => !w.removed)
-          : [{ id: e.world, title: e.world_title }]
-        ).map((w) => row("world=" + w.id, "All of " + w.title, Globe))}
+          ? cat!.worlds
+              .filter((w) => !w.removed)
+              .map((w) => ["world=" + w.id, w.title])
+          : manuscripts(cat!, e.world).map((x) => [
+              "product=" + x.product,
+              x.title,
+            ])
+        ).map(([scope, title]) => (
+          <Item
+            key={scope}
+            icon={general ? Globe : BookOpen}
+            run={() => setScope(p, scope)}
+          >
+            {title}
+          </Item>
+        ))}
       </div>
-      <Item
-        icon={Layers}
-        on={all}
-        run={() => !all && pop(at, "Use everywhere", <Share p={p} />)}
-      >
-        Everywhere{all ? "" : "…"}
-      </Item>
     </>,
   );
 }
+// Where an entry applies, as one visible choice.
 export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
-  const level = levelOf(p);
-  const I =
-    level === "general" ? Layers : level === "manuscript" ? BookOpen : Globe;
-  return (
+  const e = useStudio().state!.edition;
+  const now = levelOf(p);
+  const step = (
+    key: string,
+    on: boolean,
+    text: string,
+    tip: string,
+    run: (el: Element) => void,
+  ) => (
     <button
-      className="quiet"
+      key={key}
+      aria-pressed={on}
+      data-tip={tip}
       disabled={readOnly}
-      onClick={(e) => scopeMenu(e.currentTarget, p)}
-      data-tip="Where this applies"
+      onClick={(ev) => !on && run(ev.currentTarget)}
     >
-      <I aria-hidden />
-      {scopeWord(p)}
+      {text}
     </button>
   );
+  const general = e.world === "general";
+  return (
+    <div className="seg" role="group" aria-label="Where this applies">
+      {now === "linked" &&
+        step("linked", true, scopeWord(p), "It belongs elsewhere", () => {})}
+      {!e.product &&
+        step(
+          "one",
+          false,
+          general ? "One world…" : "One manuscript…",
+          "Choose where it belongs",
+          (el) => narrow(el, p),
+        )}
+      {e.product &&
+        step(
+          "manuscript",
+          now === "manuscript",
+          "This manuscript",
+          "Only " + e.title,
+          () => setScope(p, "product=" + e.product),
+        )}
+      {!general &&
+        step(
+          "world",
+          now === "world",
+          "This world",
+          "Every manuscript in " + e.world_title,
+          () => setScope(p, "world=" + e.world),
+        )}
+      {step(
+        "general",
+        now === "general",
+        "Everywhere",
+        "Every manuscript in every world",
+        (el) => pop(el, "Use everywhere", <Share p={p} />),
+      )}
+    </div>
+  );
+}
+export function entryMenu(at: Element, p: Page, readOnly: boolean) {
+  const e = store.get().state!.edition;
+  pop(
+    at,
+    "Entry actions",
+    <>
+      <Item
+        icon={StickyNote}
+        run={() => pop(at, "Notes", <Notes id={p.id} readOnly={readOnly} />)}
+      >
+        {p.notes ? "Notes…" : "Add notes…"}
+      </Item>
+      {e.product && (
+        <Item icon={MessageSquare} run={() => startComment({ page: p.id })}>
+          Comment
+        </Item>
+      )}
+      {!readOnly && e.product && (
+        <Item icon={Copy} run={() => separate(p)}>
+          Make a separate version for {e.title}
+        </Item>
+      )}
+      {!readOnly && (
+        <>
+          <hr />
+          <Item icon={Trash2} bad run={() => removeEntry(at, p)}>
+            Delete {p.title}
+          </Item>
+        </>
+      )}
+    </>,
+  );
+}
+function separate(p: Page) {
+  const { edition } = store.get().state!;
+  const copy = {
+    ...p,
+    id: page(p.kind).id,
+    version: 0,
+    title: p.title + " (" + edition.title + ")",
+    scopes: ["product=" + edition.product],
+    links: [
+      ...p.links.filter((l) => l.verb !== "inspired by"),
+      { verb: "inspired by", target: p.id },
+    ],
+  };
+  store.edit("Copied " + p.title, { library: [copy] });
+  openEntry(copy.id);
 }
 export function Deleted({ p, lines = 0 }: { p: Page; lines?: number }) {
   const frozen = useStudio().state!.edition.frozen;
@@ -548,7 +656,7 @@ function Bond({
     </button>
   );
 }
-function Notes({ id }: { id: string }) {
+function Notes({ id, readOnly }: { id: string; readOnly: boolean }) {
   useStudio();
   const p = store.page(id);
   return (
@@ -559,6 +667,7 @@ function Notes({ id }: { id: string }) {
           value={p?.notes || ""}
           label="Notes"
           placeholder="Only writers see these"
+          readOnly={readOnly}
           change={(notes) =>
             store.patch(id, (x) => ({ ...x, notes }), "Typing notes", id + "n")
           }
@@ -683,16 +792,35 @@ export function Entry({ person }: { person: boolean }) {
           }
         />
         <div>
-          <h1>
-            <Plain
-              single
-              value={p.title}
-              label="Name"
-              owner={"name-" + p.id}
-              readOnly={readOnly}
-              change={(title) => patch({ title }, "Renamed an entry", "t")}
+          <div className="hd">
+            <h1>
+              <Plain
+                single
+                value={p.title}
+                label="Name"
+                onward
+                owner={"name-" + p.id}
+                readOnly={readOnly}
+                change={(title) => patch({ title }, "Renamed an entry", "t")}
+              />
+            </h1>
+            {p.notes && (
+              <Glyph
+                icon={StickyNote}
+                tip="Notes"
+                className="has"
+                run={(el) =>
+                  pop(el, "Notes", <Notes id={p.id} readOnly={readOnly} />)
+                }
+              />
+            )}
+            <Glyph
+              icon={Ellipsis}
+              tip="Entry actions"
+              run={(el) => entryMenu(el, p, readOnly)}
             />
-          </h1>
+          </div>
+          <Scope p={p} readOnly={readOnly} />
           <Plain
             single
             value={(person ? p.profile?.role : p.profile?.era) || ""}
@@ -756,51 +884,6 @@ export function Entry({ person }: { person: boolean }) {
               </button>
             )}
           </div>
-          <div className="row tools">
-            <Scope p={p} readOnly={readOnly} />
-            <span className="sp" />
-            <Glyph
-              icon={StickyNote}
-              tip={p.notes ? "Notes" : "Add notes"}
-              className={p.notes ? "has" : ""}
-              run={(el) => pop(el, "Notes", <Notes id={p.id} />)}
-            />
-            {edition.product && (
-              <Glyph
-                icon={MessageSquare}
-                tip="Comment"
-                run={() => startComment({ page: p.id })}
-              />
-            )}
-            {!readOnly && edition.product && (
-              <Glyph
-                icon={Copy}
-                tip="Make a separate version for this manuscript"
-                run={() => {
-                  const copy = {
-                    ...p,
-                    id: page(p.kind).id,
-                    version: 0,
-                    title: p.title + " (" + edition.title + ")",
-                    scopes: ["product=" + edition.product],
-                    links: [
-                      ...p.links.filter((l) => l.verb !== "inspired by"),
-                      { verb: "inspired by", target: p.id },
-                    ],
-                  };
-                  store.edit("Copied " + p.title, { library: [copy] });
-                  openEntry(copy.id);
-                }}
-              />
-            )}
-            {!readOnly && (
-              <Glyph
-                icon={Trash2}
-                tip={"Delete " + p.title}
-                run={(el) => removeEntry(el, p)}
-              />
-            )}
-          </div>
         </div>
       </div>
       {(notes.length > 0 || u.draft?.page === p.id) && (
@@ -811,17 +894,18 @@ export function Entry({ person }: { person: boolean }) {
           {u.draft?.page === p.id && <Compose p={p} />}
         </div>
       )}
-      {story.length > 0 && (
+      {story.length > 2 && story.some((s) => uses(s.card, p.id)) && (
         <div
           className="strip"
           role="group"
           aria-label={person ? "Lines by scene" : "Scenes that use this"}
           style={{ color: tones[p.id] || "#2b7a6b" }}
         >
+          <b>Appears in</b>
           {story.map(({ place, card }) => {
             const n = person ? spoken(card, p.id) : 0;
             const here = uses(card, p.id);
-            const h = n ? 6 + (n / heard) * 34 : here ? (person ? 4 : 22) : 0;
+            const h = n ? 4 + (n / heard) * 12 : here ? (person ? 3 : 12) : 0;
             return (
               <button
                 key={place.id}

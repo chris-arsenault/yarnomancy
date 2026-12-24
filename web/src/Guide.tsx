@@ -1,22 +1,32 @@
-import { MessageSquare, Plus, ScrollText, Trash2, Upload } from "lucide-react";
+import { Ellipsis, Plus, ScrollText, Upload } from "lucide-react";
 import { block, GUIDE } from "./model";
 import { store, useStudio } from "./store";
 import { Ask, Glyph, Item, pop } from "./ui";
 import { focusOn, Plain } from "./Text";
-import { live, newEntry, openEntry, onShelf, useTones, useUi } from "./studio";
-import { Passage, startComment } from "./Passage";
+import {
+  type Level,
+  levelFor,
+  levelName,
+  live,
+  newEntry,
+  openEntry,
+  onShelf,
+  useTones,
+  useUi,
+} from "./studio";
+import { Passage } from "./Passage";
 import { Compose, Thread } from "./Comments";
-import { borrow, Deleted, removeEntry, Scope } from "./Entry";
+import { borrow, Deleted, entryMenu, Scope } from "./Entry";
 
-function create(title: string, body = "") {
-  const p = newEntry(GUIDE, title);
+function create(title: string, level: Level, body = "") {
+  const p = newEntry(GUIDE, title, level);
   p.parts = [block("paragraph", body)];
   store.edit("Added " + title, { library: [p] });
   openEntry(p.id);
   if (!body) focusOn(p.parts[0].id);
 }
 // Writing advice usually exists already, as a text or Markdown file.
-function bring() {
+function bring(level: Level) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".md,.markdown,.txt,text/plain,text/markdown";
@@ -27,27 +37,29 @@ function bring() {
       const head = text.match(/^# +(.+)\n*/);
       create(
         head?.[1].trim() || file.name.replace(/\.\w+$/, ""),
+        level,
         head ? text.slice(head[0].length) : text,
       );
     }
   };
   input.click();
 }
-export function addGuide(at: Element) {
+export function addGuide(at: Element, level = levelFor(GUIDE)) {
   pop(
     at,
     "New guide",
     <>
+      <h4>Add to: {levelName(level)}</h4>
       <Ask
         label="Guide title, such as Dialogue"
         go="Write"
-        done={(title) => create(title)}
+        done={(title) => create(title, level)}
       />
       <hr />
-      <Item icon={Upload} run={bring}>
+      <Item icon={Upload} run={() => bring(level)}>
         From a text file…
       </Item>
-      <Item icon={ScrollText} run={() => void borrow(at, "Guides")}>
+      <Item icon={ScrollText} run={() => void borrow(at, "Guides", level)}>
         From another world or manuscript…
       </Item>
     </>,
@@ -83,23 +95,32 @@ export function Guide() {
   return (
     <div className="ct guide">
       <Deleted p={p} />
-      <h1>
-        <Plain
-          single
-          value={p.title}
-          label="Guide title"
-          owner={"name-" + p.id}
-          readOnly={readOnly}
-          change={(title) =>
-            store.patch(
-              p.id,
-              (x) => ({ ...x, title }),
-              "Renamed a guide",
-              p.id + "t",
-            )
-          }
+      <div className="hd">
+        <h1>
+          <Plain
+            single
+            onward
+            value={p.title}
+            label="Guide title"
+            owner={"name-" + p.id}
+            readOnly={readOnly}
+            change={(title) =>
+              store.patch(
+                p.id,
+                (x) => ({ ...x, title }),
+                "Renamed a guide",
+                p.id + "t",
+              )
+            }
+          />
+        </h1>
+        <Glyph
+          icon={Ellipsis}
+          tip="Entry actions"
+          run={(el) => entryMenu(el, p, readOnly)}
         />
-      </h1>
+      </div>
+      <Scope p={p} readOnly={readOnly} />
       <Plain
         value={p.synopsis}
         className="soft"
@@ -115,24 +136,6 @@ export function Guide() {
           )
         }
       />
-      <div className="row tools">
-        <Scope p={p} readOnly={readOnly} />
-        <span className="sp" />
-        {edition.product && (
-          <Glyph
-            icon={MessageSquare}
-            tip="Comment"
-            run={() => startComment({ page: p.id })}
-          />
-        )}
-        {!readOnly && (
-          <Glyph
-            icon={Trash2}
-            tip={"Delete " + p.title}
-            run={(el) => removeEntry(el, p)}
-          />
-        )}
-      </div>
       {(notes.length > 0 || u.draft?.page === p.id) && (
         <div className="inline">
           {notes.map((f) => (

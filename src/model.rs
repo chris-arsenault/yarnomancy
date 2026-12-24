@@ -1,6 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
@@ -393,7 +393,11 @@ impl Book {
                 "Link a beat or a screen source"
             );
             let Some(place) = self.order.iter().find(|p| p.id == b.destination) else {
-                bail!("Relink {} before removing its source", page.title)
+                bail!(
+                    "Relink {}: {} is not a placement on this storyboard",
+                    page.title,
+                    b.destination
+                )
             };
             let source = self.page(&place.page)?;
             ensure!(
@@ -410,6 +414,80 @@ impl Book {
         }
         Ok(())
     }
+    /// Everything a reader or a mission can set, from choices and conditions.
+    pub fn outcomes(&self) -> BTreeSet<String> {
+        let mut known = BTreeSet::new();
+        for p in &self.order {
+            known.extend(p.guard.split_whitespace().map(String::from));
+        }
+        for b in self.pages.iter().flat_map(|p| &p.parts) {
+            known.extend(b.guard.split_whitespace().map(String::from));
+            if b.kind == "option" {
+                known.insert(b.cue.clone());
+            }
+            if matches!(b.kind.as_str(), "success" | "failure") {
+                known.extend(["result=failure".into(), "result=success".into()]);
+            }
+        }
+        known
+    }
+    pub fn check_route(&self, route: &[String]) -> Result<()> {
+        let known = self.outcomes();
+        for term in route {
+            ensure!(
+                known.contains(term),
+                "Nothing here sets or needs {term}. Route terms: {}",
+                known
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        Ok(())
+    }
+    /// What has to be true for a placement to appear, including its parents.
+    pub fn conditions<'a>(&'a self, place: &'a Place) -> Vec<&'a str> {
+        let mut terms: Vec<_> = place.guard.split_whitespace().collect();
+        let mut parent = place.parent.as_str();
+        while let Some(p) = self.order.iter().find(|p| p.id == parent) {
+            terms.extend(p.guard.split_whitespace());
+            parent = &p.parent;
+        }
+        terms
+    }
+    /// The cards that can come right before or after this one on some route.
+    pub fn neighbors(&self, n: usize, forward: bool) -> Vec<&Place> {
+        let mine = self.conditions(&self.order[n]);
+        let rest: Vec<_> = if forward {
+            self.order[n + 1..].iter().collect()
+        } else {
+            self.order[..n].iter().rev().collect()
+        };
+        let mut found = vec![];
+        for place in rest {
+            if self.page(&place.page).is_ok_and(|p| p.kind == "Sequence") {
+                continue;
+            }
+            let theirs = self.conditions(place);
+            let key = |t: &str| t.split('=').next().unwrap_or_default().to_string();
+            if theirs
+                .iter()
+                .any(|t| mine.iter().any(|m| key(t) == key(m) && t != m))
+            {
+                continue;
+            }
+            found.push(place);
+            // Nothing past a card that always appears can be adjacent.
+            if theirs.iter().all(|t| mine.contains(t)) {
+                break;
+            }
+        }
+        if !forward {
+            found.reverse();
+        }
+        found
+    }
     pub fn visible(&self, route: &[String]) -> Vec<&Place> {
         let mut shown = HashSet::from([""]);
         self.order
@@ -419,6 +497,29 @@ impl Book {
             })
             .collect()
     }
+}
+// An ID or full name wins. Other names are separated by commas or semicolons.
+fn speakers<'a>(name: &str, people: &'a [Page]) -> Vec<&'a Page> {
+    let cast = || {
+        people
+            .iter()
+            .filter(|p| p.kind == "Character" && !p.removed)
+    };
+    let exact: Vec<_> = cast()
+        .filter(|p| p.id == name || p.title.eq_ignore_ascii_case(name))
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    cast()
+        .filter(|p| {
+            p.profile.as_ref().is_some_and(|x| {
+                x.aliases
+                    .split([',', ';', '\n'])
+                    .any(|a| a.trim().eq_ignore_ascii_case(name))
+            })
+        })
+        .collect()
 }
 // Screenplay shorthand for drafting many exchanges with one tool call.
 pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
@@ -436,17 +537,27 @@ pub fn script(source: &str, people: &[Page]) -> Result<Vec<Part>> {
             let (name, direction) = cue
                 .split_once('(')
                 .map_or((cue, ""), |(n, d)| (n, d.trim_end_matches(')')));
-            let found: Vec<_> = people
-                .iter()
-                .filter(|p| {
-                    p.kind == "Character"
-                        && !p.removed
-                        && (p.id == name.trim() || p.title.eq_ignore_ascii_case(name.trim()))
-                })
-                .collect();
+            let found = speakers(name.trim(), people);
+            ensure!(
+                !found.is_empty(),
+                "No character here is called {}. Create them first, or use one of: {}",
+                name.trim(),
+                people
+                    .iter()
+                    .filter(|p| p.kind == "Character" && !p.removed)
+                    .map(|p| p.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
             ensure!(
                 found.len() == 1,
-                "Use a unique character name or ID for {name}"
+                "Several characters answer to {}. Use an ID: {}",
+                name.trim(),
+                found
+                    .iter()
+                    .map(|p| format!("{} ({})", p.title, p.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
             part.speaker = found[0].id.clone();
             part.direction = direction.trim().into();

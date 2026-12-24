@@ -28,6 +28,7 @@ export type View =
   | "World"
   | "Threads"
   | "Guides"
+  | "Overview"
   | "Read"
   | "Compare";
 export type Draft = {
@@ -44,7 +45,6 @@ type Ui = {
   cast: string;
   world: string;
   guide: string;
-  level: "" | Level;
   beat: string;
   plan: string;
   read: string;
@@ -61,7 +61,6 @@ let ui: Ui = {
   cast: "",
   world: "",
   guide: "",
-  level: "",
   beat: "",
   plan: "",
   read: "",
@@ -105,14 +104,14 @@ export function restore(edition: string) {
     // An unreadable position only means starting at the storyboard.
   }
   scrolls.clear();
+  const at = store.get().state?.edition;
   setUi({
     // Without a manuscript there is only knowledge to show.
-    view: store.get().state?.edition.product ? "Storyboard" : "World",
+    view: at?.product ? "Storyboard" : "World",
     place: "",
     cast: "",
     world: "",
     guide: "",
-    level: "",
     beat: "",
     plan: "",
     read: "",
@@ -122,6 +121,10 @@ export function restore(edition: string) {
     drawer: false,
     since: 0,
     ...was,
+    // A world opens on its own page, with its manuscripts.
+    ...(at && !at.product && at.world !== "general"
+      ? { view: "Overview" as const }
+      : {}),
   });
 }
 const scrolls = new Map<View, number>();
@@ -153,11 +156,9 @@ export function openEntry(entry: string) {
   const p = store.page(entry);
   if (!p) return;
   const shelf = shelfOf(p);
-  // Show it even if the list was narrowed to another level.
-  const level = ui.level && ui.level !== levelOf(p) ? "" : ui.level;
-  if (shelf === "Cast") go("Cast", { cast: entry, level });
-  else if (shelf === "Guides") go("Guides", { guide: entry, level });
-  else go("World", { world: entry, level });
+  if (shelf === "Cast") go("Cast", { cast: entry });
+  else if (shelf === "Guides") go("Guides", { guide: entry });
+  else go("World", { world: entry });
 }
 
 /* Knowledge: who and what a manuscript can draw on */
@@ -176,24 +177,50 @@ export function levelOf(p: Page): Level | "linked" {
   if (p.scopes.includes("world=" + e.world)) return "world";
   return "linked";
 }
-export const onShelf = (b: Book, shelf: Shelf, level = ui.level) =>
+// The levels that apply here, from the nearest out.
+export function levels(): Level[] {
+  const e = store.get().state!.edition;
+  return [
+    ...(e.product ? (["manuscript"] as const) : []),
+    ...(e.world === "general" ? [] : (["world"] as const)),
+    "general",
+  ];
+}
+export function levelName(level: Level) {
+  const e = store.get().state!.edition;
+  return {
+    manuscript: e.title,
+    world: "All of " + e.world_title,
+    general: "Everywhere",
+  }[level];
+}
+const near = ["manuscript", "world", "general", "linked"];
+export const onShelf = (b: Book, shelf: Shelf, level?: Level | "linked") =>
   b.library
     .filter(
       (p) =>
         !p.removed && shelfOf(p) === shelf && (!level || levelOf(p) === level),
     )
-    .sort((a, c) => a.title.localeCompare(c.title));
-// Cast belongs to the manuscript and the rest to its world, unless the list is
-// narrowed to one level. A new entry should appear in the list it was added to.
-export function homeFor(kind: string): string {
+    .sort(
+      (a, c) =>
+        near.indexOf(levelOf(a)) - near.indexOf(levelOf(c)) ||
+        (shelf === "World" ? a.kind.localeCompare(c.kind) : 0) ||
+        a.title.localeCompare(c.title),
+    );
+// Cast belongs to the manuscript and the rest to its world, unless someone
+// adds to another level.
+export function levelFor(kind: string): Level {
   const e = store.get().state!.edition;
-  const level =
-    (isShelf(ui.view) && ui.level) ||
-    (kind === "Character" ? "manuscript" : "world");
-  if (e.world === "general" || level === "general") return "*";
-  return level === "manuscript" && e.product
-    ? "product=" + e.product
-    : "world=" + e.world;
+  if (e.world === "general") return "general";
+  return kind === "Character" && e.product ? "manuscript" : "world";
+}
+export function scopeAt(level: Level): string {
+  const e = store.get().state!.edition;
+  return level === "general"
+    ? "*"
+    : level === "manuscript"
+      ? "product=" + e.product
+      : "world=" + e.world;
 }
 export function openFinding(f: Finding) {
   const b = store.book;
@@ -259,9 +286,21 @@ export const people = (b: Book) =>
   b.library
     .filter((p) => p.kind === "Character" && !p.removed)
     .sort((a, c) => a.title.localeCompare(c.title));
-export function newEntry(kind: string, title: string) {
+// Agents and writers separate other names with commas or semicolons.
+export const findPerson = (name: string, list = people(store.book)) => {
+  const want = name.trim().toLowerCase();
+  return (
+    list.find((p) => p.title.toLowerCase() === want) ||
+    list.find((p) =>
+      p.profile?.aliases
+        ?.split(/[,;\n]/)
+        .some((a) => a.trim().toLowerCase() === want),
+    )
+  );
+};
+export function newEntry(kind: string, title: string, level = levelFor(kind)) {
   const p = page(kind, title);
-  p.scopes = [homeFor(kind)];
+  p.scopes = [scopeAt(level)];
   p.parts = [block("paragraph")];
   return p;
 }
@@ -383,7 +422,7 @@ export const optionCue = () => {
   return "choice-" + n + "=" + n;
 };
 export function starter(kind: string): Block[] {
-  const cast = people(store.book);
+  const who = likelySpeaker();
   const panel = (span: number) => ({ ...block("panel"), span, height: 2 });
   const key = "choice-" + id().slice(0, 8);
   const option = (n: number) => ({
@@ -395,7 +434,7 @@ export function starter(kind: string): Block[] {
     case "Scene":
       return [block("heading"), block("action")];
     case "Dialogue":
-      return [cast[0] ? line(cast[0].id) : block("action")];
+      return [who ? line(who) : block("action")];
     case "Comic":
       return [4, 2, 2, 4].map(panel);
     case "Mission":
@@ -605,7 +644,19 @@ export function nextSpeaker(parts: Block[], i: number) {
   return (
     said.find((b) => b.speaker !== said[0].speaker)?.speaker ||
     said[0]?.speaker ||
-    people(store.book)[0]?.id ||
+    likelySpeaker()
+  );
+}
+// Someone who already belongs to this manuscript. Otherwise ask.
+function likelySpeaker() {
+  const b = store.book;
+  const said = scenes(b)
+    .reverse()
+    .flatMap((s) => speakers(s.card));
+  const cast = people(b);
+  return (
+    said.find((id) => cast.some((p) => p.id === id)) ||
+    cast.find((p) => levelOf(p) === "manuscript")?.id ||
     ""
   );
 }

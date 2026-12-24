@@ -13,6 +13,15 @@ import {
   Calendar,
   Check,
   Clapperboard,
+  Cpu,
+  Drama,
+  Flame,
+  Globe,
+  Image,
+  PawPrint,
+  ScrollText,
+  Tag,
+  Users,
   Flag,
   FolderOpen,
   GraduationCap,
@@ -47,13 +56,21 @@ const glyphs: Record<string, LucideIcon> = {
   Lore: BookMarked,
   Outline: Network,
   Place: MapPin,
-  Group: Flag,
+  Group: Users,
   Faction: Flag,
   Object: Wrench,
   Event: Calendar,
+  Interface: Type,
+  World: Globe,
+  Culture: Drama,
+  Species: PawPrint,
+  Technology: Cpu,
+  Tradition: Flame,
+  "Visual reference": Image,
+  "Writing guide": ScrollText,
 };
 export function Icon({ kind }: { kind: string }) {
-  const I = glyphs[kind] || Type;
+  const I = glyphs[kind] || Tag;
   return <I aria-hidden />;
 }
 // What people call each card on screen.
@@ -183,6 +200,7 @@ export function Item({
   stay,
   disabled,
   tip,
+  top,
 }: {
   icon?: LucideIcon;
   mark?: ReactNode;
@@ -194,10 +212,11 @@ export function Item({
   stay?: boolean;
   disabled?: boolean;
   tip?: string;
+  top?: boolean;
 }) {
   return (
     <button
-      className={"i" + (bad ? " bad" : "")}
+      className={"i" + (bad ? " bad" : "") + (top ? " top" : "")}
       data-k={k}
       data-tip={tip}
       disabled={disabled}
@@ -269,11 +288,22 @@ export function Pick<T>({
   stay?: boolean;
 }) {
   const [q, set] = useState("");
-  const found = items.filter((x) =>
-    text(x).toLowerCase().includes(q.trim().toLowerCase()),
-  );
+  const want = q.trim().toLowerCase();
+  // Names that start with what was typed come first, and Enter takes the top one.
+  const rank = (x: T) => {
+    const t = text(x).toLowerCase();
+    return t.startsWith(want)
+      ? 0
+      : t.split(/\s+/).some((w) => w.startsWith(want))
+        ? 1
+        : 2;
+  };
+  const found = items.filter((x) => text(x).toLowerCase().includes(want));
+  if (want) found.sort((a, b) => rank(a) - rank(b));
+  const hit = !!want && !!found.length && (!extra || rank(found[0]) < 2);
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <>
+    <div ref={box} data-new={want && !hit ? "" : undefined}>
       {(items.length > 8 || extra) && (
         <input
           className="find"
@@ -282,6 +312,14 @@ export function Pick<T>({
           placeholder={label}
           value={q}
           onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (want)
+              box
+                .current!.querySelector<HTMLElement>(hit ? ".i.top" : ".new .i")
+                ?.click();
+          }}
         />
       )}
       <div className="list">
@@ -293,6 +331,7 @@ export function Pick<T>({
               mark={r.mark}
               on={r.on}
               stay={stay}
+              top={hit && i === 0}
               run={() => choose(x)}
             >
               {text(x)}
@@ -302,8 +341,8 @@ export function Pick<T>({
         })}
         {!found.length && !extra && <p className="none">Nothing matches.</p>}
       </div>
-      {extra?.(q.trim())}
-    </>
+      {extra && <div className="new">{extra(q.trim())}</div>}
+    </div>
   );
 }
 export function Glyph({

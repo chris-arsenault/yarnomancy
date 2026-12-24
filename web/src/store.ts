@@ -36,6 +36,8 @@ export type Snap = {
   dirty: boolean;
   error: string;
   said: string;
+  // A way back, shown beside what was said.
+  offer?: { said: string; label: string; run: () => void };
   undo: string;
   redo: string;
   conflicts: Record<string, Block>;
@@ -266,8 +268,8 @@ export class Store {
           : String(x),
     });
   }
-  say(said: string) {
-    this.set({ said });
+  say(said: string, label = "", run?: () => void) {
+    this.set({ said, offer: run && { said, label, run } });
   }
   clearError() {
     this.set({ error: "" });
