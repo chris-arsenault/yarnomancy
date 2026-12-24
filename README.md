@@ -22,6 +22,10 @@ The header has a selector for each. A manuscript takes place in one world, and a
 
 Writing saves in place as you type. Name a version when you want to keep or compare it. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
 
+Use **Discoveries** on the storyboard for pages that belong somewhere in a level and **Unplaced** for drafts awaiting a home. Choose the placement under a page title to move it or add a condition. In the reader, open a discovery to add it to the journal for this reading session.
+
+Use **Define page kind** in the page menu to reuse a layout with your own text fields. **Generic** combines writing, pictures, panels and dialogue. A level can contain an ordered introduction alongside independent discoveries such as Dog tag and Oral history. Link both to the same character to keep the biography and spoken account separate. Use Illustration for a complete printed page with its own alt text and Comic for individually editable panels.
+
 1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Pages. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
 2. **Pages** lays out the manuscript by page kind. Dialogue pairs each line with its speaker and direction. Interludes combine a location, illustration and narration. A mission briefing separates objectives from instructions. Click and type. Enter on an empty line starts dialogue, and after a line it continues the conversation with the next speaker. Type `@Name:` to give someone a line, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
 3. **Comic pages** are edited as pages. Drag the gaps between panels to resize them, drag speech into place, and type captions on the panel. Add a JPEG, PNG or WebP picture up to 3.5 MB and reframe it from the panel menu.
@@ -43,8 +47,11 @@ Yarnomancy serves deterministic reading views and stores feedback. The chat clie
 | --- | --- |
 | `read_character` | Dossier, relationships, appearances and dialogue with surrounding lines |
 | `read_world_entry` | A world entry, incoming and outgoing links and manuscript uses |
-| `read_journal` | Revealed dossier and lore passages through a placement on one route |
-| `read_story` | The whole text in order, every branch included |
+| `define_page_kind` | Name a page kind, reuse a layout and declare optional text fields |
+| `read_discoveries` | Preview finds available in a level on a route |
+| `read_journal` | Revealed entries through a placement, including discoveries supplied in found |
+| `upload_audio` | Attach a supplied MP3, WAV or Ogg recording by asset ID |
+| `read_story` | Story order, discoveries and unplaced pages, every branch included |
 | `read_plans` | Events, arcs, threads, screens and linked writing |
 | `read_experience` | Audience passages through a placement or named experience screen, with speaker names, lettering, art IDs and crops |
 | `compare_exchange` | A passage range across two named editions, with adjacent writing |
@@ -76,7 +83,7 @@ The shared platform owns identity, network, migration service, PostgreSQL and th
 
 The reusable Ahara CI/CD workflow builds the browser and Lambda, runs Chromium against PostgreSQL, applies `db/migrations` and deploys the shared website, ALB API and edge modules. The website supplies `config.js` and uses the shared public PKCE client. The ALB checks browser and agent claims. Everyone granted access shares the studio. Product scopes control reference discovery within it.
 
-Artwork goes to private S3 using short-lived signed requests. Hosted JSON writes are limited to 768 KiB. For larger images use `stage_art` followed by `upload_art`. The browser handles this automatically. Keep large writing edits within that limit by revising individual cards or passages.
+Artwork goes to private S3 using short-lived signed requests. Hosted JSON writes are limited to 768 KiB. For larger files use `stage_art` followed by `upload_art` or `upload_audio`. The browser handles this automatically. Keep large writing edits within that limit by revising individual cards or passages.
 
 For local Terraform validation, make the revision of `ahara-tf-patterns` pinned in the CI workflow available at `.ahara-tf-patterns` in the repository root. Run `terraform -chdir=infrastructure/terraform init -backend=false` and `terraform -chdir=infrastructure/terraform validate`. Pushing `main` deploys through shared CI. `make deploy` runs the same steps from a workstation that already has AWS access.
 

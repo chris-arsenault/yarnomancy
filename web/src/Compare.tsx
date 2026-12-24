@@ -14,7 +14,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { same } from "./merge";
 import { editionQuery } from "./query";
 import { store, useCatalog, useStudio } from "./store";
-import { Art, cardName, Glyph, Icon, Item, pop } from "./ui";
+import { Art, Recording, cardName, Glyph, Icon, Item, pop } from "./ui";
 import { getUi, go, toneMap, useUi } from "./studio";
 import { kinds } from "./Passage";
 
@@ -69,7 +69,7 @@ function Words({ was, now }: { was?: string; now?: string }) {
 }
 const text = (b?: Block) =>
   b
-    ? [b.body, b.caption, ...b.balloons.map((l) => l.body)]
+    ? [b.body, b.caption, b.alt, ...b.balloons.map((l) => l.body)]
         .filter(Boolean)
         .join("\n")
     : "";
@@ -139,10 +139,10 @@ export function Compare() {
     !same(
       old.book.order
         .filter((o) => book.order.some((x) => x.id === o.id))
-        .map((o) => o.id),
+        .map((o) => [o.id, o.parent, o.mode ?? "ordered", o.guard]),
       book.order
         .filter((o) => old.book.order.some((x) => x.id === o.id))
-        .map((o) => o.id),
+        .map((o) => [o.id, o.parent, o.mode ?? "ordered", o.guard]),
     );
   const step = (d: number) => {
     const main = document.querySelector("main")!;
@@ -173,7 +173,9 @@ export function Compare() {
         {old && !rows.length && !plans.length && !moved && (
           <p className="same">These two versions are the same.</p>
         )}
-        {moved && <p className="same">The scenes were in a different order.</p>}
+        {moved && (
+          <p className="same">Page placement, order or conditions changed.</p>
+        )}
         {rows.map(({ o, was, now }) => (
           <Changed
             key={o.id}
@@ -305,6 +307,35 @@ function Changed({
       {field("Role", was?.profile?.role, now?.profile?.role)}
       {field("Voice", was?.profile?.voice, now?.profile?.voice)}
       {field("Notes", was?.notes, now?.notes)}
+      {[
+        ...new Set([
+          ...Object.keys(was?.fields ?? {}),
+          ...Object.keys(now?.fields ?? {}),
+        ]),
+      ].map((k) => (
+        <Fragment key={k}>
+          {field(k, was?.fields?.[k], now?.fields?.[k])}
+        </Fragment>
+      ))}
+      {(was?.audio || now?.audio) && was?.audio !== now?.audio && (
+        <div className="p chg">
+          <span className="who">Recording</span>
+          <div>
+            {was?.audio && (
+              <>
+                Earlier
+                <Recording asset={was.audio} />
+              </>
+            )}
+            {now?.audio && (
+              <>
+                Current
+                <Recording asset={now.audio} />
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {parts.map((b) => {
         const a = was?.parts.find((x) => x.id === b.id),
           c = now?.parts.find((x) => x.id === b.id);

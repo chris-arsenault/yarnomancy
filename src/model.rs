@@ -1,6 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
@@ -59,6 +59,8 @@ pub enum Content {
         balloons: Vec<Balloon>,
     },
     Image {
+        #[serde(default)]
+        alt: String,
         #[serde(default)]
         art: String,
         #[serde(default)]
@@ -149,6 +151,12 @@ impl Part {
             _ => "",
         }
     }
+    pub fn alt(&self) -> &str {
+        match &self.content {
+            Content::Image { alt, .. } => alt,
+            _ => "",
+        }
+    }
     pub fn art(&self) -> &str {
         match &self.content {
             Content::Image { art, .. } | Content::Panel { art, .. } => art,
@@ -210,6 +218,8 @@ pub struct Profile {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Page {
+    pub fields: BTreeMap<String, String>,
+    pub audio: String,
     pub id: String,
     pub version: i64,
     pub kind: String,
@@ -225,9 +235,18 @@ pub struct Page {
     pub parts: Vec<Part>,
     pub links: Vec<Link>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Ordered,
+    Unordered,
+    Unplaced,
+}
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Place {
+    pub mode: Mode,
     pub id: String,
     pub parent: String,
     pub page: String,
@@ -258,6 +277,22 @@ const fn format(
     }
 }
 pub const FORMATS: &[Format] = &[
+    format(
+        "Generic",
+        "Flexible text, images and speech",
+        &[
+            "paragraph",
+            "heading",
+            "image",
+            "line",
+            "action",
+            "transition",
+            "note",
+            "instruction",
+            "interface",
+            "panel",
+        ],
+    ),
     format(
         "Scene",
         "Screenplay with headings, action and speech",
@@ -388,21 +423,44 @@ pub const FORMATS: &[Format] = &[
     ),
     format("Sequence", "Section containing nested placements", &[]),
 ];
-pub fn card_kinds() -> Vec<&'static str> {
-    FORMATS.iter().map(|f| f.kind).collect()
+#[derive(sqlx::FromRow, Serialize)]
+pub struct PageKind {
+    pub name: String,
+    pub layout: String,
+    pub fields: Vec<String>,
 }
-pub fn page_kinds(kind: &str) -> Result<serde_json::Value> {
-    use serde_json::json;
-    if kind.is_empty() {
-        return Ok(json!(FORMATS));
-    }
-    let form = FORMATS
+pub fn layout<'a>(kinds: &'a [PageKind], name: &'a str) -> &'a str {
+    kinds
         .iter()
-        .find(|f| f.kind == kind)
-        .ok_or_else(|| anyhow::anyhow!("Choose one of: {}", card_kinds().join(", ")))?;
+        .find(|k| k.name == name)
+        .map_or(name, |k| k.layout.as_str())
+}
+pub fn page_kinds(kinds: &[PageKind], kind: &str) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let describe = |name: &str| {
+        let def = kinds.iter().find(|k| k.name == name);
+        let base = layout(kinds, name);
+        let f = FORMATS.iter().find(|f| f.kind == base).ok_or_else(|| {
+            anyhow::anyhow!("Unknown page kind {name}. Use Generic or define_page_kind.")
+        })?;
+        Ok::<_, anyhow::Error>((
+            f,
+            json!({"kind":name,"layout":base,"description":f.layout,"parts":f.parts,"fields":def.map_or(&[][..],|k|k.fields.as_slice())}),
+        ))
+    };
+    if kind.is_empty() {
+        let list = FORMATS
+            .iter()
+            .map(|f| f.kind)
+            .chain(kinds.iter().map(|k| k.name.as_str()))
+            .map(|name| describe(name).map(|(_, v)| v))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(json!(list));
+    }
+    let (form, detail) = describe(kind)?;
     if form.parts.is_empty() {
         return Ok(
-            json!({"format":form,"page_fields":"Use kind and title. Nest placements under this sequence using parent."}),
+            json!({"format":detail,"page_fields":"Use kind and title. Nest placements under this sequence using parent."}),
         );
     }
     let settings =
@@ -417,7 +475,7 @@ pub fn page_kinds(kind: &str) -> Result<serde_json::Value> {
             .is_some_and(|s| form.parts.contains(&s))
     });
     Ok(
-        json!({"format":form,"page_fields":"kind, title, synopsis, notes, cover, links, parts. Keep id and version on edits. Dossier and Lore use subject.",
+        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject. Put audience text in fields keyed by the declared labels. Keep id and version on edits.",
  "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue.",
  "variants":schema}),
     )
@@ -668,6 +726,10 @@ impl Book {
         let mut descendants = HashSet::from([parent]);
         let mut index = start + 1;
         while let Some(next) = self.order.get(index) {
+            if next.mode != Mode::Ordered {
+                index += 1;
+                continue;
+            }
             if !descendants.contains(next.parent.as_str()) {
                 break;
             }
@@ -682,12 +744,22 @@ impl Book {
         if id.is_empty() {
             return Ok(self.order.iter().map(|p| p.id.as_str()).collect());
         }
-        let end = self.after_subtree(id)?;
-        let start = self.order.iter().position(|p| p.id == id).unwrap_or(end);
-        Ok(self.order[start..end]
-            .iter()
-            .map(|p| p.id.as_str())
-            .collect())
+        ensure!(
+            self.order.iter().any(|o| o.id == id),
+            "There is no placement {id} on this storyboard"
+        );
+        let mut keep = HashSet::new();
+        for o in &self.order {
+            if o.id == id || (o.mode == Mode::Ordered && keep.contains(o.parent.as_str())) {
+                keep.insert(o.id.as_str());
+            }
+        }
+        for o in &self.order {
+            if o.mode == Mode::Unordered && keep.contains(o.parent.as_str()) {
+                keep.insert(o.id.as_str());
+            }
+        }
+        Ok(keep)
     }
     /// A route with the outcomes that follow from it. The first that applies wins,
     /// in story order, and a term given in the route is kept.
@@ -695,7 +767,10 @@ impl Book {
         let mut known = route.to_vec();
         let mut shown = HashSet::from([""]);
         for place in &self.order {
-            if !shown.contains(place.parent.as_str()) || !active(&place.guard, &known) {
+            if place.mode != Mode::Ordered
+                || !shown.contains(place.parent.as_str())
+                || !active(&place.guard, &known)
+            {
                 continue;
             }
             shown.insert(&place.id);
@@ -751,7 +826,7 @@ impl Book {
         self.library.retain(|p| !p.removed || used.contains(&p.id));
     }
     // Require depth-first order so a sequence always moves as a complete subtree.
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, kinds: &[PageKind]) -> Result<()> {
         let mut seen = HashSet::new();
         let mut ancestors = vec![""];
         for p in &self.order {
@@ -766,6 +841,25 @@ impl Book {
                 "Missing card {}",
                 p.page
             );
+            if p.mode != Mode::Ordered {
+                ensure!(
+                    self.page(&p.page)?.kind != "Sequence",
+                    "A section belongs in story order"
+                );
+                match p.mode {
+                    Mode::Unplaced => {
+                        ensure!(p.parent.is_empty(), "An unplaced page has no parent")
+                    }
+                    Mode::Unordered => ensure!(
+                        self.order
+                            .iter()
+                            .any(|x| x.id == p.parent && x.mode == Mode::Ordered),
+                        "An unordered discovery needs a level or section placement as parent"
+                    ),
+                    _ => unreachable!(),
+                }
+                continue;
+            }
             while ancestors.last().is_some_and(|s| *s != p.parent) {
                 ancestors.pop();
             }
@@ -777,12 +871,17 @@ impl Book {
         }
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
+            let base = layout(kinds, &p.kind);
             ensure!(
-                p.plan() || FORMATS.iter().any(|f| f.kind == p.kind),
-                "{} has the unknown card kind \"{}\". Use one of: {}, {}",
+                p.plan() || FORMATS.iter().any(|f| f.kind == base),
+                "{} has the unknown card kind \"{}\". Use one of: {}, {}. See read_page_kinds or define_page_kind for custom kinds.",
                 p.title,
                 p.kind,
-                card_kinds().join(", "),
+                FORMATS
+                    .iter()
+                    .map(|f| f.kind)
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 PLANS.join(", ")
             );
             ensure!(
@@ -800,15 +899,28 @@ impl Book {
             }
             ensure!(!p.removed, "Take a card off the storyboard to remove it");
             ensure!(p.profile.is_none(), "Profiles belong to library entries");
+            for key in p.fields.keys() {
+                ensure!(
+                    kinds
+                        .iter()
+                        .any(|k| k.name == p.kind && k.fields.contains(key)),
+                    "{} has no field {key}. Check read_page_kinds.",
+                    p.kind
+                );
+            }
             if !p.subject.is_empty() {
                 let is_person = lib[p.subject.as_str()].kind == "Character";
                 ensure!(
-                    matches!(p.kind.as_str(), "Dossier" | "Lore")
-                        && (p.kind == "Dossier") == is_person,
+                    !p.plan()
+                        && match base {
+                            "Dossier" => is_person,
+                            "Lore" => !is_person,
+                            _ => true,
+                        },
                     "Choose a character for a dossier or a world entry for lore"
                 );
             }
-            self.check_composition(p)?;
+            self.check_composition(p, kinds)?;
             for b in &p.parts {
                 ensure!(
                     b.balloons().iter().all(
@@ -829,8 +941,9 @@ impl Book {
         }
         Ok(())
     }
-    fn check_composition(&self, page: &Page) -> Result<()> {
-        let format = FORMATS.iter().find(|f| f.kind == page.kind);
+    fn check_composition(&self, page: &Page, kinds: &[PageKind]) -> Result<()> {
+        let base = layout(kinds, &page.kind);
+        let format = FORMATS.iter().find(|f| f.kind == base);
         let mut screen = false;
         for b in &page.parts {
             let ok = match page.kind.as_str() {
@@ -878,9 +991,13 @@ impl Book {
                     b.destination()
                 )
             };
+            ensure!(
+                b.kind() != "slot" || place.mode == Mode::Ordered,
+                "Only ordered placements can be used as screen sources"
+            );
             let source = self.page(&place.page)?;
             ensure!(
-                page.kind != "Mission" || source.kind != "Mission",
+                base != "Mission" || layout(kinds, &source.kind) != "Mission",
                 "A mission can include scenes and passages from other cards"
             );
             ensure!(
@@ -944,6 +1061,9 @@ impl Book {
     }
     /// The cards that can come right before or after this one on some route.
     pub fn neighbors(&self, n: usize, forward: bool) -> Vec<&Place> {
+        if self.order[n].mode != Mode::Ordered {
+            return vec![];
+        }
         let mine = self.conditions(&self.order[n]);
         let rest: Vec<_> = if forward {
             self.order[n + 1..].iter().collect()
@@ -952,7 +1072,9 @@ impl Book {
         };
         let mut found = vec![];
         for place in rest {
-            if self.page(&place.page).is_ok_and(|p| p.kind == "Sequence") {
+            if place.mode != Mode::Ordered
+                || self.page(&place.page).is_ok_and(|p| p.kind == "Sequence")
+            {
                 continue;
             }
             let theirs = self.conditions(place);
@@ -975,7 +1097,10 @@ impl Book {
         self.order
             .iter()
             .filter(|p| {
-                shown.contains(p.parent.as_str()) && active(&p.guard, route) && shown.insert(&p.id)
+                p.mode == Mode::Ordered
+                    && shown.contains(p.parent.as_str())
+                    && active(&p.guard, route)
+                    && shown.insert(&p.id)
             })
             .collect()
     }
@@ -1074,6 +1199,7 @@ mod tests {
     use super::*;
     fn place(id: &str, parent: &str, guard: &str) -> Place {
         Place {
+            mode: Mode::Ordered,
             id: id.into(),
             page: "one".into(),
             parent: parent.into(),

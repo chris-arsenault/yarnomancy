@@ -150,6 +150,7 @@ export function PopHost() {
       role="dialog"
       aria-label={now.label}
       onKeyDown={(e) => {
+        if ((e.target as HTMLElement).matches("select")) return;
         const typing = (e.target as HTMLElement).matches("textarea,input");
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -449,6 +450,14 @@ export function useArt(asset: string) {
     };
   }, [asset]);
   return src;
+}
+export function Recording({ asset }: { asset: string }) {
+  const src = useArt(asset);
+  return src === "error" ? (
+    <em>Recording unavailable</em>
+  ) : src ? (
+    <audio controls preload="none" src={src} />
+  ) : null;
 }
 // Fill a frame with the chosen part of a picture.
 export function Art({

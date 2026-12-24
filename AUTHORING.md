@@ -55,6 +55,40 @@ Call `read_page_kinds` to list layouts. Supply the exact kind to see the availab
 - Choice holds the prompt, answers, consequences and hidden results.
 - Dossier and Lore reveal journal material. Interface and Tutorial hold player-facing labels and instructions.
 
+Generic combines text, dialogue, pictures, panels and instructions. Use it directly for a one-off page. To give a recurring page its own name, call `define_page_kind` with a name, a built-in layout and optional text field labels. The layout defaults to Generic. Definitions are shared across manuscripts. Sequence is reserved for structure.
+
+```json
+{"name":"Field notebook","layout":"Prose","fields":["Station","Date"]}
+```
+
+Supply values in the page's `fields` object using the declared labels. Fields are visible to readers. Keep private information in notes. Use `subject` for a related library entry. For a recording, call `upload_audio` with base64 or a stage from `stage_art` and put the returned ID in the page's `audio` field. MP3, WAV and Ogg recordings up to 3.5 MB are supported. Put a transcript in the passages.
+
+## Place a discovery or hold a draft
+
+Choose a page kind for the content and a placement mode for each use. `write_card` accepts mode, parent and guard alongside a new page.
+
+| Mode | How the reader encounters the page |
+| --- | --- |
+| ordered | In story order by default. A parent puts it inside a section. |
+| unordered | Anywhere within its parent level or section. Supply the ordered parent's placement ID. |
+| unplaced | Available to authors until assigned. Leave parent empty. |
+
+A condition can apply to either an ordered page or a discovery. This magazine is available anywhere on the level once power returns.
+
+```json
+{
+  "edition":"EDITION_ID", "expected":12,
+  "mode":"unordered", "parent":"LEVEL_PLACEMENT_ID", "guard":"power=on",
+  "page":{"kind":"Magazine","title":"Break room copy",
+          "fields":{"Publication":"The Bulletin","Issue":"4"},
+          "parts":[{"kind":"paragraph","body":"The night shift returns on Monday."}]}
+}
+```
+
+`read_story` separates ordered cards, discoveries and unplaced pages. `read_experience` follows story order or a named experience. Use `read_discoveries` with the same route and optional `within` placement to see available finds. Pass their recovered placement IDs as `found` to `read_journal` with the ordered stopping placement. Each discovery requires its own ID, even when two share a subject.
+
+To move an existing placement, preserve its ID and change its mode, parent or guard in the full `order` sent to `arrange_storyboard`. Include all discoveries and unplaced drafts in that list. Only the ordered placements need to follow reading order.
+
 ## Write a complete scene
 
 Use `write_card` with the current edition head as `expected`. For a new page the service assigns its ID, version, placement and passage IDs. Supply an optional parent placement to append to a sequence.
@@ -74,7 +108,7 @@ Use `write_card` with the current edition head as `expected`. For a new page the
 
 Separate paragraphs with a blank line. A heading begins with `# `. Lines begin with `@` and a character name, one of their other names or an ID. Create the character first with `write_reference` if needed.
 
-For structured writing, supply the page's `parts` instead of a script. Each part has a `kind` and `body`. A line uses a character ID in `speaker` and optionally a delivery `direction`. Use `refs` for related library IDs. A panel stores its visual brief in `body`, its lettering in `caption`, and the ID from `upload_art` in `art`. [Choices and conditions](#choices-conditions-and-endings) covers options and branches.
+For structured writing, supply the page's `parts` instead of a script. Each part has a `kind` and `body`. A line uses a character ID in `speaker` and optionally a delivery `direction`. Use `refs` for related library IDs. An image stores alternative text in `alt` separately from the visible caption and private visual brief. A panel stores its visual brief in `body`, its lettering in `caption`, and the ID from `upload_art` in `art`. [Choices and conditions](#choices-conditions-and-endings) covers options and branches.
 
 To revise an exchange, call `revise_passage` with `edition`, `expected`, `page_id` and the complete edited `part` including its ID. When replacing a card, preserve its page ID, version and the IDs of continuing passages. Script shorthand assigns fresh passage IDs. For a large change, `arrange_storyboard` accepts several revised or new pages with the complete ordered placement list in one transaction. Place each subtree immediately after its parent. Removing a placement removes that occurrence from the working manuscript.
 

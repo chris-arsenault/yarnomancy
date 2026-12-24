@@ -155,7 +155,7 @@ function Finder() {
   const [q, setQ] = useState("");
   const hits = useMemo(() => {
     const words = q.trim().toLowerCase();
-    const story = scenes(book);
+    const story = scenes(book, true);
     const cards: Hit[] = story.map(({ place, card }) => ({
       key: place.id,
       mark: <Icon kind={card.kind} />,
@@ -528,7 +528,11 @@ function Rail() {
           o.id,
           o.id === u.place,
           <Icon kind={p.kind} />,
-          p.title,
+          (o.mode === "unordered"
+            ? "◇ "
+            : o.mode === "unplaced"
+              ? "Unplaced · "
+              : "") + p.title,
           n > 0 && (
             <b className="n o" aria-label={n + " open comments"}>
               <MessageSquare aria-hidden />

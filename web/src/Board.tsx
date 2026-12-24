@@ -17,7 +17,9 @@ import {
 import {
   block,
   children,
+  afterTree,
   move,
+  ordered,
   page,
   source,
   type Block,
@@ -35,6 +37,7 @@ import {
   go,
   jump,
   cardKinds,
+  layoutOf,
   KindMenu,
   live,
   name,
@@ -66,9 +69,9 @@ const count = (p: Page) => {
   );
   return panels
     ? say(panels, "panel")
-    : p.kind === "Choice"
+    : layoutOf(p.kind) === "Choice"
       ? say(options, "choice")
-      : p.kind === "Mission" || p.kind === "Mission briefing"
+      : ["Mission", "Mission briefing"].includes(layoutOf(p.kind))
         ? say(goals, "goal")
         : lines
           ? say(lines, "line")
@@ -106,14 +109,33 @@ export function Board() {
   const { plan } = useUi();
   const { book, selection: edition } = state!;
   const plans = book.pages.filter((p) => p.kind === "Experience");
+  const shelf =
+    plan === "/unordered"
+      ? "unordered"
+      : plan === "/unplaced"
+        ? "unplaced"
+        : undefined;
   const shown = plans.find((p) => p.id === plan);
   return (
     <div className="bd">
-      {(plans.length > 0 || !edition.frozen) && book.order.length > 0 && (
+      {(book.order.length > 0 || !edition.frozen) && (
         <div className="orders" role="group" aria-label="Which order to show">
-          <button aria-pressed={!shown} onClick={() => setUi({ plan: "" })}>
+          <button
+            aria-pressed={!shown && !shelf}
+            onClick={() => setUi({ plan: "" })}
+          >
             Story order
           </button>
+          {(["unordered", "unplaced"] as const).map((mode) => (
+            <button
+              key={mode}
+              aria-pressed={shelf === mode}
+              onClick={() => setUi({ plan: "/" + mode })}
+            >
+              {mode === "unordered" ? "Discoveries" : "Unplaced"} ·{" "}
+              {book.order.filter((o) => o.mode === mode).length}
+            </button>
+          ))}
           {plans.map((p) => (
             <button
               key={p.id}
@@ -140,7 +162,9 @@ export function Board() {
           )}
         </div>
       )}
-      {shown ? (
+      {shelf ? (
+        <LoosePages mode={shelf} book={book} readOnly={!!edition.frozen} />
+      ) : shown ? (
         <Audience
           key={shown.id}
           p={shown}
@@ -151,6 +175,99 @@ export function Board() {
         <Story book={book} readOnly={!!edition.frozen} />
       )}
     </div>
+  );
+}
+function LoosePages({
+  mode,
+  book,
+  readOnly,
+}: {
+  mode: "unordered" | "unplaced";
+  book: Book;
+  readOnly: boolean;
+}) {
+  const discovery = mode === "unordered";
+  const targets = book.order.filter(ordered);
+  const [parent, select] = useState("");
+  const list = book.order.filter(
+    (o) => o.mode === mode && (!discovery || !parent || o.parent === parent),
+  );
+  return (
+    <section className="loose">
+      <h2>{discovery ? "Discoveries" : "Unplaced pages"}</h2>
+      <p>
+        {discovery
+          ? "Readers can find these pages anywhere in their level or section."
+          : "These pages stay out of the reader until you place them."}
+      </p>
+      <div>
+        {discovery && (
+          <select
+            aria-label="Level or section"
+            value={parent}
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">All levels and sections</option>
+            {targets.map((o) => (
+              <option key={o.id} value={o.id}>
+                {name(o)}
+              </option>
+            ))}
+          </select>
+        )}
+        {!readOnly && (
+          <button
+            className="add-loose"
+            disabled={discovery && !targets.length}
+            onClick={(e) => {
+              const at = e.currentTarget;
+              const choose = (parent: string) =>
+                pop(
+                  at,
+                  "Choose page kind",
+                  <KindMenu
+                    choose={(k) => jump(addCard(k, { parent, mode }))}
+                  />,
+                );
+              if (!discovery || parent) choose(discovery ? parent : "");
+              else
+                pop(
+                  at,
+                  "Choose level or section",
+                  <>
+                    {targets.map((o) => (
+                      <Item key={o.id} run={() => choose(o.id)}>
+                        {name(o)}
+                      </Item>
+                    ))}
+                  </>,
+                );
+            }}
+          >
+            <Plus />
+            {discovery ? "Add discovery" : "Add unplaced page"}
+          </button>
+        )}
+      </div>
+      {discovery && !targets.length && (
+        <p>Add a level or scene in story order first.</p>
+      )}
+      {list.map((o) => {
+        const p = book.pages.find((x) => x.id === o.page)!;
+        const at = targets.find((t) => t.id === o.parent);
+        return (
+          <button className="loose-row" key={o.id} onClick={() => jump(o.id)}>
+            <Icon kind={p.kind} />
+            <span>{cardName(p.kind)}</span>
+            <strong>{p.title}</strong>
+            <span>
+              {at && name(at)}
+              {o.guard && " · " + when(book, o.guard)}
+            </span>
+          </button>
+        );
+      })}
+    </section>
   );
 }
 function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
@@ -167,8 +284,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     if (act) return arrange(id, move(order, id, t.id));
     let before = t.id;
     if (after) {
-      const at = order.indexOf(t) + children(order, t.id).length;
-      before = order[at]?.id || "";
+      before = afterTree(order, t.id) || "";
       if (before === id) return;
     }
     const next = order.find((o) => o.id === before);
@@ -183,6 +299,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
   };
   const lanes: { act?: Place; cards: Place[] }[] = [];
   for (const o of book.order) {
+    if (!ordered(o)) continue;
     if (o.parent) lanes.at(-1)!.cards.push(o);
     else if (card(o).kind === "Sequence") lanes.push({ act: o, cards: [] });
     else if (lanes.length && !lanes.at(-1)!.act) lanes.at(-1)!.cards.push(o);
@@ -196,6 +313,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
         {!readOnly && (
           <div className="start">
             {cardKinds()
+              .filter((k) => k !== "Generic")
               .slice(0, 8)
               .map((k) => (
                 <button key={k} onClick={() => jump(addCard(k, {}))}>
@@ -203,6 +321,18 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                   {cardName(k)}
                 </button>
               ))}
+            <button
+              onClick={(e) =>
+                pop(
+                  e.currentTarget,
+                  "Choose page kind",
+                  <KindMenu act choose={(k) => jump(addCard(k, {}))} />,
+                )
+              }
+            >
+              <Plus />
+              More kinds…
+            </button>
           </div>
         )}
       </div>

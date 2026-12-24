@@ -78,7 +78,40 @@ pub async fn list(db: &mut Db, sql: &str, key: &str) -> Result<Vec<Value>> {
         .map(|x| x.0)
         .collect())
 }
+pub async fn kinds(db: &mut Db) -> Result<Vec<PageKind>> {
+    Ok(query_as("SELECT * FROM page_kind ORDER BY name")
+        .fetch_all(db)
+        .await?)
+}
+pub async fn define_page_kind(db: &mut Db, a: &Value) -> Result<Value> {
+    let name = required(a, "name")?;
+    let base = a.get("layout").and_then(Value::as_str).unwrap_or("Generic");
+    let fields = strings(a, "fields")?;
+    ensure!(
+        !FORMATS
+            .iter()
+            .map(|f| f.kind)
+            .chain(PLANS.iter().copied())
+            .any(|k| k.eq_ignore_ascii_case(name)),
+        "{name} is already a page kind"
+    );
+    ensure!(
+        FORMATS.iter().any(|f| f.kind == base && base != "Sequence"),
+        "Choose a built-in page layout or Generic"
+    );
+    let mut unique = HashSet::new();
+    ensure!(
+        fields
+            .iter()
+            .all(|f| !f.is_empty() && f.trim() == f && unique.insert(f.to_lowercase())),
+        "Give every field a distinct, non-empty label"
+    );
+    let count=query("INSERT INTO page_kind SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM page_kind WHERE lower(name)=lower($1))").bind(name).bind(base).bind(&fields).execute(&mut *db).await?;
+    ensure!(count.rows_affected() == 1, "{name} is already a page kind");
+    Ok(json!({"kind":name,"layout":base,"fields":fields}))
+}
 pub async fn catalog(db: &mut Db) -> Result<Value> {
+    let formats = page_kinds(&kinds(db).await?, "")?;
     let editions:Vec<Edition>=query_as("SELECT e.id,e.product,e.name,e.frozen,e.head,e.order_version,p.title,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
     let kinds: Vec<String> = query_scalar("SELECT name FROM kind ORDER BY name")
         .fetch_all(&mut *db)
@@ -91,7 +124,7 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
         .fetch_all(&mut *db)
         .await?;
     Ok(
-        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"relations":relations,"formats":FORMATS,"plans":PLANS}),
+        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"relations":relations,"formats":formats,"plans":PLANS}),
     )
 }
 
@@ -103,7 +136,7 @@ async fn documents(
     ids: &[String],
 ) -> Result<Vec<Page>> {
     let rows=query_scalar::<_,Json<Page>>("SELECT (to_jsonb(d)-'key'-'edition') || jsonb_build_object(
- 'cover',coalesce(d.cover,''),'links',coalesce((SELECT jsonb_agg(to_jsonb(l)-'document' ORDER BY verb,target)
+ 'cover',coalesce(d.cover,''),'audio',coalesce(d.audio,''),'links',coalesce((SELECT jsonb_agg(to_jsonb(l)-'document' ORDER BY verb,target)
  FROM document_link l WHERE document=d.key),'[]'))
  FROM document d WHERE edition IS NOT DISTINCT FROM $1 AND
  ($2::text[] IS NULL OR scopes && $2 OR id=ANY($3)) ORDER BY title,id")
@@ -211,16 +244,35 @@ async fn persist(db: &mut Db, owner: Option<&str>, pages: &[Page]) -> Result<()>
     if pages.is_empty() {
         return Ok(());
     }
+    let audio: HashSet<_> = pages
+        .iter()
+        .map(|p| &p.audio)
+        .filter(|id| !id.is_empty())
+        .collect();
+    if !audio.is_empty() {
+        let count: i64 =
+            query_scalar("SELECT count(*) FROM asset WHERE id=ANY($1) AND mime LIKE 'audio/%'")
+                .bind(audio.iter().copied().collect::<Vec<_>>())
+                .fetch_one(&mut *db)
+                .await?;
+        ensure!(count == audio.len() as i64, "Choose an uploaded recording");
+    }
     let art: HashSet<_> = pages
         .iter()
-        .flat_map(|p| p.parts.iter().map(|b| b.art()))
+        .flat_map(|p| {
+            p.parts
+                .iter()
+                .map(|b| b.art())
+                .chain(std::iter::once(p.cover.as_str()))
+        })
         .filter(|x| !x.is_empty())
         .collect();
     if !art.is_empty() {
-        let count: i64 = query_scalar("SELECT count(*) FROM asset WHERE id=ANY($1)")
-            .bind(art.iter().copied().collect::<Vec<_>>())
-            .fetch_one(&mut *db)
-            .await?;
+        let count: i64 =
+            query_scalar("SELECT count(*) FROM asset WHERE id=ANY($1) AND mime LIKE 'image/%'")
+                .bind(art.iter().copied().collect::<Vec<_>>())
+                .fetch_one(&mut *db)
+                .await?;
         ensure!(count == art.len() as i64, "Unknown artwork");
     }
     let ids: Vec<_> = pages.iter().map(|p| &p.id).collect();
@@ -234,12 +286,12 @@ async fn persist(db: &mut Db, owner: Option<&str>, pages: &[Page]) -> Result<()>
         anyhow::bail!("{id} is already used by a card or library entry")
     }
     let data = Json(pages);
-    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,parts)
- SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,parts
+    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,parts,fields,audio)
+ SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,parts,fields,nullif(audio,'')
  FROM jsonb_populate_recordset(null::document,$2)
  ON CONFLICT (edition,id) DO UPDATE SET version=excluded.version,kind=excluded.kind,title=excluded.title,
  synopsis=excluded.synopsis,notes=excluded.notes,cover=excluded.cover,subject=excluded.subject,
- removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,parts=excluded.parts")
+ removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,parts=excluded.parts,fields=excluded.fields,audio=excluded.audio")
  .bind(owner).bind(data).execute(&mut *db).await?;
     query("DELETE FROM document_link USING document d WHERE document=d.key AND d.edition IS NOT DISTINCT FROM $1 AND d.id=ANY($2)").bind(owner).bind(ids).execute(&mut *db).await?;
     if pages.iter().all(|p| p.links.is_empty()) {
@@ -396,7 +448,7 @@ async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]
         p.title
     );
     ensure!(
-        p.subject.is_empty(),
+        p.subject.is_empty() && p.fields.is_empty() && p.audio.is_empty(),
         "Link reader entries from the storyboard"
     );
     if let Some(profile) = &p.profile {
@@ -575,6 +627,7 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
         }
         if !p.plan() && !b.pages.iter().any(|x| x.id == p.id) {
             let parent = s(a, "parent");
+            let mode = serde_json::from_value(a.get("mode").cloned().unwrap_or(json!("ordered")))?;
             let index = if parent.is_empty() {
                 b.order.len()
             } else {
@@ -583,6 +636,7 @@ fn edits(b: &mut Book, e: &Edition, a: &Value, op: &str, seen: i64) -> Result<Ve
             b.order.insert(
                 index,
                 Place {
+                    mode,
                     id: uid(),
                     parent: parent.into(),
                     page: p.id.clone(),
@@ -670,7 +724,7 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             }
         }
     }
-    b.validate()?;
+    b.validate(&kinds(db).await?)?;
     let saved = &b.pages[b.pages.len() - touched.len()..];
     persist(db, Some(&e.id), saved).await?;
     if !removed.is_empty() {

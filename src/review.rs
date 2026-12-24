@@ -124,7 +124,7 @@ pub async fn stage(app: &App, size: i64) -> Result<Value> {
         .context("Use upload_art with base64 for local artwork")?;
     ensure!(
         (1..=3_500_000).contains(&size),
-        "Choose an image under 3.5 MB"
+        "Choose a file under 3.5 MB"
     );
     let stage = uid();
     let req = s3
@@ -136,7 +136,7 @@ pub async fn stage(app: &App, size: i64) -> Result<Value> {
         .await?;
     Ok(json!({"stage":stage,"url":req.uri()}))
 }
-pub async fn upload(app: &App, a: &Value) -> Result<Value> {
+pub async fn upload(app: &App, a: &Value, audio: bool) -> Result<Value> {
     let bytes = if let Some(stage) = a["stage"].as_str() {
         ensure!(valid_id(stage), "Invalid upload ID");
         let (s3, bucket) = app.art.as_ref().context("Use base64 for local artwork")?;
@@ -151,22 +151,41 @@ pub async fn upload(app: &App, a: &Value) -> Result<Value> {
     } else {
         B64.decode(required(a, "base64")?)?
     };
-    ensure!(bytes.len() <= 3_500_000, "Images must be under 3.5 MB");
-    let fmt = image::guess_format(&bytes)?;
-    let mime = match fmt {
-        image::ImageFormat::Jpeg => "image/jpeg",
-        image::ImageFormat::Png => "image/png",
-        image::ImageFormat::WebP => "image/webp",
-        _ => anyhow::bail!("Choose PNG, JPEG or WebP"),
+    ensure!(bytes.len() <= 3_500_000, "Files must be under 3.5 MB");
+    let (mime, w, h) = if audio {
+        let mime = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+            "audio/wav"
+        } else if bytes.starts_with(b"OggS")
+            && (bytes.windows(8).any(|w| w == b"OpusHead")
+                || bytes.windows(6).any(|w| w == b"vorbis"))
+        {
+            "audio/ogg"
+        } else if bytes.starts_with(b"ID3")
+            || (bytes.first() == Some(&0xff) && bytes.get(1).is_some_and(|x| x & 0xe6 == 0xe2))
+        {
+            "audio/mpeg"
+        } else {
+            anyhow::bail!("Choose an MP3, WAV or Ogg recording")
+        };
+        (mime, 0, 0)
+    } else {
+        let fmt = image::guess_format(&bytes)?;
+        let mime = match fmt {
+            image::ImageFormat::Jpeg => "image/jpeg",
+            image::ImageFormat::Png => "image/png",
+            image::ImageFormat::WebP => "image/webp",
+            _ => anyhow::bail!("Choose PNG, JPEG or WebP"),
+        };
+        let (w, h) = image::ImageReader::new(Cursor::new(&bytes))
+            .with_guessed_format()?
+            .into_dimensions()?;
+        ensure!(
+            u64::from(w) * u64::from(h) <= 24000000,
+            "Choose an image up to 24 megapixels"
+        );
+        image::load_from_memory(&bytes)?;
+        (mime, w, h)
     };
-    let (w, h) = image::ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()?
-        .into_dimensions()?;
-    ensure!(
-        u64::from(w) * u64::from(h) <= 24000000,
-        "Choose an image up to 24 megapixels"
-    );
-    image::load_from_memory(&bytes)?;
     let id = uid();
     let local = if let Some((s3, bucket)) = &app.art {
         s3.put_object()
@@ -187,6 +206,9 @@ pub async fn upload(app: &App, a: &Value) -> Result<Value> {
         .bind(local)
         .execute(&app.pool)
         .await?;
+    if audio {
+        return Ok(json!({"id":id,"mime":mime}));
+    }
     Ok(json!({"id":id,"width":w,"height":h,"mime":mime}))
 }
 pub async fn asset(app: &App, id: &str) -> Result<(String, Vec<u8>)> {

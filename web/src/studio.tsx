@@ -1,14 +1,18 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { create } from "zustand";
 import { Ban, Eye, GitBranch, UserRoundPlus } from "lucide-react";
 import {
   GUIDE,
   block,
   children,
+  afterTree,
+  keepDiscoveries,
   id,
   insert,
   joinWays,
   move,
+  ordered,
+  api,
   page,
   planKinds,
   placement,
@@ -25,7 +29,7 @@ import {
   type Way,
 } from "./model";
 import { catalogNow, store, useStudio, line } from "./store";
-import { cardName, Icon, Item, Pick, pop } from "./ui";
+import { cardName, Icon, Item, Pick, pop, shut } from "./ui";
 import { focusOn } from "./Text";
 
 export type View =
@@ -157,7 +161,7 @@ export function opened(b: Book, open: string, place: string) {
     at,
     section,
     inside: section
-      ? b.order.filter((o) => o.parent === at.id)
+      ? b.order.filter((o) => ordered(o) && o.parent === at.id)
       : at
         ? [at]
         : [],
@@ -388,10 +392,12 @@ export function pickPerson(
 }
 
 /* Scenes */
-export function scenes(b: Book) {
+export function scenes(b: Book, all = false) {
   return b.order.flatMap((place) => {
     const card = b.pages.find((p) => p.id === place.page);
-    return card && card.kind !== "Sequence" ? [{ place, card }] : [];
+    return (all || ordered(place)) && card && card.kind !== "Sequence"
+      ? [{ place, card }]
+      : [];
   });
 }
 export function speakers(p: Page) {
@@ -448,12 +454,18 @@ export function pickScene(
     </>,
   );
 }
+export const layoutOf = (kind: string) =>
+  catalogNow().formats.find((f) => f.kind === kind)?.layout ?? kind;
 export function cardKinds(current?: Page) {
   return catalogNow()
     .formats.filter(
       (f) =>
         !["Sequence", "Dossier", "Lore"].includes(f.kind) &&
-        (!current || current.parts.every((b) => f.parts.includes(b.kind))),
+        (!current ||
+          (current.parts.every((b) => f.parts.includes(b.kind)) &&
+            Object.keys(current.fields ?? {}).every((k) =>
+              f.fields.includes(k),
+            ))),
     )
     .map((f) => f.kind);
 }
@@ -470,7 +482,7 @@ export function starter(kind: string): Block[] {
     cue: key + "=" + n,
   });
   const ending = (k: string) => ({ ...block(k), guard: "result=" + k });
-  switch (kind) {
+  switch (layoutOf(kind)) {
     case "Scene":
       return [block("heading"), block("action")];
     case "Dialogue":
@@ -511,7 +523,7 @@ export function starter(kind: string): Block[] {
 // Place a card after another, or last inside an act.
 export function addCard(
   kind: string,
-  where: { after?: string; parent?: string },
+  where: { after?: string; parent?: string; mode?: Place["mode"] },
   change: Partial<Page> = {},
 ) {
   const b = store.book;
@@ -526,15 +538,14 @@ export function addCard(
   };
   const at = b.order.find((o) => o.id === where.after);
   const parent = at ? at.parent : where.parent || "";
-  const o = placement(p.id, parent);
-  let before = "";
-  if (at) {
-    const tree = children(b.order, at.id);
-    before = b.order[b.order.indexOf(at) + tree.length]?.id || "";
-  }
+  const o = {
+    ...placement(p.id, parent),
+    mode: where.mode ?? at?.mode ?? "ordered",
+  };
+  const before = at ? afterTree(b.order, at.id) : undefined;
   store.edit("Added " + p.title, {
     pages: [p],
-    order: insert(b.order, [o], parent, before),
+    order: ordered(o) ? insert(b.order, [o], parent, before) : [...b.order, o],
   });
   setUi({ place: o.id });
   if (kind !== "Sequence") rename(o.id);
@@ -553,14 +564,37 @@ export function KindMenu({
   current?: Page;
   act?: boolean;
 }) {
+  const [defining, define] = useState(false);
+  const [filter, search] = useState("");
+  if (defining) return <DefineKind choose={choose} />;
   const row = (k: string) => (
-    <Item key={k} mark={<Icon kind={k} />} run={() => choose(k)}>
+    <Item
+      key={k}
+      tip={catalogNow().formats.find((f) => f.kind === k)?.description}
+      mark={<Icon kind={k} />}
+      run={() => choose(k)}
+    >
       {cardName(k)}
     </Item>
   );
   return (
     <>
-      {cardKinds(current).map(row)}
+      <input
+        className="kind-search"
+        type="search"
+        aria-label="Filter page kinds"
+        placeholder="Filter page kinds"
+        value={filter}
+        onChange={(e) => search(e.target.value)}
+      />
+      {!current && (
+        <Item stay run={() => define(true)}>
+          Define page kind…
+        </Item>
+      )}
+      {cardKinds(current)
+        .filter((k) => cardName(k).toLowerCase().includes(filter.toLowerCase()))
+        .map(row)}
       {act && (
         <>
           <hr />
@@ -570,10 +604,65 @@ export function KindMenu({
     </>
   );
 }
+function DefineKind({ choose }: { choose: (kind: string) => void }) {
+  const [error, fail] = useState("");
+  const [pending, saving] = useState(false);
+  return (
+    <form
+      className="kind-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const name = String(data.get("name")).trim();
+        const fields = String(data.get("fields"))
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean);
+        saving(true);
+        try {
+          await api("define_page_kind", {
+            name,
+            layout: data.get("layout"),
+            fields,
+          });
+          await store.catalog();
+          shut();
+          choose(name);
+        } catch (err) {
+          fail(String(err));
+          saving(false);
+        }
+      }}
+    >
+      <strong>New page kind</strong>
+      <label>
+        Name
+        <input name="name" required />
+      </label>
+      <label>
+        Layout
+        <select name="layout" defaultValue="Generic">
+          {catalogNow()
+            .formats.filter((f) => f.kind === f.layout && f.kind !== "Sequence")
+            .map((f) => (
+              <option key={f.kind}>{f.kind}</option>
+            ))}
+        </select>
+      </label>
+      <label>
+        Extra text fields
+        <input name="fields" placeholder="Separate labels with commas" />
+      </label>
+      <small>Available to all manuscripts. Fields appear in the reader.</small>
+      {error && <span role="alert">{error}</span>}
+      <button disabled={pending}>Create kind and add page</button>
+    </form>
+  );
+}
 export function shift(place: string, by: number) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
-  const peers = order.filter((x) => x.parent === o.parent);
+  const peers = order.filter((x) => ordered(x) && x.parent === o.parent);
   const i = peers.indexOf(o);
   if (by < 0) {
     if (i > 0)
@@ -590,7 +679,7 @@ export function shift(place: string, by: number) {
   );
   const next = acts[acts.findIndex((x) => x.id === o.parent) + by];
   if (!o.parent || !next) return;
-  const first = order.find((x) => x.parent === next.id);
+  const first = order.find((x) => ordered(x) && x.parent === next.id);
   store.edit("Moved " + name(o), {
     order: move(order, place, next.id, by > 0 ? first?.id : undefined),
   });
@@ -601,11 +690,13 @@ export function remove(place: string, keepScenes = false) {
   const o = order.find((x) => x.id === place)!;
   const tree = children(order, place);
   const i = order.indexOf(o);
-  const next = keepScenes
-    ? order
-        .filter((x) => x !== o)
-        .map((x) => (x.parent === place ? { ...x, parent: o.parent } : x))
-    : order.filter((x) => !tree.includes(x));
+  const next = keepDiscoveries(
+    keepScenes
+      ? order
+          .filter((x) => x !== o)
+          .map((x) => (x.parent === place ? { ...x, parent: o.parent } : x))
+      : order.filter((x) => !tree.includes(x)),
+  );
   const label = "Removed " + name(o);
   if (getUi().place === place)
     setUi({ place: next[Math.min(i, next.length - 1)]?.id || "" });
@@ -629,10 +720,13 @@ export function splitScene(place: string, part: string) {
     parts: moved,
     subject: p.subject || "",
   };
-  const cont = { ...placement(next.id, o.parent), guard: o.guard };
+  const cont = {
+    ...placement(next.id, o.parent),
+    mode: o.mode,
+    guard: o.guard,
+  };
   const links = splitLinks(b.pages, place, cont.id, moved);
-  const before =
-    b.order[b.order.indexOf(o) + children(b.order, place).length]?.id;
+  const before = afterTree(b.order, place);
   store.edit("Split " + p.title, {
     pages: [{ ...p, parts: p.parts.slice(0, n) }, next, ...links],
     order: insert(b.order, [cont], o.parent, before),

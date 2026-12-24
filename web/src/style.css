@@ -2935,3 +2935,157 @@ legend {
     }
   }
 }
+
+/* Page definitions, placement, and discoveries */
+.kind-form,
+.kind-form label,
+.page-fields label {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+.kind-form {
+  padding: var(--s3);
+  gap: var(--s3);
+  width: min(292px, 80vw);
+}
+.kind-form small,
+.loose p {
+  color: var(--soft);
+}
+.kind-form [role="alert"],
+.page-details [role="alert"] {
+  color: var(--bad);
+}
+.kind-form input,
+.kind-form select,
+.page-fields input,
+.page-fields select,
+.loose select,
+.kind-search {
+  font: 400 14px var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  padding: 6px 8px;
+  border-radius: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.kind-search {
+  width: 100%;
+  position: sticky;
+  top: 0;
+}
+.kind-form button,
+.add-loose {
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+  justify-content: center;
+  background: var(--acc);
+  color: white;
+  padding: 7px 12px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.add-loose:disabled {
+  opacity: 0.5;
+}
+.orders {
+  height: auto;
+  min-height: 32px;
+  flex-wrap: wrap;
+}
+.loose {
+  max-width: 850px;
+  margin: var(--s5) auto;
+}
+.loose h2 {
+  font: 600 23px var(--serif);
+  margin: 0;
+}
+.loose p {
+  margin: var(--s1) 0 var(--s4);
+  font-size: 14px;
+}
+.loose > div {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  margin-bottom: var(--s4);
+}
+.loose-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(72px, 1fr) 2fr 2fr;
+  gap: var(--s3);
+  align-items: center;
+  border-top: 1px solid var(--rule);
+  padding: var(--s3) var(--s2);
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.loose-row strong {
+  font: 600 16px var(--serif);
+  color: var(--ink);
+}
+.loose-row:hover {
+  background: var(--tint);
+}
+.page-details {
+  font: 13px var(--sans);
+  color: var(--soft);
+  margin-bottom: var(--s3);
+}
+.page-details button,
+.attach {
+  color: var(--acc);
+  font-weight: 600;
+}
+.page-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+.attach {
+  cursor: pointer;
+  position: relative;
+}
+.attach input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.attach:focus-within {
+  outline: 2px solid var(--acc);
+}
+audio {
+  display: block;
+  max-width: 100%;
+  margin: var(--s2) 0;
+}
+.find {
+  margin: var(--s5) 0;
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--rule);
+}
+.find summary {
+  color: var(--acc);
+  font: 600 15px var(--sans);
+  cursor: pointer;
+}
+.find[open] summary {
+  margin-bottom: var(--s3);
+}
+.say-field {
+  font: 16px var(--sans);
+  margin: var(--s1) 0;
+}
+.say-field b {
+  color: var(--soft);
+  margin-right: var(--s2);
+}

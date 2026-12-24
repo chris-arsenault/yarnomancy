@@ -1,5 +1,7 @@
 import {
   insert,
+  keepDiscoveries,
+  ordered,
   setters,
   type Block,
   type Book,
@@ -33,7 +35,20 @@ export function mergePage(
   theirs: Page,
   clash: (id: string, other: Block) => void = () => {},
 ): Page {
-  const { value } = mergeFields(base, mine, theirs, ["parts"]);
+  const { value } = mergeFields(base, mine, theirs, ["parts", "fields"]);
+  if (mine.fields || theirs.fields) {
+    const fields = { ...mine.fields };
+    for (const key of new Set([
+      ...Object.keys(base.fields ?? {}),
+      ...Object.keys(theirs.fields ?? {}),
+    ])) {
+      if (mine.fields?.[key] !== base.fields?.[key]) continue;
+      const remote = theirs.fields?.[key];
+      if (remote === undefined) delete fields[key];
+      else fields[key] = remote;
+    }
+    value.fields = fields;
+  }
   const find = (p: Page, id: string) => p.parts.find((b) => b.id === id);
   const ids = (p: Page) => p.parts.map((b) => b.id);
   const reordered = !same(ids(base), ids(mine));
@@ -76,14 +91,20 @@ export function mergeOrder(base: Place[], mine: Place[], theirs: Place[]) {
   let out = mine.filter((x) => has(theirs, x.id) || !has(base, x.id));
   theirs.forEach((x, i) => {
     if (has(base, x.id) || has(out, x.id)) return;
+    if (!ordered(x)) {
+      out.push(x);
+      return;
+    }
     const parent = has(out, x.parent) ? x.parent : "";
     const next = theirs
       .slice(i + 1)
       .find((y) => y.parent === parent && out.some((z) => z.id === y.id));
     out = insert(out, [x], parent, next?.id);
   });
-  return out.map((x) =>
-    x.parent && !has(out, x.parent) ? { ...x, parent: "" } : x,
+  return keepDiscoveries(
+    out.map((x) =>
+      x.parent && !has(out, x.parent) ? { ...x, parent: "" } : x,
+    ),
   );
 }
 // Links into removed writing would make the edition invalid, so drop them in the

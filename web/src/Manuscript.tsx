@@ -21,10 +21,12 @@ import {
 } from "lucide-react";
 import {
   children,
+  afterTree,
   depth,
   id,
   insert,
   needs,
+  ordered,
   placement,
   setters,
   type Block,
@@ -44,6 +46,7 @@ import {
   go,
   jump,
   KindMenu,
+  layoutOf,
   LinkMenu,
   live,
   openEntry,
@@ -61,6 +64,7 @@ import {
 } from "./studio";
 import { addMenu, fresh, Passage, startComment } from "./Passage";
 import { Comic } from "./Comic";
+import { PageDetails } from "./Placement";
 import { Margin } from "./Comments";
 
 type Shared = {
@@ -136,7 +140,7 @@ function SceneBody({
   const cast = speakers(p);
   return (
     <section
-      data-format={p.kind}
+      data-format={layoutOf(p.kind)}
       className={"scene" + (depth(book.order, place) > 1 ? " deep" : "")}
       id={"scene-" + place.id}
       data-page={p.id}
@@ -196,7 +200,8 @@ function SceneBody({
           run={(el) => cardMenu(el, place.id, readOnly, "Manuscript")}
         />
       </div>
-      {p.kind === "Mission briefing" ? (
+      <PageDetails p={p} place={place} readOnly={readOnly} />
+      {layoutOf(p.kind) === "Mission briefing" ? (
         <div className="mi">
           {runs(p.parts, (b) => b.kind).map((group) => (
             <div className="stg" key={group[0].id}>
@@ -217,20 +222,22 @@ function SceneBody({
             </div>
           ))}
         </div>
-      ) : p.kind === "Mission" ? (
+      ) : layoutOf(p.kind) === "Mission" ? (
         <Mission {...{ p, row, readOnly }} />
       ) : (
         runs(p.parts, (b) => b.kind === "panel").map((g) =>
           g[0].kind === "panel" ? comic(g) : g.map((b) => row(b)),
         )
       )}
-      {!readOnly && p.kind !== "Mission" && (
+      {!readOnly && layoutOf(p.kind) !== "Mission" && (
         <div className="more">
           <Glyph
             icon={Plus}
-            tip={p.kind === "Comic" ? "Add a panel" : "Add to this scene"}
+            tip={
+              layoutOf(p.kind) === "Comic" ? "Add a panel" : "Add to this scene"
+            }
             run={(el) =>
-              p.kind === "Comic"
+              layoutOf(p.kind) === "Comic"
                 ? add(p.id, "", fresh("panel", p, ""), "Added a panel")
                 : addMenu(el, p)
             }
@@ -249,7 +256,7 @@ function sameScene(
 ) {
   const linked =
     !!b.place.guard ||
-    b.p.kind === "Choice" ||
+    layoutOf(b.p.kind) === "Choice" ||
     b.p.parts.some(
       (x) => x.kind === "slot" || setters.includes(x.kind) || x.guard,
     );
@@ -463,7 +470,7 @@ export function cardMenu(
         <Item
           icon={LayoutGrid}
           run={() => {
-            go("Storyboard", { place, plan: "" });
+            go("Storyboard", { place, plan: ordered(o) ? "" : "/" + o.mode });
             requestAnimationFrame(() =>
               requestAnimationFrame(() =>
                 document
@@ -575,31 +582,35 @@ export function cardMenu(
         Show only if…
       </Item>
       <hr />
-      <Item icon={MoveLeft} run={() => shift(place, -1)}>
-        Move earlier
-      </Item>
-      <Item icon={MoveRight} run={() => shift(place, 1)}>
-        Move later
-      </Item>
-      <Item
-        icon={act ? FolderPlus : Plus}
-        run={() =>
-          act
-            ? addCard("Sequence", { after: place })
-            : pop(
-                at,
-                "Add after this",
-                <KindMenu
-                  choose={(kind) => {
-                    const n = addCard(kind, { after: place });
-                    if (from === "Manuscript") jump(n, "", "", true);
-                  }}
-                />,
-              )
-        }
-      >
-        {act ? "Add act after" : "Add after this…"}
-      </Item>
+      {ordered(o) && (
+        <>
+          <Item icon={MoveLeft} run={() => shift(place, -1)}>
+            Move earlier
+          </Item>
+          <Item icon={MoveRight} run={() => shift(place, 1)}>
+            Move later
+          </Item>
+          <Item
+            icon={act ? FolderPlus : Plus}
+            run={() =>
+              act
+                ? addCard("Sequence", { after: place })
+                : pop(
+                    at,
+                    "Add after this",
+                    <KindMenu
+                      choose={(kind) => {
+                        const n = addCard(kind, { after: place });
+                        if (from === "Manuscript") jump(n, "", "", true);
+                      }}
+                    />,
+                  )
+            }
+          >
+            {act ? "Add act after" : "Add after this…"}
+          </Item>
+        </>
+      )}
       {!act && (
         <>
           <Item
@@ -620,13 +631,15 @@ export function cardMenu(
           >
             Duplicate
           </Item>
-          <Item
-            icon={Repeat2}
-            run={() => repeat(place)}
-            tip="The same writing, shown twice. Editing one edits both."
-          >
-            Show again later
-          </Item>
+          {ordered(o) && (
+            <Item
+              icon={Repeat2}
+              run={() => repeat(place)}
+              tip="The same writing, shown twice. Editing one edits both."
+            >
+              Show again later
+            </Item>
+          )}
         </>
       )}
       <hr />
@@ -651,8 +664,7 @@ function repeat(place: string) {
   const { order } = store.book;
   const o = order.find((x) => x.id === place)!;
   const next = placement(o.page, o.parent);
-  const tree = children(order, place);
-  const before = order[order.indexOf(o) + tree.length]?.id;
+  const before = afterTree(order, place);
   store.edit("Placed a scene again", {
     order: insert(order, [next], o.parent, before),
   });
@@ -683,7 +695,11 @@ export function Manuscript() {
   const chosen = findings.find((f) => f.id === comment);
   const titled = (o: Place) => pages.find((x) => x.id === o.page);
   const acts = order.filter((o) => titled(o)?.kind === "Sequence");
-  const peers = section ? acts : scenes(book).map((x) => x.place);
+  const peers = section
+    ? acts
+    : at && !ordered(at)
+      ? order.filter((o) => o.mode === at.mode && o.parent === at.parent)
+      : scenes(book).map((x) => x.place);
   const n = peers.findIndex((o) => o.id === at?.id);
   const [before, after] = [peers[n - 1], peers[n + 1]];
   const above: Place[] = [];
@@ -827,7 +843,11 @@ export function Manuscript() {
                 ? "First scene"
                 : section
                   ? "Add scene here"
-                  : "Add scene after this"}
+                  : at.mode === "unordered"
+                    ? "Add another discovery"
+                    : at.mode === "unplaced"
+                      ? "Add another unplaced page"
+                      : "Add scene after this"}
             </button>
           </div>
         )}

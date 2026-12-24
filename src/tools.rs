@@ -51,6 +51,7 @@ pub fn read_only(name: &str) -> bool {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Placement {
+    mode: Option<Mode>,
     id: String,
     page: String,
     parent: Option<String>,
@@ -165,6 +166,7 @@ struct ReadExperience {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WriteCard {
+    mode: Option<Mode>,
     manuscript: Option<String>,
     edition: Option<String>,
     expected: i64,
@@ -215,9 +217,25 @@ struct ReadCharacter {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ReadJournal {
+    found: Option<Vec<String>>,
     manuscript: Option<String>,
     edition: Option<String>,
     placement: String,
+    route: Option<Vec<String>>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DefinePageKind {
+    name: String,
+    layout: Option<String>,
+    fields: Option<Vec<String>>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Discoveries {
+    manuscript: Option<String>,
+    edition: Option<String>,
+    within: Option<String>,
     route: Option<Vec<String>>,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -347,7 +365,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ReadStoryboard>(
         "read_storyboard",
-        "Read placements in story order, card summaries and plans, with IDs. Use edition.head as expected on edits.",
+        "Read ordered, unordered and unplaced pages, IDs and plans. Use edition.head as expected on edits.",
         true,
     ),
     Tool::new::<ReadEdition>(
@@ -362,7 +380,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ReadStoryboard>(
         "read_story",
-        "Read the text in order, every branch included. only_if says when it appears, sets what a choice makes true.",
+        "Read all branches, discoveries and drafts. only_if gives conditions and sets gives outcomes.",
         true,
     ),
     Tool::new::<ReadPlans>(
@@ -382,7 +400,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<WriteCard>(
         "write_card",
-        "Write or replace one card, or a plan: Arc, Thread or Event with beat parts, Experience with screen and slot parts. script can replace parts: blank lines between action paragraphs, # headings, @Character (direction): speech. To revise, keep page id, version and passage IDs. Call read_page_kinds for the layout and available fields.",
+        "Write a card or plan. For new cards choose mode ordered (default), unordered with a parent level placement, or unplaced. Use guard for conditions. Preserve IDs and version on edits. See read_page_kinds and read_manual for fields and script syntax.",
         false,
     ),
     Tool::new::<RevisePassage>(
@@ -392,7 +410,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ArrangeStoryboard>(
         "arrange_storyboard",
-        "Save entries, cards, plans and the entire depth-first order in one step. New items can refer to each other by IDs you choose. Reuse a page ID to repeat its writing. Leave out order to save cards in place. Pass plan IDs in remove_plans to delete them.",
+        "Save entries, pages and plans together. Include discoveries and drafts in replacement order. Reuse a page ID to repeat its writing. Leave out order to save cards in place. Pass plan IDs in remove_plans to delete them.",
         false,
     ),
     Tool::new::<ReadLibrary>(
@@ -412,7 +430,17 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ReadJournal>(
         "read_journal",
-        "Read accumulated audience dossier and lore passages through this placement on one route.",
+        "Read reveals through a placement. Pass recovered discovery IDs in found.",
+        true,
+    ),
+    Tool::new::<DefinePageKind>(
+        "define_page_kind",
+        "Name a new story kind. Pick a built-in layout (default Generic) and optional text field labels. Set page.fields with those keys.",
+        false,
+    ),
+    Tool::new::<Discoveries>(
+        "read_discoveries",
+        "Preview unordered finds available along this route. Pass within for one level. Include recovered placement IDs in read_journal found.",
         true,
     ),
     Tool::new::<DefineKind>(
@@ -432,7 +460,12 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<StageArt>(
         "stage_art",
-        "For larger hosted images up to 3.5 MB, pass size in bytes. PUT the bytes to the returned private upload URL within five minutes, then call upload_art with stage.",
+        "For larger hosted files up to 3.5 MB, pass size in bytes. PUT the bytes to the returned private upload URL within five minutes, then call upload_art or upload_audio with stage.",
+        false,
+    ),
+    Tool::new::<UploadArt>(
+        "upload_audio",
+        "Upload an existing MP3, WAV or Ogg recording. Use its ID in page.audio.",
         false,
     ),
     Tool::new::<UploadArt>(

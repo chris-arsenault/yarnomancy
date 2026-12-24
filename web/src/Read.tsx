@@ -9,10 +9,16 @@ import {
   NotebookText,
   X,
 } from "lucide-react";
-import { type Page, type Passage } from "./model";
+import {
+  api,
+  type Discovery,
+  type Screen,
+  type Page,
+  type Passage,
+} from "./model";
 import { readingQuery } from "./query";
 import { store, useStudio } from "./store";
-import { Art, Glyph, Item, pop, popped, shut } from "./ui";
+import { Art, Recording, Glyph, Item, pop, popped, shut } from "./ui";
 import { Formatted } from "./Text";
 import { go, getUi, outcomes, setUi, toneMap, useUi } from "./studio";
 import { rows, tall, wide } from "./Comic";
@@ -63,12 +69,23 @@ export function Material({
           </div>
         ) : (
           g.map((b, k) =>
-            b.kind === "option" || b.kind === "optional" ? null : b.kind ===
+            b.kind === "audio" ? (
+              <Recording key={k} asset={b.audio!} />
+            ) : b.kind === "field" ? (
+              <div className="say-field" key={k}>
+                <b>{b.label}</b> {b.text}
+              </div>
+            ) : b.kind === "option" || b.kind === "optional" ? null : b.kind ===
               "image" ? (
               <figure key={k}>
                 {b.art && (
                   <div className="shot">
-                    <Art asset={b.art} crop={b.crop} fit="contain" />
+                    <Art
+                      asset={b.art}
+                      crop={b.crop}
+                      alt={b.alt}
+                      fit="contain"
+                    />
                   </div>
                 )}
                 {b.text && <figcaption>{b.text}</figcaption>}
@@ -103,6 +120,32 @@ export function Read() {
   const list = reading.data || [];
   const i = Math.min(at, Math.max(0, list.length - 1));
   const now = list[i];
+  const [found, setFound] = useState<string[]>([]);
+  const finds = useQuery({
+    queryKey: ["discoveries", edition, head, route],
+    enabled: book.order.some((o) => o.mode === "unordered"),
+    queryFn: async () => {
+      await store.flush();
+      return api<Discovery[]>("read_discoveries", { edition, route });
+    },
+    staleTime: 0,
+  });
+  const levels = (screens: Screen[]) => {
+    const parents = new Set(
+      screens.flatMap((s) => (s.placement ? [s.placement] : (s.sources ?? []))),
+    );
+    for (const id of parents) {
+      const at = book.order.find((o) => o.id === id);
+      if (at?.parent) parents.add(at.parent);
+    }
+    return parents;
+  };
+  const here = levels(now ? [now] : []);
+  const reached = levels(list.slice(0, i + 1));
+  const available = reading.isPlaceholderData ? [] : (finds.data ?? []);
+  const recovered = available.filter(
+    (d) => found.includes(d.placement) && reached.has(d.parent),
+  );
   const goals = now?.passages.filter((b) => b.kind === "optional") || [];
   const options = now?.passages.filter((b) => b.kind === "option") || [];
   const keyOf = (t: string) => t.split("=")[0];
@@ -143,7 +186,13 @@ export function Read() {
       el,
       "Journal",
       <div className="card journal">
-        {!learned.size && <p>Nothing learned yet.</p>}
+        {!learned.size && !recovered.length && <p>Nothing learned yet.</p>}
+        {recovered.map((d) => (
+          <section key={d.placement}>
+            <h4>{d.kind}</h4>
+            <Material parts={d.passages} library={book.library} />
+          </section>
+        ))}
         {[...learned].map(([id, passages]) => (
           <section key={id}>
             <h4>{book.library.find((p) => p.id === id)?.title}</h4>
@@ -166,6 +215,28 @@ export function Read() {
             </p>
           )
         )}
+        {finds.error && <p role="alert">{finds.error.message}</p>}
+        {available
+          .filter((d) => here.has(d.parent))
+          .map((d) => (
+            <details
+              className="find"
+              key={d.placement}
+              onToggle={(e) => {
+                if (e.currentTarget.open)
+                  setFound((ids) =>
+                    ids.includes(d.placement) ? ids : [...ids, d.placement],
+                  );
+              }}
+            >
+              <summary>
+                {found.includes(d.placement) ? "Revisit" : "Discover"} {d.kind}
+              </summary>
+              {found.includes(d.placement) && (
+                <Material parts={d.passages} library={book.library} />
+              )}
+            </details>
+          ))}
         {goals.length > 0 && (
           <div className="ch" role="group" aria-label="Optional goals">
             {goals.map((b) => (

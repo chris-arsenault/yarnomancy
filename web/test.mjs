@@ -1244,6 +1244,31 @@ async function ui() {
       await briefing.locator(".objective textarea").inputValue(),
       "Find the ferry",
     );
+    await tab("Storyboard");
+    await $(".orders button").filter({ hasText: "Unplaced" }).click();
+    await click("Add unplaced page");
+    await choose("Define page kind");
+    await $(".kind-form input[name=name]").fill("Field notebook");
+    await $(".kind-form input[name=fields]").fill("Station, Date");
+    await click("Create kind and add page");
+    await field("Station").fill("Pier forty");
+    await saved();
+    await $(".page-details button").first().click();
+
+    await $(".kind-form select").first().selectOption("unordered");
+    await $(".kind-form select").last().selectOption({ label: "First page" });
+    await click("Apply placement");
+    await saved();
+    await tab("Storyboard");
+    await $(".orders button").filter({ hasText: "Discoveries" }).click();
+    await $(".loose-row").filter({ hasText: "Field notebook" }).waitFor();
+    await click("Read as the audience");
+    await $(".find summary").waitFor();
+    assert.doesNotMatch(await $(".rs").innerText(), /Pier forty/);
+    await $(".find summary").click();
+    await $(".find .say-field").filter({ hasText: "Pier forty" }).waitFor();
+    await click("Journal: what the audience knows so far");
+    assert.match(await $(".journal").innerText(), /Pier forty/);
     assert.deepEqual(errors, []);
     console.log("Browser workflows passed at desktop and phone widths");
   } catch (err) {
@@ -1310,6 +1335,7 @@ try {
     await worlds();
     await agents();
     await formats();
+    await flexible();
   }
 } finally {
   if (browser) await browser.close();
@@ -2200,4 +2226,164 @@ async function formats() {
   const after = await tool("read_edition", { edition });
   assert.deepEqual(after.book.pages.map((p) => p.id).sort(), ["intro", "rest"]);
   assert(after.book.library.some((p) => p.id === "speaker"));
+}
+
+async function flexible() {
+  const { edition, head } = await tool("start_manuscript", {
+    title: "Concert",
+    world: (await tool("create_world", { title: "Festival" })).world,
+  });
+  const kind = "Ticket stub";
+  const defined = await tool("define_page_kind", {
+    name: kind,
+    fields: ["Seat"],
+  });
+  assert.equal(defined.layout, "Generic");
+  const { format } = await tool("read_page_kinds", { kind });
+  assert.deepEqual(format.fields, ["Seat"]);
+  assert.match(
+    await tool("define_page_kind", { name: "Paper", layout: "Typo" }, true),
+    /layout/,
+  );
+  const page = {
+    id: "ticket",
+    title: "Stub",
+    kind,
+    fields: { Seat: "West" },
+    parts: [
+      { kind: "paragraph", body: "A faded ticket." },
+      { kind: "note", body: "A hidden note." },
+    ],
+  };
+  const start = { edition, expected: head };
+  assert.match(
+    await tool("write_card", { ...start, page, mode: "unordered" }, true),
+    /parent/,
+  );
+  assert.match(
+    await tool(
+      "write_card",
+      { ...start, page: { ...page, fields: { Row: "B" } } },
+      true,
+    ),
+    /no field/,
+  );
+  const order = [
+    { id: "hall", page: "gallery" },
+    { id: "intro", parent: "hall", page: "entry" },
+    { id: "other", page: "exit" },
+    {
+      id: "stub",
+      page: "ticket",
+      parent: "hall",
+      mode: "unordered",
+      guard: "power=on",
+    },
+  ];
+  const saved = await tool("arrange_storyboard", {
+    ...start,
+    order,
+    pages: [
+      { id: "gallery", kind: "Sequence", title: "First floor" },
+      {
+        id: "entry",
+        kind: "Gallery intro",
+        title: "Hall",
+        parts: [{ kind: "paragraph", body: "Come inside." }],
+      },
+      {
+        id: "exit",
+        kind: "Ending",
+        title: "Exit",
+        parts: [{ kind: "paragraph", body: "Goodbye." }],
+      },
+      page,
+    ],
+  });
+  const loose = await tool("write_card", {
+    edition,
+    expected: saved.head,
+    mode: "unplaced",
+    page: {
+      kind: "Magazine",
+      parts: [
+        {
+          kind: "image",
+          alt: "A blue circle",
+          body: "Private art brief",
+          caption: "The emblem",
+        },
+      ],
+      title: "Next issue",
+      fields: { Publication: "The Times" },
+    },
+  });
+  const route = { edition, route: ["power=on"] };
+  const story = await tool("read_story", { edition });
+  assert.equal(story.discoveries.length, 1);
+  const context = await tool("prepare_scene", { edition, placement: "stub" });
+  assert.equal(context.placement.parent, "hall");
+  assert(!context.before && !context.after);
+  assert.equal(story.unplaced.length, 1);
+  assert.deepEqual(
+    (await tool("read_experience", route)).map((s) => s.placement),
+    ["intro", "other"],
+  );
+  assert.deepEqual(await tool("read_discoveries", { edition }), []);
+  assert.deepEqual(
+    await tool("read_discoveries", { ...route, within: "other" }),
+    [],
+  );
+  const finds = await tool("read_discoveries", { ...route, within: "hall" });
+  assert.deepEqual(
+    finds[0].passages.map((x) => x.text),
+    ["West", "A faded ticket."],
+  );
+  assert.deepEqual(
+    await tool("read_journal", { ...route, placement: "intro" }),
+    [],
+  );
+  assert.deepEqual(
+    await tool("read_journal", {
+      ...route,
+      placement: "intro",
+      found: ["stub"],
+    }),
+    finds,
+  );
+  assert.match(
+    await tool(
+      "read_journal",
+      { edition, placement: "intro", found: ["stub"] },
+      true,
+    ),
+    /unavailable/,
+  );
+  await tool("arrange_storyboard", {
+    edition,
+    expected: loose.head,
+    order: [
+      ...order,
+      { ...loose.placements[0], mode: "unordered", parent: "other" },
+    ],
+  });
+  assert.equal(
+    (await tool("read_discoveries", { ...route, within: "other" }))[0]
+      .placement,
+    loose.placements[0].id,
+  );
+  assert.match(
+    await tool(
+      "read_journal",
+      { ...route, placement: "intro", found: [loose.placements[0].id] },
+      true,
+    ),
+    /unavailable/,
+  );
+  const magazine = (
+    await tool("read_discoveries", { ...route, within: "other" })
+  )[0];
+  assert.equal(magazine.passages.at(-1).alt, "A blue circle");
+  assert.doesNotMatch(JSON.stringify(magazine), /Private art brief/);
+  console.log("Custom pages, discoveries and journal passed");
 }

@@ -1,3 +1,4 @@
+import { layoutOf } from "./studio";
 import { memo, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -206,7 +207,7 @@ export function addMenu(at: Element, p: Page, after = "") {
                 "Linked a scene",
               ),
             "",
-            (x) => x.kind !== "Mission" && x.id !== p.id,
+            (x) => layoutOf(x.kind) !== "Mission" && x.id !== p.id,
           );
         const page = store.page(p.id)!;
         const i = after
@@ -430,7 +431,7 @@ function addMenuFor(at: Element, page: Page, after: string, k: string) {
           "Linked a scene",
         ),
       "",
-      (x) => x.kind !== "Mission" && x.id !== page.id,
+      (x) => layoutOf(x.kind) !== "Mission" && x.id !== page.id,
     );
   addPart(page.id, after, fresh(k, page, after));
 }
@@ -681,7 +682,7 @@ export const Passage = memo(function Passage({
     );
   const rich = !plain.includes(b.kind);
   const ending = b.guard === "result=success" || b.guard === "result=failure";
-  const guard = place && b.guard && !(p.kind === "Mission" && ending);
+  const guard = place && b.guard && !(layoutOf(p.kind) === "Mission" && ending);
   const paste = (e: React.ClipboardEvent<HTMLElement>) => {
     const text = e.clipboardData.getData("text/plain");
     if (!/\n\s*\n/.test(text.trim()) && !/^@[^:\n]+:/.test(text.trim())) return;
@@ -692,7 +693,8 @@ export const Passage = memo(function Passage({
       return set([b.body.trim(), text.trim()].filter(Boolean).join("\n\n"));
     const { parts, made } = parseScript(
       text,
-      ["Prose", "Interlude"].includes(p.kind) || isEntry(p),
+      ["Prose", "Interlude", "Generic"].includes(layoutOf(p.kind)) ||
+        isEntry(p),
     );
     if (parts.some((x) => !allowed(p).includes(x.kind)))
       return set([b.body.trim(), text.trim()].filter(Boolean).join("\n\n"));
@@ -719,7 +721,7 @@ export const Passage = memo(function Passage({
       <figure>
         {b.art ? (
           <div className="shot">
-            <Art asset={b.art} crop={b.crop} alt={b.body} fit="contain" />
+            <Art asset={b.art} crop={b.crop} alt={b.alt} fit="contain" />
           </div>
         ) : (
           <Plain
@@ -730,6 +732,24 @@ export const Passage = memo(function Passage({
             readOnly={readOnly}
             owner={b.id}
             change={set}
+          />
+        )}
+        {(b.art || b.alt) && (
+          <Plain
+            className="caption"
+            value={b.alt}
+            label="Alternative text"
+            placeholder="Alternative text for screen readers"
+            readOnly={readOnly}
+            change={(alt) =>
+              store.part(
+                p.id,
+                b.id,
+                { alt },
+                "Described an image",
+                b.id + "alt",
+              )
+            }
           />
         )}
         <Plain

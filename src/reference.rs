@@ -58,7 +58,9 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
     let route = crate::composition::route(book, a)?;
     let end = required(a, "placement")?;
     let mut entries = vec![];
+    let mut reached = std::collections::HashSet::new();
     for place in book.visible(&route) {
+        reached.insert(place.id.as_str());
         let page = book.page(&place.page)?;
         if !page.subject.is_empty() {
             let passages = crate::composition::audience(book, page, &route)?;
@@ -67,6 +69,20 @@ pub fn journal(book: &Book, a: &Value) -> Result<Value> {
             }
         }
         if place.id == end {
+            let found = crate::store::strings(a, "found")?;
+            if !found.is_empty() {
+                let mut available = crate::composition::discoveries(book, a)?;
+                for id in found {
+                    let index = available
+                        .iter()
+                        .position(|d| {
+                            d["placement"] == id
+                                && reached.contains(d["parent"].as_str().unwrap_or_default())
+                        })
+                        .context("Discovery unavailable or already recorded at this point")?;
+                    entries.push(available.swap_remove(index));
+                }
+            }
             return Ok(json!(entries));
         }
     }

@@ -69,12 +69,13 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
     if name == "stage_art" {
         return review::stage(app, num(a, "size")).await;
     }
-    if name == "upload_art" {
-        return review::upload(app, a).await;
+    if matches!(name, "upload_art" | "upload_audio") {
+        return review::upload(app, a, name == "upload_audio").await;
     }
     if name == "read_art" {
         use base64::{Engine, prelude::BASE64_STANDARD};
         let (mut mime, mut data) = review::asset(app, required(a, "id")?).await?;
+        ensure!(mime.starts_with("image/"), "Select an image");
         if let Some(crop) = a.get("crop") {
             let crop: Vec<i32> = serde_json::from_value(crop.clone())?;
             if !crop.is_empty() {
@@ -275,6 +276,14 @@ async fn main() -> Result<()> {
                 sqlx::raw_sql(migration).execute(&mut *tx).await?;
             }
         }
+        if !query_scalar::<_, bool>("SELECT to_regclass('page_kind') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/006_page_kinds.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         pool
     };
@@ -376,7 +385,8 @@ async fn define(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
 async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Value> {
     Ok(match name {
         "studio" => catalog(db).await?,
-        "read_page_kinds" => page_kinds(s(a, "kind"))?,
+        "read_page_kinds" => page_kinds(&kinds(db).await?, s(a, "kind"))?,
+        "define_page_kind" => define_page_kind(db, a).await?,
         "create_world" | "update_world" | "update_manuscript" | "read_world" | "read_guides" => {
             world::run(db, name, a).await?
         }
@@ -408,6 +418,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                     }
                 }
                 "compare_exchange" => composition::compare(db, &e, a).await?,
+                "read_discoveries" => json!(composition::discoveries(&book(db, &e).await?, a)?),
                 "read_story" => composition::text(&book(db, &e).await?, &e, s(a, "within"))?,
                 "read_plans" => composition::story(&book(db, &e).await?, a)?,
                 "comment_on_story" | "reply_to_finding" => {
@@ -500,7 +511,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                         .any(|part| part.destination() == b.order[n].id)
                 })
                 .collect::<Vec<_>>();
-            json!({"edition":e,"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"references":refs,"findings":comments})
+            json!({"edition":e,"placement":b.order[n],"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"references":refs,"findings":comments})
         }
         _ => {
             let view = s(a, "view");

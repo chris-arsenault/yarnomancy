@@ -45,7 +45,7 @@ impl Reader<'_> {
                 "text":if image{part.caption()}else{&part.body},
                 "caption":if goal(part){part.caption()}else{""},
                 "direction":if part.kind()=="line"{part.direction()}else{""},
-                "art":if image{part.art()}else{""},"crop":part.crop(),"span":part.dimensions().0,"height":part.dimensions().1,"balloons":speech,
+                "alt":part.alt(),"art":if image{part.art()}else{""},"crop":part.crop(),"span":part.dimensions().0,"height":part.dimensions().1,"balloons":speech,
                 "sets":goal(part).then_some(&part.cue),
                 "chosen":goal(part).then(||self.route.contains(&part.cue))
             }),
@@ -53,6 +53,16 @@ impl Reader<'_> {
     }
     fn material(&self, page: &Page, ids: &[String]) -> Result<Vec<Value>> {
         let mut result = vec![];
+        if ids.is_empty() || page.parts.first().is_some_and(|b| ids.contains(&b.id)) {
+            for (label, text) in &page.fields {
+                if !text.is_empty() {
+                    result.push(json!({"kind":"field","label":label,"text":text}));
+                }
+            }
+            if !page.audio.is_empty() {
+                result.push(json!({"kind":"audio","audio":page.audio}));
+            }
+        }
         let mut shown = true;
         for b in &page.parts {
             if b.kind() == "screen" {
@@ -119,6 +129,33 @@ pub fn audience(b: &Book, p: &Page, route: &[String]) -> Result<Vec<Value>> {
     }
     .material(p, &[])
 }
+// A discovery is available when its level and its own condition are visible.
+// It never advances the story or sets outcomes merely by existing.
+pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
+    let route = route(b, a)?;
+    let within = b.within(s(a, "within"))?;
+    let reader = Reader {
+        book: b,
+        visible: b.visible(&route),
+        route,
+    };
+    let mut out = vec![];
+    for place in &b.order {
+        if place.mode != Mode::Unordered
+            || !within.contains(place.id.as_str())
+            || !active(&place.guard, &reader.route)
+            || !reader.visible.iter().any(|x| x.id == place.parent)
+        {
+            continue;
+        }
+        let page = b.page(&place.page)?;
+        let passages = reader.material(page, &[])?;
+        if !passages.is_empty() {
+            out.push(json!({"placement":place.id,"parent":place.parent,"page_id":page.id,"kind":page.kind,"subject":page.subject,"passages":passages}));
+        }
+    }
+    Ok(out)
+}
 /// The story in order, a card or one of its screens at a time.
 pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
     // Without a placement, read to the end.
@@ -131,8 +168,16 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
         route,
     };
     let mut out = vec![];
+    let mut empty = vec![];
     for place in &r.visible {
+        let before = out.len();
         let page = b.page(&place.page)?;
+        if page.parts.is_empty() {
+            let passages = r.material(page, &[])?;
+            if part_of.contains(place.id.as_str()) && !passages.is_empty() {
+                out.push(json!({"placement":place.id,"page_id":page.id,"kind":page.kind,"passages":passages}));
+            }
+        }
         for group in page.parts.chunk_by(|_, next| next.kind() != "screen") {
             let screen = (group[0].kind() == "screen").then_some(&group[0]);
             if !part_of.contains(place.id.as_str())
@@ -147,11 +192,32 @@ pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
                 out.push(json!({"placement":place.id,"page_id":page.id,"kind":page.kind,"screen":screen.map(|x|&x.id),"passages":passages,"ends":ends.then_some(true)}));
             }
         }
+        if before == out.len()
+            && part_of.contains(place.id.as_str())
+            && b.order.iter().any(|o| {
+                o.mode == Mode::Unordered && o.parent == place.id && active(&o.guard, &r.route)
+            })
+        {
+            empty.push((before, *place));
+        }
         if place.id == end {
-            return Ok(out);
+            break;
         }
     }
-    ensure!(end.is_empty(), "That point is outside this route");
+    ensure!(
+        end.is_empty() || r.visible.iter().any(|p| p.id == end),
+        "That point is outside this route"
+    );
+    // Give a level containing only finds a place to open them.
+    for (at, place) in empty.into_iter().rev() {
+        let group = b.within(&place.id)?;
+        if !out[at..]
+            .iter()
+            .any(|s| group.contains(s["placement"].as_str().unwrap_or_default()))
+        {
+            out.insert(at,json!({"placement":place.id,"page_id":place.page,"kind":b.page(&place.page)?.kind,"passages":[]}));
+        }
+    }
     Ok(out)
 }
 pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
@@ -185,12 +251,17 @@ pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
             continue;
         }
         let mut passages = vec![];
+        let mut sources = vec![];
         for b in &group[1..] {
-            passages.extend(r.passage(b)?)
+            let material = r.passage(b)?;
+            if !material.is_empty() && b.kind() == "slot" {
+                sources.push(b.destination());
+            }
+            passages.extend(material)
         }
         let ends = group[1..].iter().any(|b| r.ends(b));
         if (ends || !passages.is_empty()) && (only.is_empty() || only == screen.id) {
-            out.push(json!({"screen":screen.id,"passages":passages,"ends":ends.then_some(true)}));
+            out.push(json!({"screen":screen.id,"sources":sources,"passages":passages,"ends":ends.then_some(true)}));
         }
         if screen.id == end {
             return Ok(out);
@@ -212,10 +283,10 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
             .map(|l| json!({"speaker":name(&l.speaker),"text":l.body}))
             .collect();
         json!({"id":x.id,"kind":x.kind(),"speaker":name(x.speaker()),"direction":x.direction(),
-            "text":if image{x.caption()}else{&x.body},"brief":if image{&x.body}else{""},
+            "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},
             "balloons":speech,"only_if":x.guard,"caption":if goal(x){x.caption()}else{""},"sets":if SETTERS.contains(&x.kind()){&x.cue}else{""},"shows":x.destination()})
     };
-    let cards = book
+    let mut cards = book
         .order
         .iter()
         .filter(|o| part_of.contains(o.id.as_str()))
@@ -228,12 +299,25 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
                 .map(passage)
                 .collect();
             Ok(
-                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":p.title,
+                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":p.title,"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
                 "only_if":book.conditions(o).join(" "),"passages":passages}),
             )
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(json!({"title":e.title,"manuscript":e.product,"edition":e.id,"head":e.head,"cards":cards}))
+    let discoveries: Vec<_> = cards
+        .iter()
+        .filter(|v| v["mode"] == "unordered")
+        .cloned()
+        .collect();
+    let unplaced: Vec<_> = cards
+        .iter()
+        .filter(|v| v["mode"] == "unplaced")
+        .cloned()
+        .collect();
+    cards.retain(|v| v["mode"] == "ordered");
+    Ok(
+        json!({"title":e.title,"manuscript":e.product,"edition":e.id,"head":e.head,"cards":cards,"discoveries":discoveries,"unplaced":unplaced}),
+    )
 }
 pub fn story(book: &Book, a: &Value) -> Result<Value> {
     let route = route(book, a)?;

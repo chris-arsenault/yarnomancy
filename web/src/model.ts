@@ -12,6 +12,7 @@ export type Block = {
   body: string;
   speaker: string;
   direction: string;
+  alt: string;
   caption: string;
   cue: string;
   guard: string;
@@ -30,6 +31,8 @@ export type Page = {
   parts: Block[];
   scopes: string[];
   links: { verb: string; target: string; detail?: string }[];
+  fields?: Record<string, string>;
+  audio?: string;
   subject?: string;
   removed?: boolean;
   profile?: {
@@ -39,7 +42,14 @@ export type Page = {
     era?: string;
   } | null;
 };
-export type Place = { id: string; page: string; parent: string; guard: string };
+export const ordered = (o: Place) => !o.mode || o.mode === "ordered";
+export type Place = {
+  mode?: "ordered" | "unordered" | "unplaced";
+  id: string;
+  page: string;
+  parent: string;
+  guard: string;
+};
 export type Edition = {
   id: string;
   head: number;
@@ -56,7 +66,13 @@ export type World = { id: string; title: string; removed: boolean };
 export type Catalog = {
   worlds: World[];
   editions: Edition[];
-  formats: { kind: string; layout: string; parts: string[] }[];
+  formats: {
+    kind: string;
+    layout: string;
+    fields: string[];
+    description: string;
+    parts: string[];
+  }[];
   kinds: string[];
   relations: { name: string; source: string | null; target: string | null }[];
 };
@@ -114,6 +130,7 @@ const emptyBlock: Block = {
   body: "",
   speaker: "",
   direction: "",
+  alt: "",
   caption: "",
   cue: "",
   guard: "",
@@ -198,9 +215,21 @@ export const setters = ["option", "optional", "outcome"];
 export function children(order: Place[], root: string) {
   const ids = new Set([root]);
   return order.filter((p) => {
-    if (ids.has(p.parent)) ids.add(p.id);
+    if (ordered(p) && ids.has(p.parent)) ids.add(p.id);
     return ids.has(p.id);
   });
+}
+export function afterTree(order: Place[], root: string) {
+  const last = children(order, root).at(-1)!;
+  return order[order.indexOf(last) + 1]?.id;
+}
+export function keepDiscoveries(order: Place[]): Place[] {
+  const parents = new Set(order.filter(ordered).map((o) => o.id));
+  return order.map((o) =>
+    o.mode === "unordered" && !parents.has(o.parent)
+      ? { ...o, parent: "", mode: "unplaced" }
+      : o,
+  );
 }
 export function insert(
   order: Place[],
@@ -268,24 +297,24 @@ export async function api<T>(name: string, args: Args = {}): Promise<T> {
     );
   return await response.json();
 }
-export async function upload(file: Blob) {
-  if (file.size > 3500000) throw Error("Choose an image smaller than 3.5 MB.");
+export async function upload(file: Blob, op = "upload_art") {
+  if (file.size > 3500000) throw Error("Choose a file smaller than 3.5 MB.");
   if (config) {
     const { url, stage } = await api<{ url: string; stage: string }>(
       "stage_art",
       { size: file.size },
     );
     if (!(await fetch(url, { method: "PUT", body: file })).ok)
-      throw Error("Could not upload artwork");
-    return (await api<{ id: string }>("upload_art", { stage })).id;
+      throw Error("Could not upload file");
+    return (await api<{ id: string }>(op, { stage })).id;
   }
   const data = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).split(",")[1]);
-    r.onerror = () => reject(Error("Could not read image"));
+    r.onerror = () => reject(Error("Could not read file"));
     r.readAsDataURL(file);
   });
-  return (await api<{ id: string }>("upload_art", { base64: data })).id;
+  return (await api<{ id: string }>(op, { base64: data })).id;
 }
 
 export const storyKinds = ["Arc", "Thread", "Event"];
@@ -303,7 +332,16 @@ export function source(book: Book, b: Block) {
   };
 }
 // What the audience sees, as read_experience returns it.
+export type Discovery = {
+  placement: string;
+  parent: string;
+  kind: string;
+  passages: Passage[];
+};
 export type Passage = {
+  alt?: string;
+  label?: string;
+  audio?: string;
   kind: string;
   speaker: string;
   text: string;
@@ -318,6 +356,7 @@ export type Passage = {
   about?: string;
 };
 export type Screen = {
+  sources?: string[];
   placement?: string;
   page_id?: string;
   screen?: string;
