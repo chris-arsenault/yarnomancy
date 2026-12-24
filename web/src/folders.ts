@@ -142,17 +142,30 @@ export function fit(
   });
   return { order, pages: [...named, ...freed] };
 }
-// What a folder holds, with the stages nobody has written yet.
+// What is directly in a folder, with the stages nobody has written yet. A stage can
+// hold discoveries, which are outside story order.
 export type Gap = { folder: Place; stage: Stage };
-export function walk(b: Book, folder: string): (Place | Gap)[] {
-  const at = b.order.find((o) => o.id === folder);
-  const inside = b.order.filter((o) => ordered(o) && o.parent === folder);
-  const t = typeOf(b, folder);
-  const down = (o: Place) => [o, ...walk(b, o.id)];
-  if (!t || !at) return inside.flatMap(down);
-  return t.stages.flatMap((stage) =>
-    filled(b, folder, stage.id).length
-      ? inside.filter((o) => o.stage === stage.id).flatMap(down)
-      : [{ folder: at, stage }],
-  );
+export function contents(b: Book, folder: Place): (Place | Gap)[] {
+  const t = typeOf(b, folder.id);
+  if (!t) return b.order.filter((o) => ordered(o) && o.parent === folder.id);
+  return t.stages.flatMap((stage): (Place | Gap)[] => {
+    const held = filled(b, folder.id, stage.id);
+    return held.length ? held : [{ folder, stage }];
+  });
+}
+// The whole story with each discovery under the folder it belongs to. The saved order
+// keeps discoveries at the end.
+export function outline(b: Book): Place[] {
+  const down = (o: Place): Place[] => [
+    o,
+    ...(isFolder(b, cardOf(b, o))
+      ? typeOf(b, o.id)
+        ? contents(b, o).filter((x): x is Place => !("folder" in x))
+        : b.order
+            .filter((x) => x.parent === o.id)
+            .sort((x, y) => Number(ordered(y)) - Number(ordered(x)))
+      : []
+    ).flatMap(down),
+  ];
+  return b.order.filter((o) => !o.parent).flatMap(down);
 }

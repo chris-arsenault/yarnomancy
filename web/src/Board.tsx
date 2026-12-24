@@ -34,7 +34,7 @@ import {
   type Page,
   type Place,
 } from "./model";
-import { isFolder, locked, roomy, typeOf, walk, type Gap } from "./folders";
+import { contents, isFolder, locked, roomy, typeOf, type Gap } from "./folders";
 import { addTo, GapButton, setStage } from "./FolderMenus";
 import { store, useStudio } from "./store";
 import { Art, Ask, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
@@ -58,6 +58,7 @@ import {
   sectionWord,
   setUi,
   shift,
+  shortName,
   speakers,
   unfolded,
   useTones,
@@ -528,7 +529,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
           </span>
           <span>{describeReveals(book, group)}</span>
         </div>
-        <p>{group.map(name).join(", ")}</p>
+        <p>{group.map((o) => shortName(card(o), book)).join(", ")}</p>
         <div className="f">
           <span className="n">Added to the audience’s journal</span>
           {!shown && notes > 0 && (
@@ -554,15 +555,17 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     return (
       <article
         key={o.id}
-        className={"k" + drop.mark(o.id) + (isFolder(book, c) ? " sub" : "")}
+        className={
+          "k" + drop.mark(o.id) + (isFolder(book, c) ? " sub bar" : "")
+        }
         tabIndex={0}
         role="button"
         aria-label={nameOf(c, book)}
         aria-current={o.id === current}
-        draggable={!readOnly}
+        draggable={!readOnly && ordered(o)}
         onDragStart={() => (carried = o.id)}
         onDragEnd={() => (carried = "")}
-        {...(readOnly ? {} : drop.on(o.id))}
+        {...(readOnly || !ordered(o) ? {} : drop.on(o.id))}
         onClick={(e) => {
           if (!(e.target as HTMLElement).closest("textarea")) jump(o.id);
         }}
@@ -614,7 +617,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
             <Plain
               single
               value={c.title}
-              placeholder={nameOf(c, book)}
+              placeholder={shortName(c, book)}
               label="Page title"
               owner={"title-" + o.id}
               onBlur={() => setUi({ naming: "" })}
@@ -628,7 +631,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               }
             />
           ) : (
-            <span>{nameOf(c, book)}</span>
+            <span>{shortName(c, book)}</span>
           )}
         </div>
         <p>{c.synopsis}</p>
@@ -677,6 +680,14 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               ))}
           </span>
         </div>
+        {isFolder(book, c) && !readOnly && roomy(book, o.id) && (
+          <Glyph
+            className="into"
+            icon={Plus}
+            tip={"Add to " + c.title}
+            run={(el) => addTo(el, { parent: o.id })}
+          />
+        )}
         <Glyph
           className="menu"
           icon={Ellipsis}
@@ -702,6 +713,36 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
       <GapButton gap={x} className="add gap" then={(id) => jump(id)} />
     </span>
   );
+  // A folder inside an act is a block of its own, so what follows it is not mistaken
+  // for part of it.
+  const fill = (list: (Place | Gap)[]) =>
+    runs(list, (x) => (isGap(x) || isFolder(book, card(x)) ? x : 0)).map(
+      (run) => {
+        const x = run[0];
+        if (isGap(x)) return !readOnly && gap(x);
+        if (isFolder(book, card(x)))
+          return (
+            <section
+              className="nest"
+              key={x.id}
+              aria-label={shortName(card(x), book)}
+            >
+              {tile(x)}
+              <div className="cards">{fill(contents(book, x))}</div>
+            </section>
+          );
+        return groupReveals(book, run as Place[]).map((g) =>
+          Array.isArray(g) ? (
+            <Fragment key={"reveals-" + g[0].id}>
+              {reveals(g)}
+              {unfolded(g, open) && g.map(tile)}
+            </Fragment>
+          ) : (
+            tile(g)
+          ),
+        );
+      },
+    );
   return (
     <>
       {lanes.map(({ act, cards }, n) => {
@@ -762,22 +803,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
               )}
             </div>
             <div className="cards">
-              {runs(act ? walk(book, act.id) : cards, (x) =>
-                isGap(x) ? x : 0,
-              ).map((run) =>
-                isGap(run[0])
-                  ? !readOnly && gap(run[0])
-                  : groupReveals(book, run as Place[]).map((x) =>
-                      Array.isArray(x) ? (
-                        <Fragment key={"reveals-" + x[0].id}>
-                          {reveals(x)}
-                          {unfolded(x, open) && x.map(tile)}
-                        </Fragment>
-                      ) : (
-                        tile(x)
-                      ),
-                    ),
-              )}
+              {fill(act ? contents(book, act) : cards)}
               {!readOnly && (!act || roomy(book, act.id)) && (
                 <button
                   className="add"

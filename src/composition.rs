@@ -325,6 +325,15 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
         json!({"title":e.title,"manuscript":e.product,"edition":e.id,"head":e.head,"cards":cards,"discoveries":discoveries,"unplaced":unplaced}),
     )
 }
+/// Beats on the other end of a cause, with the plan that holds each.
+fn linked(book: &Book, wanted: impl Fn(&Part) -> bool) -> Vec<Value> {
+    let plans = book.pages.iter().filter(|p| p.plan());
+    plans
+        .flat_map(|p| p.parts.iter().map(move |b| (p, b)))
+        .filter(|(_, b)| wanted(b))
+        .map(|(p, b)| json!({"beat":b.id,"plan":p.id,"text":b.body}))
+        .collect()
+}
 pub fn story(book: &Book, a: &Value) -> Result<Value> {
     let route = route(book, a)?;
     let order = book.visible(&route);
@@ -336,7 +345,7 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
     {
         let mut last = None;
         let mut steps = vec![];
-        for step in &page.parts {
+        for (home, step) in book.beats(page) {
             let at = order.iter().position(|p| p.id == step.destination());
             let gap = last
                 .zip(at)
@@ -347,15 +356,17 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
             let mut intersections = vec![];
             for other in book.pages.iter().filter(|p| p.id != page.id && p.plan()) {
                 if other.parts.iter().any(|b| {
-                    (!step.destination().is_empty() && b.destination() == step.destination())
+                    b.id == step.id
+                        || (!step.destination().is_empty() && b.destination() == step.destination())
                         || (!step.event().is_empty() && b.event() == step.event())
                         || b.event() == page.id
-                }) {
+                }) || step.threads().contains(&other.id)
+                {
                     intersections.push(json!({"id":other.id,"title":other.title}));
                 }
             }
             let source = at.map(|i| book.page(&order[i].page)).transpose()?;
-            steps.push(json!({"step":step,"source":source.map(|p|book.name(p)),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
+            steps.push(json!({"step":step,"shared_from":(home.id!=page.id).then_some(&home.id),"because":linked(book,|b|step.because().contains(&b.id)),"led_to":linked(book,|b|b.because().contains(&step.id)),"source":source.map(|p|book.name(p)),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
         }
         result.push(json!({"title":page.title,"id":page.id,"kind":page.kind,"version":page.version,"synopsis":page.synopsis,"steps":steps}));
     }

@@ -459,12 +459,12 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<ReadPlans>(
         "read_plans",
-        "Follow authored Arc, Thread, Event and Experience plans with writing, intersections and distance between reveals. Filter by plan id.",
+        "Follow authored Arc, Thread, Event and Experience plans with writing, intersections, what led to each beat, what it led to, and distance between reveals. A step with shared_from belongs to that plan and is edited there. Filter by plan id.",
         true,
     ),
     Tool::new::<CheckStory>(
         "check_story",
-        "Play the story's routes and list places to look, not a list to clear: choices nothing depends on, writing no route reaches, empty cards, questions left open or needed too early, words per route, and each character's lines and longest silence. It checks structure and cannot tell whether the writing works.",
+        "Play the story's routes and list places to look, not a list to clear: choices nothing depends on, writing no route reaches, empty cards, questions left open or needed too early, threads that never affect another, beats that nothing led to and that lead nowhere, words per route, and each character's lines and longest silence. It checks structure and cannot tell whether the writing works.",
         true,
     ),
     Tool::new::<FollowChoice>(
@@ -499,7 +499,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<WriteCard>(
         "write_card",
-        "Write a card or plan. For new cards choose mode ordered (default), unordered with a parent level placement, or unplaced. Use guard for conditions. In a folder that has a type, set parent to the folder and stage to one of its stages. The stage decides the kind, position, name and ID, so leave out title unless the stage holds many. Preserve IDs and version on edits. beats links each plan beat this card shows, with words quoted from the line that does it. See read_page_kinds and read_manual for fields and script syntax.",
+        "Write a card or plan. For new cards choose mode ordered (default), unordered with a parent level placement, or unplaced. Use guard for conditions. In a folder that has a type, set parent to the folder and stage to one of its stages. The stage decides the kind, position, name and ID, so leave out title unless the stage holds many. Preserve IDs and version on edits. beats links each plan beat this card shows, with words quoted from the line that does it. In a plan, set because on each beat to the IDs of the earlier beats that led to it, in any thread. When one moment belongs to several threads, write one beat and list the others in threads. See read_page_kinds and read_manual for fields and script syntax.",
         false,
     ),
     Tool::new::<RevisePassage>(

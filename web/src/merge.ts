@@ -108,12 +108,49 @@ export function mergeOrder(base: Place[], mine: Place[], theirs: Place[]) {
     ),
   );
 }
+// Beats of a removed thread stay in the story when another thread shares them.
+export function rehome(b: Book, drop: string[]): Page[] {
+  const out = new Map<string, Page>();
+  const at = (id: string) => out.get(id) || b.pages.find((p) => p.id === id);
+  const spot = (x: Block) => b.order.findIndex((o) => o.id === x.destination);
+  for (const x of b.pages
+    .filter((p) => drop.includes(p.id))
+    .flatMap((p) => p.parts)) {
+    const id = x.threads.find((t) => !drop.includes(t) && at(t));
+    if (!id) continue;
+    const home = at(id)!;
+    const later = home.parts.findIndex(
+      (y) => spot(x) >= 0 && spot(y) > spot(x),
+    );
+    const parts = home.parts.slice();
+    parts.splice(later < 0 ? parts.length : later, 0, {
+      ...x,
+      threads: x.threads.filter((t) => t !== id),
+    });
+    out.set(id, { ...home, parts });
+  }
+  return [...out.values()];
+}
 // Links into removed writing would make the edition invalid, so drop them in the
 // same step that removes their source.
 export function unlink(b: Book): Page[] {
+  const threads = new Set(
+    b.pages.filter((p) => plans.includes(p.kind)).map((p) => p.id),
+  );
+  const beats = new Set(b.pages.flatMap((p) => p.parts.map((x) => x.id)));
+  const links = (x: Block): Block => {
+    const lines = x.threads.filter((id) => threads.has(id));
+    const because = x.because.filter((id) => beats.has(id));
+    return lines.length === x.threads.length &&
+      because.length === x.because.length
+      ? x
+      : { ...x, threads: lines, because };
+  };
   return b.pages.flatMap((p) => {
     let touched = false;
-    const parts = p.parts.flatMap((x) => {
+    const parts = p.parts.flatMap((was) => {
+      const x = links(was);
+      if (x !== was) touched = true;
       if (!x.destination) return [x];
       const at = b.order.find((o) => o.id === x.destination);
       const src = at && b.pages.find((q) => q.id === at.page);

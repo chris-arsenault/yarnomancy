@@ -66,6 +66,7 @@ import {
   setGuard,
   setUi,
   shift,
+  shortName,
   showReveal,
   speakers,
   useTones,
@@ -110,10 +111,13 @@ function SceneBody({
   tones,
   readOnly,
   called,
+  short,
   fixed,
 }: Shared & {
-  // What the page is known by, and whether its stage decides that.
+  // What the page is known by, in full and inside its folder, and whether its stage
+  // decides that.
   called: string;
+  short: string;
   fixed: boolean;
   place: Place;
   p: Page;
@@ -171,10 +175,10 @@ function SceneBody({
         <h2>
           <Plain
             single
-            value={fixed ? called : p.title}
+            value={fixed ? short : p.title}
             label="Page title"
             owner={"title-" + place.id}
-            placeholder={called}
+            placeholder={short}
             readOnly={readOnly || fixed}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || readOnly) return;
@@ -796,6 +800,7 @@ export function Manuscript() {
       <Scene
         key={o.id}
         called={nameOf(p, book)}
+        short={shortName(p, book)}
         fixed={locked(book, p)}
         place={o}
         {...{ p, book, library, tones, conflicts }}
@@ -838,7 +843,7 @@ export function Manuscript() {
                 <ChevronRight aria-hidden />
               </Fragment>
             ))}
-            <span>{called(at)}</span>
+            <span>{titled(at) && shortName(titled(at)!, book)}</span>
             <Glyph
               icon={ChevronLeft}
               tip={before ? "Previous: " + called(before) : "Previous"}

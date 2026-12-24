@@ -32,6 +32,9 @@ export type Block = {
   role: string;
   question: string;
   learner: string;
+  // Other threads that share a beat, and the beats that led to it.
+  threads: string[];
+  because: string[];
   // How a panel is drawn.
   framing: string;
   angle: string;
@@ -195,6 +198,8 @@ const emptyBlock: Block = {
   role: "",
   question: "",
   learner: "",
+  threads: [],
+  because: [],
   framing: "",
   angle: "",
   focus: "",
@@ -428,6 +433,70 @@ export type Screen = {
   ends?: boolean;
 };
 
+// Beats that name this one, and so on, which it therefore cannot follow from.
+export function consequences(b: Book, id: string) {
+  const all = b.pages.flatMap((p) => p.parts);
+  const out = new Set([id]);
+  for (const from of out)
+    for (const x of all) if (x.because.includes(from)) out.add(x.id);
+  return out;
+}
+// Every beat of a thread with the plan that holds it. A beat shared from another plan
+// comes where the story shows it.
+export function beatsOf(b: Book, plan: Page) {
+  const spot = (x: Block) => b.order.findIndex((o) => o.id === x.destination);
+  const out = plan.parts.map((x) => ({ p: plan, b: x }));
+  for (const p of b.pages)
+    for (const x of p.parts) {
+      if (p.id === plan.id || !x.threads.includes(plan.id)) continue;
+      const at = spot(x);
+      const later = at < 0 ? -1 : out.findIndex((y) => spot(y.b) > at);
+      out.splice(later < 0 ? out.length : later, 0, { p, b: x });
+    }
+  return out;
+}
+// Threads that share beats or causes sit together, so that their lines stay short.
+export function neighbours(b: Book, plans: Page[]): string[] {
+  const inside = new Map<string, Set<string>>();
+  for (const p of plans)
+    for (const x of p.parts)
+      inside.set(
+        x.id,
+        new Set([
+          p.id,
+          ...x.threads.filter((t) => plans.some((q) => q.id === t)),
+        ]),
+      );
+  const ties = new Map<string, number>();
+  const tie = (a: Iterable<string>, z: Iterable<string>, n: number) => {
+    for (const i of a)
+      for (const j of z)
+        if (i !== j)
+          for (const k of [i + " " + j, j + " " + i])
+            ties.set(k, (ties.get(k) || 0) + n);
+  };
+  for (const x of plans.flatMap((p) => p.parts)) {
+    const own = inside.get(x.id)!;
+    tie(own, own, 3);
+    for (const c of x.because) tie(inside.get(c) || [], own, 1);
+  }
+  const pull = (id: string, by: string) => ties.get(id + " " + by) || 0;
+  const [first, ...left] = plans.map((p) => p.id);
+  const out = first ? [first] : [];
+  while (left.length) {
+    let best = { id: left[0], top: false, n: 0 };
+    for (const id of left)
+      for (const top of [false, true]) {
+        const n = pull(id, top ? out[0] : out.at(-1)!);
+        if (n > best.n) best = { id, top, n };
+      }
+    left.splice(left.indexOf(best.id), 1);
+    if (best.top) out.unshift(best.id);
+    else out.push(best.id);
+  }
+  return out;
+}
+
 // Split linked excerpts in the same save as the manuscript. A slot containing
 // the full scene should keep showing both halves, in their original order.
 export function splitLinks(
@@ -496,6 +565,8 @@ export type Report = {
     beat: string;
     text: string;
   }[];
+  separate_threads: { plan: string; title: string; beat: string }[];
+  loose_beats: Report["beats_without_a_scene"];
   questions: {
     question: string;
     who: string;

@@ -438,6 +438,16 @@ export function nameOf(p: Page, b = store.book) {
     : [section, cardName(p.kind)];
   return words.filter(Boolean).join(": ");
 }
+// The same name where the folder is already in view: the stage or the card's own title.
+export function shortName(p: Page, b = store.book) {
+  const place = b.order.find((o) => o.page === p.id);
+  const stage = stageOf(b, place);
+  const title = p.title.trim();
+  if (isFolder(b, p) || (!stage && title)) return title;
+  if (!stage) return cardName(p.kind);
+  const about = b.library.find((x) => x.id === p.subject)?.title;
+  return (stage.many && (title || about)) || stage.display;
+}
 export function scenes(b: Book, all = false) {
   return b.order.flatMap((place) => {
     const card = b.pages.find((p) => p.id === place.page);
@@ -517,7 +527,13 @@ export function groupReveals(b: Book, list: Place[]): (Place | Place[])[] {
     ordered(o) && isReveal(b.pages.find((p) => p.id === o.page));
   for (const o of list) {
     const last = out.at(-1)?.[0];
-    if (last && last.parent === o.parent && folds(last) && folds(o))
+    if (
+      last &&
+      last.parent === o.parent &&
+      last.stage === o.stage &&
+      folds(last) &&
+      folds(o)
+    )
       out.at(-1)!.push(o);
     else out.push([o]);
   }
@@ -529,7 +545,8 @@ export function describeReveals(b: Book, group: Place[]) {
     (o) => layoutOf(b.pages.find((p) => p.id === o.page)!.kind) === "Dossier",
   ).length;
   return (
-    "Reveals · " +
+    (stageOf(b, group[0])?.display ?? "Reveals") +
+    " · " +
     n +
     (people === n ? " characters" : people ? " entries" : " lore entries")
   );

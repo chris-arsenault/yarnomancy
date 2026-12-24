@@ -201,7 +201,7 @@ function edit(label: string, change: Change, key = "") {
     ];
     next = replace(next, fits.pages, [], order);
   }
-  if (change.order || removes) {
+  if (change.order || removes || change.drop?.length) {
     const fixed = unlink(next);
     pages = [
       ...pages.filter((p) => !fixed.some((f) => f.id === p.id)),

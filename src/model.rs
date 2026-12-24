@@ -285,6 +285,12 @@ pub enum Content {
         /// The ID of the character who learns it. Empty means the audience.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         learner: String,
+        /// The IDs of other arcs and threads this same beat belongs to.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<String>,
+        /// The IDs of the earlier beats that led to this one, in any plan.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        because: Vec<String>,
     },
     Screen {},
     Success {},
@@ -401,6 +407,20 @@ impl Part {
         match &self.content {
             Content::Beat { event, .. } => event,
             _ => "",
+        }
+    }
+    /// The other threads a beat belongs to.
+    pub fn threads(&self) -> &[String] {
+        match &self.content {
+            Content::Beat { threads, .. } => threads,
+            _ => &[],
+        }
+    }
+    /// The beats that led to this one.
+    pub fn because(&self) -> &[String] {
+        match &self.content {
+            Content::Beat { because, .. } => because,
+            _ => &[],
         }
     }
     /// The part a beat plays in a question: its role, the question, who learns it.
@@ -904,6 +924,10 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 impl Page {
+    /// Whether this plan is a line through the story, which can share its beats.
+    pub fn threaded(&self) -> bool {
+        matches!(self.kind.as_str(), "Arc" | "Thread")
+    }
     pub fn plan(&self) -> bool {
         PLANS.contains(&self.kind.as_str())
     }
@@ -1241,6 +1265,140 @@ impl Book {
         }
         Ok(changed)
     }
+    /// Every beat of a thread with the plan that holds it. A beat shared from another
+    /// plan comes where the story shows it.
+    pub fn beats<'a>(&'a self, plan: &'a Page) -> Vec<(&'a Page, &'a Part)> {
+        let mut out: Vec<_> = plan.parts.iter().map(|b| (plan, b)).collect();
+        for p in self.pages.iter().filter(|p| p.plan() && p.id != plan.id) {
+            for b in p.parts.iter().filter(|b| b.threads().contains(&plan.id)) {
+                let at = self.spot(b).map_or(out.len(), |spot| {
+                    let later = |x: &(&Page, &Part)| self.spot(x.1).is_some_and(|n| n > spot);
+                    out.iter().position(later).unwrap_or(out.len())
+                });
+                out.insert(at, (p, b));
+            }
+        }
+        out
+    }
+    fn spot(&self, beat: &Part) -> Option<usize> {
+        self.order.iter().position(|o| o.id == beat.destination())
+    }
+    /// Beats that say nothing led to them. The beat that opens its thread needs no
+    /// cause, and an Event is a fact of the world.
+    pub fn uncaused(&self) -> Vec<(&Page, &Part)> {
+        let threads = self.pages.iter().filter(|p| p.threaded());
+        threads
+            .flat_map(|p| {
+                let first = self.beats(p).first().map(|x| &x.1.id);
+                let rest = p.parts.iter().filter(move |b| Some(&b.id) != first);
+                rest.map(move |b| (p, b))
+            })
+            .filter(|(_, b)| b.because().is_empty())
+            .collect()
+    }
+    /// Beats of a removed plan stay in the story when another thread shares them.
+    /// Returns the plans that now hold one.
+    pub fn rehome(&mut self, orphans: Vec<Part>, version: i64) -> Vec<String> {
+        let mut changed = vec![];
+        for mut b in orphans {
+            // The workbench has moved it already.
+            if self
+                .pages
+                .iter()
+                .flat_map(|p| &p.parts)
+                .any(|x| x.id == b.id)
+            {
+                continue;
+            }
+            let spot = self.spot(&b);
+            let home = |t: &String| self.pages.iter().position(|p| p.id == *t && p.threaded());
+            let Some(home) = b.threads().iter().find_map(home) else {
+                continue;
+            };
+            let id = self.pages[home].id.clone();
+            if let Content::Beat { threads, .. } = &mut b.content {
+                threads.retain(|t| *t != id);
+            }
+            let at = self.pages[home]
+                .parts
+                .iter()
+                .position(|x| spot.is_some() && self.spot(x) > spot)
+                .unwrap_or(self.pages[home].parts.len());
+            self.pages[home].parts.insert(at, b);
+            self.pages[home].version = version;
+            changed.push(id);
+        }
+        changed
+    }
+    /// Causes have to lead somewhere, so a beat cannot be among its own.
+    fn check_causes(&self) -> Result<()> {
+        let mut left: HashMap<&str, &[String]> = self
+            .pages
+            .iter()
+            .filter(|p| p.plan())
+            .flat_map(|p| &p.parts)
+            .filter(|b| !b.because().is_empty())
+            .map(|b| (b.id.as_str(), b.because()))
+            .collect();
+        loop {
+            let settled: Vec<_> = left
+                .iter()
+                .filter(|(_, causes)| causes.iter().all(|c| !left.contains_key(c.as_str())))
+                .map(|(id, _)| *id)
+                .collect();
+            if settled.is_empty() {
+                break;
+            }
+            left.retain(|id, _| !settled.contains(id));
+        }
+        // Whatever remains leads back into a circle, so follow it round.
+        let Some(mut at) = left.keys().min().copied() else {
+            return Ok(());
+        };
+        let mut trail = vec![];
+        while !trail.contains(&at) {
+            trail.push(at);
+            let next = left[at].iter().find(|c| left.contains_key(c.as_str()));
+            at = next.map_or(at, String::as_str);
+        }
+        let round = trail.iter().position(|x| *x == at).unwrap_or_default();
+        bail!(
+            "These beats would cause each other in a circle: {}. because names only what came before.",
+            trail[round..].join(", ")
+        )
+    }
+    fn check_beat(&self, page: &Page, b: &Part) -> Result<()> {
+        let mut seen = HashSet::new();
+        for id in b.threads() {
+            ensure!(
+                page.threaded() && self.pages.iter().any(|p| p.id == *id && p.threaded()),
+                "Beat {} in {} can share only between Arcs and Threads in this edition, and {id} is not another one. Use event for an Event.",
+                b.id,
+                page.label()
+            );
+            ensure!(
+                *id != page.id && seen.insert(id),
+                "Beat {} is already in {id}, so list only its other threads",
+                b.id
+            );
+        }
+        for id in b.because() {
+            let found = self
+                .pages
+                .iter()
+                .filter(|p| p.kind != "Experience" && p.plan())
+                .flat_map(|p| &p.parts)
+                .filter(|x| x.id == *id)
+                .count();
+            ensure!(
+                found == 1 && *id != b.id && seen.insert(id),
+                "Beat {} in {} says it is because of {id}. Name each cause once, by the ID of another beat from read_plans.",
+                b.id,
+                page.label()
+            );
+        }
+        Ok(())
+    }
     /// Drop links from beats to writing this save removed. A beat is a private
     /// note, so it gives way to the writing. Plans in the save itself are left
     /// for validation, which names the link that is wrong.
@@ -1254,6 +1412,11 @@ impl Book {
                 Some((o.id.clone(), ids))
             })
             .collect();
+        let plans = || self.pages.iter().filter(|p| p.plan());
+        let threads: HashSet<String> = plans().map(|p| p.id.clone()).collect();
+        let beats: HashSet<String> = plans()
+            .flat_map(|p| p.parts.iter().map(|b| b.id.clone()))
+            .collect();
         let (mut changed, mut warnings) = (vec![], vec![]);
         for p in &mut self.pages {
             if !p.plan() || touched.contains(&p.id) {
@@ -1264,11 +1427,24 @@ impl Book {
                 let Content::Beat {
                     destination,
                     passages,
+                    threads: shared,
+                    because,
                     ..
                 } = &mut b.content
                 else {
                     continue;
                 };
+                let before = (shared.len(), because.len());
+                shared.retain(|id| threads.contains(id));
+                because.retain(|id| beats.contains(id));
+                stale |= before != (shared.len(), because.len());
+                if because.len() < before.1 {
+                    warnings.push(format!(
+                        "Beat {} in {} lost a cause, because that beat was removed. Set because again if something else led to it.",
+                        i + 1,
+                        p.title
+                    ));
+                }
                 if destination.is_empty() {
                     continue;
                 }
@@ -1386,6 +1562,7 @@ impl Book {
             ancestors.push(&p.id);
         }
         self.check_stages(kinds)?;
+        self.check_causes()?;
         let lib: HashMap<_, _> = self.library.iter().map(|x| (x.id.as_str(), x)).collect();
         for p in &self.pages {
             let base = layout(kinds, &p.kind);
@@ -1493,6 +1670,7 @@ impl Book {
                     })
             );
             screen |= b.kind() == "screen";
+            self.check_beat(page, b)?;
             ensure!(
                 b.event().is_empty()
                     || (b.kind() == "beat"

@@ -5,9 +5,11 @@ import {
   BookOpen,
   Calendar,
   CircleHelp,
+  CornerDownRight,
   Ellipsis,
   EyeOff,
   Link2Off,
+  Merge,
   MessageSquare,
   Plus,
   Spline,
@@ -17,17 +19,24 @@ import {
   Waypoints,
 } from "lucide-react";
 import {
+  beatsOf,
   block,
+  consequences,
+  neighbours,
   page,
   storyKinds as tale,
   type Block,
+  type Book,
   type Page,
 } from "./model";
+import { rehome } from "./merge";
 import { store, useStudio } from "./store";
+import { ThreadLines } from "./ThreadLines";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
 import {
   nameOf,
+  shortName,
   jump,
   live,
   people,
@@ -36,6 +45,7 @@ import {
   setUi,
   useUi,
 } from "./studio";
+import { runs } from "./Manuscript";
 import { choosePassages, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
 
@@ -53,21 +63,42 @@ const what: Record<string, string> = {
   Thread: "Thread",
   Event: "Event",
 };
+const label = (b: Block) => b.body.replace(/[*_#>]/g, "") || "Untitled beat";
+const show = (b: Block) => setUi({ beat: b.id, comment: "", draft: undefined });
+const planned = (b: Book) =>
+  b.pages
+    .filter((p) => tale.includes(p.kind))
+    .sort(
+      (a, z) =>
+        tale.indexOf(a.kind) - tale.indexOf(z.kind) ||
+        a.title.localeCompare(z.title),
+    );
 let carried: { p: string; b: string } | undefined;
 export function Threads() {
+  const { key } = useStudio().state!;
+  return <Lanes key={key} />;
+}
+function Lanes() {
   const { state } = useStudio();
   const u = useUi();
   const { book, selection: edition, findings } = state!;
   const readOnly = !!edition.frozen;
   const story = threadScenes(book);
   const col = new Map(story.map((s, i) => [s.place.id, i]));
-  const plans = book.pages
-    .filter((p) => tale.includes(p.kind))
-    .sort(
-      (a, b) =>
-        tale.indexOf(a.kind) - tale.indexOf(b.kind) ||
-        a.title.localeCompare(b.title),
-    );
+  // Linking a beat should not move the rows under the pointer, so they keep the
+  // places they had when the view opened. Events come last.
+  const [seats] = useState(() =>
+    neighbours(
+      book,
+      planned(book).filter((p) => p.kind !== "Event"),
+    ),
+  );
+  const [open, setOpen] = useState<string[]>([]);
+  const seat = (p: Page) =>
+    p.kind === "Event" ? Infinity : seats.indexOf(p.id) + 1 || seats.length + 1;
+  const plans = planned(book).sort((a, b) =>
+    seat(a) === seat(b) ? 0 : seat(a) - seat(b),
+  );
   const detail = useRef<HTMLDivElement>(null);
   const all = plans.flatMap((p) => p.parts.map((b) => ({ p, b })));
   const at = all.find((x) => x.b.id === u.beat) || all[0];
@@ -119,7 +150,11 @@ export function Threads() {
     );
   const position = (b: Block) =>
     b.destination ? (col.get(b.destination) ?? -1) : -1;
+  const used = new Set(all.map((x) => position(x.b)));
+  used.delete(-1);
   const addBeat = (p: Page, destination: string) => {
+    // The first beat should not fold away everything around it.
+    if (!used.size) setOpen(story.map((s) => s.place.id));
     const b = { ...block("beat"), destination };
     store.patch(
       p.id,
@@ -137,14 +172,12 @@ export function Threads() {
     setUi({ beat: b.id });
     focusOn(b.id);
   };
-  const label = (b: Block) => b.body.replace(/[*_#>]/g, "") || "Untitled beat";
-  const show = (b: Block) =>
-    setUi({ beat: b.id, comment: "", draft: undefined });
   const dot = (p: Page, b: Block) => {
     const talk = findings.some((f) => live(f) && f.part === b.id);
     return (
       <button
         key={b.id}
+        data-dot={b.id}
         className={
           "bt" + (at?.b.id === b.id ? " on" : "") + (b.guard ? " cond" : "")
         }
@@ -170,15 +203,93 @@ export function Threads() {
     carried = undefined;
     store.part(p.id, b, { destination, passages: [] }, "Moved a beat");
   };
+  // With stages, columns are headed by folder and each goes by its stage.
+  const staged = story.some((s) => s.place.stage);
+  const folder = (id: string) =>
+    book.pages.find((p) => p.id === book.order.find((o) => o.id === id)?.page);
+  // Cards where no beat happens fold into one narrow strip until it is opened.
+  const strips = runs(
+    story.map((s, i) => ({ ...s, i })),
+    (s) => used.has(s.i),
+  ).map((list) => {
+    const quiet = !!used.size && !used.has(list[0].i);
+    const wide = !quiet || list.some((s) => open.includes(s.place.id));
+    return { list, quiet, wide, id: list[0].place.id };
+  });
+  const about = (list: typeof story) => {
+    const names = runs(list, (s) => s.place.parent).map((run) => {
+      const title = staged && folder(run[0].place.parent)?.title;
+      return title
+        ? title + ": " + run.map((s) => shortName(s.card, book)).join(", ")
+        : run.map((s) => nameOf(s.card)).join("\n");
+    });
+    const lines = names.join("\n").split("\n");
+    const more = lines.length - 12;
+    return [
+      `No beats in ${list.length === 1 ? "this page" : `these ${list.length} pages`}`,
+      ...lines.slice(0, 12),
+      ...(more > 0 ? [`and ${more} more`] : []),
+    ].join("\n");
+  };
+  const toggle = ({ list, wide }: (typeof strips)[number]) => {
+    const ids = list.map((s) => s.place.id);
+    setOpen((was) =>
+      wide ? was.filter((id) => !ids.includes(id)) : [...was, ...ids],
+    );
+  };
+  const crowd = (id: string) =>
+    Math.max(
+      1,
+      ...plans.map((p) => {
+        const here = all.filter((x) => x.b.destination === id);
+        return here.filter((x) => x.p === p || x.b.event === p.id).length;
+      }),
+    );
+  // Cells flow around the strips, which run the whole height in a set column.
+  const width = (x: (typeof strips)[number]) =>
+    +x.quiet + (x.wide ? x.list.length : 0);
+  const column = (n: number) =>
+    strips.slice(0, n).reduce((sum, x) => sum + width(x), 2);
+  const hiding = all.some((x) => position(x.b) < 0);
+  const columns = strips.flatMap(({ list, quiet, wide }) => [
+    ...(quiet ? ["24px"] : []),
+    ...(wide
+      ? list.map((s) => {
+          const n = crowd(s.place.id);
+          return `minmax(${n * 72}px, ${n}fr)`;
+        })
+      : []),
+  ]);
+  // What each column sits under. A strip that spans folders belongs to none.
+  const heads = strips.flatMap(({ list, quiet, wide }) => {
+    const parents = list.map((s) => s.place.parent);
+    const one = parents.every((x) => x === parents[0]) ? parents[0] : "";
+    return [...(quiet ? [one] : []), ...(wide ? parents : [])];
+  });
   return (
     <div className="th">
       <div
         className="tg"
         style={{
-          gridTemplateColumns: `168px repeat(${story.length}, minmax(56px, 1fr)) 88px`,
-          minWidth: 256 + story.length * 56,
+          gridTemplateColumns: `240px ${columns.join(" ")} ${hiding ? "88px" : "32px"}`,
         }}
       >
+        <ThreadLines book={book} plans={plans} tone={tone} beat={at?.b.id} />
+        {staged && (
+          <>
+            <div className="corner" />
+            {runs(heads, (id) => id).map((run, i) => (
+              <div
+                key={i}
+                className="over"
+                style={{ gridColumn: "span " + run.length }}
+              >
+                <span>{folder(run[0])?.title}</span>
+              </div>
+            ))}
+            <div />
+          </>
+        )}
         <div className="corner">
           {!readOnly && (
             <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
@@ -187,22 +298,50 @@ export function Threads() {
             </button>
           )}
         </div>
-        {story.map(({ place: o, card }) => (
-          <button
-            key={o.id}
-            className="col"
-            data-tip={nameOf(card)}
-            onClick={() => jump(o.id)}
-          >
-            <span>{nameOf(card)}</span>
-          </button>
+        {strips.map((strip, n) => (
+          <Fragment key={strip.id}>
+            {strip.quiet && (
+              <button
+                className="fold"
+                style={{
+                  gridColumn: column(n),
+                  gridRow: `${staged ? 2 : 1} / span ${plans.length + 1}`,
+                }}
+                aria-expanded={strip.wide}
+                aria-label={
+                  (strip.wide ? "Fold " : "Show ") +
+                  (strip.list.length === 1
+                    ? "a page"
+                    : strip.list.length + " pages") +
+                  " with no beats"
+                }
+                data-tip={strip.wide ? "Fold these pages" : about(strip.list)}
+                onClick={() => toggle(strip)}
+                onDragEnter={() => !strip.wide && carried && toggle(strip)}
+              >
+                <span aria-hidden>{strip.wide ? "<|>" : ">|<"}</span>
+              </button>
+            )}
+            {strip.wide &&
+              strip.list.map(({ place: o, card }) => (
+                <button
+                  key={o.id}
+                  className="col"
+                  data-tip={nameOf(card)}
+                  onClick={() => jump(o.id)}
+                >
+                  <span>{staged ? shortName(card, book) : nameOf(card)}</span>
+                </button>
+              ))}
+          </Fragment>
         ))}
         <div className="col still" data-tip="Beats the audience never sees">
           <EyeOff aria-hidden />
-          Not shown
+          {hiding && "Not shown"}
         </div>
         {plans.map((p) => {
-          const spots = p.parts.map(position).filter((i) => i >= 0);
+          const lane = beatsOf(book, p);
+          const spots = lane.map((x) => position(x.b)).filter((i) => i >= 0);
           const from = Math.min(...spots),
             to = Math.max(...spots);
           const hidden = p.parts.filter((b) => position(b) < 0);
@@ -212,7 +351,7 @@ export function Threads() {
               : [];
           return (
             <Fragment key={p.id}>
-              <div className="nm" style={{ color: tone(p) }}>
+              <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
                 <Plain
                   single
                   value={p.title}
@@ -281,16 +420,21 @@ export function Threads() {
                             icon={Trash2}
                             bad
                             run={() => {
-                              const linked = book.pages
-                                .filter((x) =>
-                                  x.parts.some((b) => b.event === p.id),
-                                )
-                                .map((x) => ({
-                                  ...x,
-                                  parts: x.parts.map((b) =>
-                                    b.event === p.id ? { ...b, event: "" } : b,
-                                  ),
-                                }));
+                              const linked = [
+                                ...rehome(book, [p.id]),
+                                ...book.pages
+                                  .filter((x) =>
+                                    x.parts.some((b) => b.event === p.id),
+                                  )
+                                  .map((x) => ({
+                                    ...x,
+                                    parts: x.parts.map((b) =>
+                                      b.event === p.id
+                                        ? { ...b, event: "" }
+                                        : b,
+                                    ),
+                                  })),
+                              ];
                               store.edit("Deleted " + p.title, {
                                 drop: [p.id],
                                 pages: linked,
@@ -306,6 +450,11 @@ export function Threads() {
                 )}
               </div>
               {story.map(({ place: o, card }, i) => {
+                const strip = strips.find((x) => x.list.some((s) => s.i === i));
+                if (!strip?.wide) return null;
+                const joined = lane.filter(
+                  (x) => x.p !== p && position(x.b) === i,
+                );
                 const beats = p.parts.filter((b) => position(b) === i);
                 const echo = shows.filter((x) => position(x.b) === i);
                 return (
@@ -314,7 +463,9 @@ export function Threads() {
                     className={
                       "cl" +
                       (i >= from && i <= to ? " run" : "") +
-                      (beats.length || echo.length ? "" : " none")
+                      (beats.length || echo.length || joined.length
+                        ? ""
+                        : " none")
                     }
                     style={{ color: tone(p) }}
                     onDragOver={(e) =>
@@ -334,7 +485,20 @@ export function Threads() {
                         <span>{x.p.title}</span>
                       </button>
                     ))}
-                    {!beats.length && !readOnly && (
+                    {joined.map((x) => (
+                      <button
+                        key={x.b.id}
+                        className="bt join"
+                        data-scene={nameOf(card)}
+                        data-tip={label(x.b)}
+                        aria-label={`${label(x.b)}, shared with ${x.p.title}`}
+                        onClick={() => show(x.b)}
+                      >
+                        <span className="with">with {x.p.title}</span>
+                        <span className="said">{label(x.b)}</span>
+                      </button>
+                    ))}
+                    {!beats.length && !joined.length && !readOnly && (
                       <button
                         className="put"
                         aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
@@ -388,6 +552,12 @@ export function Threads() {
     </div>
   );
 }
+const beatLink = ({ p, b }: { p: Page; b: Block }) => (
+  <button key={b.id} className="link" onClick={() => show(b)}>
+    {label(b)}
+    <small>{p.title}</small>
+  </button>
+);
 const roles: Record<string, string> = {
   raises: "Raises",
   hints: "Hints at",
@@ -507,11 +677,27 @@ function Beat({
   const { book } = useStudio().state!;
   const story = threadScenes(book);
   const at = position(b);
+  const lane = beatsOf(book, p);
+  const whole = planned(book).flatMap((x) =>
+    x.parts.map((y) => ({ p: x, b: y })),
+  );
+  const causes = whole.filter((x) => b.because.includes(x.b.id));
+  const effects = whole.filter((x) => x.b.because.includes(b.id));
+  const others = planned(book).filter(
+    (x) => x.kind !== "Event" && x.id !== p.id,
+  );
+  const shared = others.filter((x) => b.threads.includes(x.id));
+  const flip = (list: string[], id: string) =>
+    list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
   const src = story[at];
   const i = p.parts.indexOf(b);
-  const prior = p.parts
-    .slice(0, i)
+  const prior = lane
+    .slice(
+      0,
+      lane.findIndex((x) => x.b === b),
+    )
     .reverse()
+    .map((x) => x.b)
     .find((x) => position(x) >= 0);
   const gap = prior && at >= 0 ? at - position(prior) - 1 : 0;
   const event = book.pages.find((x) => x.id === b.event);
@@ -536,6 +722,9 @@ function Beat({
     <>
       <div className="lead">
         <b style={{ color: tone }}>{p.title}</b>
+        {shared.length > 0 && (
+          <span>with {shared.map((x) => x.title).join(", ")}</span>
+        )}
         <span>
           {at < 0
             ? "Not shown yet"
@@ -578,6 +767,22 @@ function Beat({
             {x.caption || x.body}
           </blockquote>
         ))}
+        {causes.length + effects.length > 0 && (
+          <dl className="why">
+            {causes.length > 0 && (
+              <>
+                <dt>Because</dt>
+                <dd>{causes.map(beatLink)}</dd>
+              </>
+            )}
+            {effects.length > 0 && (
+              <>
+                <dt>Leads to</dt>
+                <dd>{effects.map(beatLink)}</dd>
+              </>
+            )}
+          </dl>
+        )}
         <div className="row tools">
           {src ? (
             <button
@@ -613,6 +818,68 @@ function Beat({
                 ? b.passages.length +
                   (b.passages.length === 1 ? " line" : " lines")
                 : "Choose the lines…"}
+            </button>
+          )}
+          {!readOnly && whole.length > 1 && (
+            <button
+              className="quiet"
+              onClick={(e) => {
+                const after = consequences(book, b.id);
+                pop(
+                  e.currentTarget,
+                  "What led to this",
+                  <Pick
+                    label="What led to this"
+                    items={whole
+                      .filter((x) => !after.has(x.b.id))
+                      .sort((x, y) => position(x.b) - position(y.b))}
+                    text={(x) => label(x.b)}
+                    row={(x) => ({
+                      mark: <Icon kind={x.p.kind} />,
+                      on: b.because.includes(x.b.id),
+                      note: x.p.title,
+                    })}
+                    choose={(x) =>
+                      set(
+                        { because: flip(b.because, x.b.id) },
+                        "Changed what led to a beat",
+                      )
+                    }
+                  />,
+                );
+              }}
+            >
+              <CornerDownRight aria-hidden />
+              Because of…
+            </button>
+          )}
+          {!readOnly && p.kind !== "Event" && others.length > 0 && (
+            <button
+              className="quiet"
+              onClick={(e) =>
+                pop(
+                  e.currentTarget,
+                  "Also part of",
+                  <Pick
+                    label="Also part of"
+                    items={others}
+                    text={(x) => x.title}
+                    row={(x) => ({
+                      mark: <Icon kind={x.kind} />,
+                      on: b.threads.includes(x.id),
+                    })}
+                    choose={(x) =>
+                      set(
+                        { threads: flip(b.threads, x.id) },
+                        "Changed the threads a beat is in",
+                      )
+                    }
+                  />,
+                )
+              }
+            >
+              <Merge aria-hidden />
+              Also part of…
             </button>
           )}
           {p.kind !== "Event" && (events.length > 0 || event) && (

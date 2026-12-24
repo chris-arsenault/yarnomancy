@@ -184,6 +184,8 @@ To see what a choice does, call `follow_choice` with the key its answers share, 
 - Choices and results that nothing later depends on.
 - Passages that no route reaches, or very few do, and cards with nothing written.
 - Beats that no scene shows yet.
+- Threads that share no beat with another plan and have no cause or consequence in one.
+- Beats that nothing led to and that lead to nothing.
 - Questions that are never answered, that only a discovery answers, or that a scene needs before the answer, with an example route. Each answer quotes the passages its beat selects.
 - Words per route, and each character's lines, words and longest silence.
 
@@ -238,6 +240,27 @@ To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. 
 Write an `Event`, `Arc` or `Thread` with `write_card`. The edition retains these plans separately from the storyboard. Write what happens in the body of each `beat`. Put the fictional time in `cue`. A thread or arc beat can refer to an Event plan by ID in `event`. Link the reveal using the placement ID in `destination` and optionally select passages on that placement by ID. An unlinked beat can exist before a scene is written.
 
 Use `read_plans` with an optional plan ID to follow the writing, intersections and placement distances. The number of intervening cards uses the supplied route in storyboard order. A plan's step order is independent of its reveals. Use `prepare_scene` to see which plans and missions use a placement. Keep those links current when splitting or removing writing. Use `arrange_storyboard` to update affected plans and placements together. When a save removes writing that a beat links to, the beat loses that link and the result has a warning. A screen source has to be relinked first, because the audience sees it.
+
+## Connect the threads
+
+A story holds together when its threads act on each other. Two fields on a beat record that.
+
+- `threads` lists the IDs of the other arcs and threads the same beat belongs to. When Mara counts Nera as the fifth, that is one beat in Mara's arc, Nera's arc and the thread about the count. Write it once in the plan it matters to most, and list the others. `read_plans` shows it in all of them, with `shared_from` where another plan holds it. Edit it in that plan.
+- `because` lists the IDs of the earlier beats that led to this one, in any thread or Event. Name what made it happen. Something that only came before is not a cause.
+
+```json
+[
+  {"kind":"Thread","title":"The count","id":"count","parts":[
+    {"kind":"beat","id":"fifth","body":"Mara counts Nera as the fifth.","threads":["mara","nera"]}]},
+  {"kind":"Arc","title":"Mara","id":"mara","parts":[
+    {"kind":"beat","id":"stay","body":"Mara holds the door for five.","because":["fifth"]}]},
+  {"kind":"Arc","title":"Nera","id":"nera","parts":[]}
+]
+```
+
+A save warns about new beats with no `because`, except the one that opens a thread and the beats of an Event. Add the cause where there is one. Where nothing caused the beat, consider whether the story needs it. Removing a plan leaves its shared beats in the next thread they belong to. Causes cannot form a circle.
+
+To connect a story written without these, read all of its plans together. Merge beats that describe the same moment by keeping one, listing the other threads in it and deleting the copies. Then add causes, starting with those that cross from one thread to another.
 
 ## Track what the audience knows
 

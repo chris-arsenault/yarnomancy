@@ -1561,6 +1561,44 @@ div.hh[tabindex]:hover,
 .k.sub {
   background: #f3f0ee;
 }
+.nest {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+}
+.k.bar {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s2);
+  height: auto;
+  min-height: 34px;
+  padding: var(--s1) 64px var(--s1) var(--s2);
+}
+.k.bar .t {
+  margin: 0;
+  flex: 0 1 auto;
+}
+.k.bar p {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k.bar p:empty {
+  display: none;
+}
+.k .into {
+  position: absolute;
+  top: 4px;
+  right: 32px;
+  width: 26px;
+  height: 26px;
+}
+.nest + .add {
+  grid-column: 1 / -1;
+  height: 34px;
+}
 .add {
   border: 1px dashed #cfc7cf;
   border-radius: 6px;
@@ -1895,6 +1933,59 @@ div.hh[tabindex]:hover,
 }
 .tg {
   display: grid;
+  position: relative;
+}
+.lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.lines .line {
+  fill: none;
+  stroke-width: 2;
+  opacity: 0.55;
+}
+.lines .cause {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.35;
+}
+.lines .cause.next {
+  opacity: 0.2;
+}
+.lines .cause.on {
+  stroke: var(--acc);
+  stroke-width: 2;
+  opacity: 1;
+}
+.lines .arrow {
+  fill: var(--ink);
+}
+.lines .arrow.on {
+  fill: var(--acc);
+}
+.fold {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: start;
+  padding-top: 14px;
+  color: var(--mute);
+  background: color-mix(in srgb, var(--rule) 35%, transparent);
+  border-inline: 1px solid var(--rule);
+}
+.fold span {
+  font: 600 11px/1 var(--mono, monospace);
+  letter-spacing: -1px;
+}
+.fold:hover,
+.fold:focus-visible {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--rule) 80%, transparent);
 }
 .corner,
 .nm {
@@ -1907,11 +1998,30 @@ div.hh[tabindex]:hover,
   display: flex;
   align-items: end;
 }
+.over {
+  min-width: 0;
+  padding: 0 3px var(--s1);
+}
+.over:not(:has(span:empty)) {
+  border-left: 1px solid var(--rule);
+}
+.over span {
+  position: sticky;
+  left: 244px;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  font-size: 12px;
+  font-weight: 650;
+}
 .col {
   font-size: 12px;
   line-height: 1.2;
   color: var(--mute);
-  height: 50px;
+  max-height: 40px;
   padding: 0 3px var(--s1);
   display: flex;
   align-items: end;
@@ -1919,7 +2029,7 @@ div.hh[tabindex]:hover,
 }
 .col span {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: break-word;
@@ -1929,12 +2039,17 @@ div.hh[tabindex]:hover,
 }
 .col.still {
   justify-content: center;
+  gap: 4px;
 }
 .nm {
-  min-height: 72px;
-  padding: var(--s3) 28px var(--s2) 0;
+  padding: 3px 24px 3px 0;
+  line-height: 1.3;
   border-top: 1px solid var(--rule);
   font-weight: 650;
+}
+.nm .ta:not(:focus-within) {
+  max-height: 2.6em;
+  overflow: hidden;
 }
 .nm .soft {
   font-size: 12px;
@@ -1943,23 +2058,15 @@ div.hh[tabindex]:hover,
 .nm .g {
   position: absolute;
   right: 0;
-  top: var(--s2);
+  top: 0;
 }
 .cl {
   border-top: 1px solid var(--rule);
   position: relative;
-  min-height: 72px;
-  padding-top: 18px;
-}
-.cl.run::before {
-  content: "";
-  position: absolute;
-  top: 24px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: currentColor;
-  opacity: 0.4;
+  min-height: 28px;
+  padding-top: 5px;
+  display: flex;
+  align-items: start;
 }
 .bt {
   position: relative;
@@ -1968,7 +2075,28 @@ div.hh[tabindex]:hover,
   text-align: center;
   font-size: 12px;
   line-height: 1.2;
-  padding: 0 2px 6px;
+  padding: 0 4px 4px;
+  min-width: 0;
+}
+.bt.join {
+  color: var(--mute) !important;
+  font-size: 11px;
+}
+.bt.join::before {
+  display: none;
+}
+.bt.join .said {
+  display: none;
+}
+.bt.join span {
+  color: inherit;
+  -webkit-line-clamp: 1;
+}
+.last {
+  flex-wrap: wrap;
+}
+.last .bt {
+  flex-basis: 100%;
 }
 .bt span {
   display: -webkit-box;
@@ -1985,7 +2113,7 @@ div.hh[tabindex]:hover,
   height: 14px;
   border-radius: 50%;
   background: currentColor;
-  margin: 0 auto 3px;
+  margin: 0 auto 2px;
   border: 2px solid var(--bg);
 }
 .bt.echo::before {
@@ -2014,7 +2142,7 @@ div.hh[tabindex]:hover,
   inset: 0;
   display: grid;
   place-items: start center;
-  padding-top: 16px;
+  padding-top: 5px;
   width: 100%;
   color: var(--mute);
   opacity: 0;
@@ -2032,7 +2160,7 @@ div.hh[tabindex]:hover,
   display: grid;
   grid-template-columns: 160px minmax(0, 640px);
   gap: var(--s2);
-  padding-top: var(--s4);
+  padding-top: var(--s3);
   border-top: 1px solid var(--rule);
   width: calc(100vw - 280px);
 }
@@ -2049,6 +2177,27 @@ div.hh[tabindex]:hover,
   border-left: 2px solid var(--rule);
   padding-left: var(--s3);
   margin: var(--s1) 0;
+}
+.det .why {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  margin: var(--s1) 0;
+  font: 13px/1.4 var(--sans);
+}
+.det .why dt {
+  color: var(--mute);
+}
+.det .why dd {
+  margin: 0;
+}
+.det .why .link {
+  display: block;
+  text-align: left;
+}
+.det .why small {
+  color: var(--mute);
+  margin-left: var(--s2);
 }
 .det .tools {
   font: 13px var(--sans);
@@ -2465,6 +2614,7 @@ del {
   border-radius: 4px;
   pointer-events: none;
   max-width: 280px;
+  white-space: pre-line;
 }
 
 /* Starting out */
@@ -2823,7 +2973,9 @@ legend {
     display: block;
   }
   .col,
-  .cl.none {
+  .cl.none,
+  .lines,
+  .fold {
     display: none;
   }
   .corner,
@@ -2841,8 +2993,28 @@ legend {
     min-height: 0;
     padding: 0;
     border: 0;
+    display: block;
+  }
+  .bt.join {
+    font-size: 14px;
+  }
+  .bt.join::before {
+    display: block;
+    background: var(--bg);
+    border-color: var(--mute);
+  }
+  .bt.join .with {
+    display: none;
+  }
+  .bt.join .said {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
   }
   .cl.run::before {
+    content: "";
+    position: absolute;
+    background: currentColor;
+    opacity: 0.4;
     top: 0;
     bottom: 0;
     left: 7px;

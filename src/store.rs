@@ -879,12 +879,13 @@ pub async fn define_folder_type(db: &mut Db, e: &Edition, a: &Value) -> Result<V
     Ok(json!({"edition":e.id,"head":rev,"folder_types":b.types,"gaps":b.gaps()}))
 }
 
-/// Link the beats a card shows, and drop links to writing the save removed.
-/// Returns the plans this changed and what they lost.
+/// Link the beats a card shows, keep the beats that a removed plan shared, and drop
+/// links to what the save removed. Returns the plans this changed and what they lost.
 fn link_plans(
     b: &mut Book,
     a: &Value,
     touched: &[String],
+    orphans: Vec<Part>,
     rev: i64,
 ) -> Result<(Vec<Page>, Vec<String>)> {
     let shown: Vec<Shown> = if a["beats"].is_null() {
@@ -896,15 +897,40 @@ fn link_plans(
         [card] => b.show(card, &shown, rev)?,
         _ => vec![],
     };
+    relinked.extend(b.rehome(orphans, rev));
     let (unlinked, lost) = b.unlink(touched, rev);
     relinked.extend(unlinked);
     let plans: Vec<Page> = b
         .pages
         .iter()
-        .filter(|p| relinked.contains(&p.id))
+        .filter(|p| relinked.contains(&p.id) && !touched.contains(&p.id))
         .cloned()
         .collect();
     Ok((plans, lost))
+}
+
+/// Beats this save wrote that say nothing led to them, for the agent who knows why.
+fn uncaused(b: &Book, was: &Book, touched: &[String]) -> Option<String> {
+    let before: HashMap<&str, &str> = was
+        .pages
+        .iter()
+        .filter(|p| p.threaded())
+        .flat_map(|p| p.parts.iter().map(|x| (x.id.as_str(), x.body.as_str())))
+        .collect();
+    let list: Vec<_> = b
+        .uncaused()
+        .into_iter()
+        .filter(|(p, x)| {
+            touched.contains(&p.id) && before.get(x.id.as_str()) != Some(&x.body.as_str())
+        })
+        .map(|(p, x)| format!("{} in {}", x.id, p.title))
+        .collect();
+    (!list.is_empty()).then(|| {
+        format!(
+            "Nothing is said to have led to: {}. Set because on each to the ID of the earlier beat that caused it, in any thread. If nothing in the story did, ask whether the beat belongs, or leave it.",
+            list.join("; ")
+        )
+    })
 }
 
 // Most saves name everything, and then there is nothing to look up.
@@ -999,6 +1025,12 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             removed.push(p.id.clone());
         }
     }
+    let orphans: Vec<Part> = b
+        .pages
+        .iter()
+        .filter(|p| p.threaded() && removed.contains(&p.id))
+        .flat_map(|p| p.parts.iter().cloned())
+        .collect();
     b.pages.retain(|p| !removed.contains(&p.id));
     let rev = token(db).await?;
     let mut touched = Vec::with_capacity(changed.len());
@@ -1047,9 +1079,10 @@ pub async fn write(db: &mut Db, e: &Edition, a: &Value, op: &str) -> Result<Valu
             }
         }
     }
-    let (plans, lost) = link_plans(&mut b, a, &touched, rev)?;
+    let (plans, lost) = link_plans(&mut b, a, &touched, orphans, rev)?;
     b.settle();
     // The cards need not be sent again just because their stages now name them.
+    warnings.extend(was.as_ref().and_then(|was| uncaused(&b, was, &touched)));
     for mut p in was.map(|was| b.renamed(&was)).unwrap_or_default() {
         if !touched.contains(&p.id) {
             unchanged(&p, seen)?;

@@ -464,6 +464,63 @@ async function naming() {
     [step.destination, step.passages, step.event, step.learner],
     ["an-empty-boat", ["row"], "the-boat-drifts", "bo"],
   );
+  // One moment can belong to several threads, and say what led to it.
+  const plan = (title, parts, more) => ({
+    id: title,
+    kind: "Thread",
+    title,
+    parts: parts.map((x) => ({ kind: "beat", ...x })),
+    ...more,
+  });
+  const tied = await save({
+    pages: [
+      plan("Oars", [
+        { id: "x", body: "The oars are gone", threads: ["Debts"] },
+        { id: "y", body: "Ada swims" },
+      ]),
+      plan("Debts", [{ id: "z", body: "Bo pays", because: ["y"] }]),
+    ],
+  });
+  assert.equal(tied.warnings.length, 1);
+  assert.match(tied.warnings[0], /led to: ada-swims in Oars\./);
+  const lane = async () =>
+    (await agent("read_plans", { manuscript, id: "debts" }))[0].steps;
+  const [own, shared] = await lane();
+  assert.deepEqual(own.because, [
+    { beat: "ada-swims", plan: "oars", text: "Ada swims" },
+  ]);
+  assert.deepEqual(
+    [shared.step.id, shared.shared_from],
+    ["the-oars-are-gone", "oars"],
+  );
+  const stored = async (id) =>
+    (await agent("read_edition", { edition })).book.pages.find(
+      (p) => p.id === id,
+    );
+  const debts = await stored("debts");
+  assert.match(
+    await save(
+      { pages: [{ ...debts, parts: [...debts.parts, shared.step] }] },
+      true,
+    ),
+    /is shared from oars/,
+  );
+  const oars = await stored("oars");
+  oars.parts[1].because = ["bo-pays"];
+  assert.match(await save({ pages: [oars] }, true), /in a circle/);
+  oars.parts[1].because = ["no-such-beat"];
+  assert.match(await save({ pages: [oars] }, true), /because of no-such-beat/);
+  // Removing the thread that holds a shared beat leaves it in the other.
+  const gone = await save({ remove_plans: ["oars"] });
+  assert.match(gone.warnings.join(), /in Debts lost a cause/);
+  assert.deepEqual(
+    (await lane()).map((x) => [x.step.id, x.shared_from]),
+    [
+      ["bo-pays", undefined],
+      ["the-oars-are-gone", undefined],
+    ],
+  );
+  await save({ remove_plans: ["debts"] });
   const ada = await agent("read_character", { manuscript, id: "ada" });
   assert.equal(ada.entry.links[0].target, "bo");
   assert.equal(ada.appearances[0].dialogue[0].part.speaker, "ada");
@@ -1434,9 +1491,50 @@ async function ui() {
     await tab("Threads");
     await $(".bt").filter({ hasText: "Eda turns" }).click();
     assert.match(await $(".det").innerText(), /Six minutes/);
+    // Pages without beats fold away, say what they are, and open again.
+    const folded = $(".col").filter({ hasText: "Which channel?" });
+    assert.equal(await folded.count(), 0);
+    const names = await $(".fold").evaluateAll((l) =>
+      l.map((x) => x.dataset.tip),
+    );
+    const which = names.findIndex((x) => x.includes("Which channel?"));
+    assert(which >= 0, names.join("; "));
+    await $(".fold").nth(which).hover();
+    await p.locator(".tip:visible").getByText("Which channel?").waitFor();
+    assert(
+      await p.locator(".tip").evaluate((x) => {
+        const at = x.getBoundingClientRect();
+        return at.top >= 0 && at.bottom <= innerHeight;
+      }),
+      "the tip is on screen",
+    );
+    await $(".fold").nth(which).click();
+    await folded.waitFor();
     await click("Add a beat to Reading the flashes in Which channel?");
     await p.keyboard.type("They argue about the route.");
     await saved();
+    // One beat can sit in two threads, and say what led to it.
+    await click("Because of…");
+    await choose("Eda turns");
+    await $(".det .why").getByText("Eda turns").waitFor();
+    await $(".cause.on").waitFor({ state: "attached" });
+    await $(".corner").getByRole("button", { name: "Thread" }).click();
+    await choose("Character arc");
+    await p.keyboard.type("Someone who waits");
+    await p.keyboard.press("Enter");
+    await click("Also part of…");
+    await choose("Someone who waits");
+    await $(".bt.join").waitFor();
+    assert.match(await $(".det .lead").innerText(), /with Someone who waits/);
+    await saved();
+    await p.screenshot({ path: "target/connected.png" });
+    {
+      const plans = (await story()).pages.filter((x) => x.kind === "Thread");
+      const beats = plans.flatMap((x) => x.parts);
+      const b = beats.find((x) => x.body === "They argue about the route.");
+      assert.equal(b.because.length, 1);
+      assert.equal(b.threads.length, 1);
+    }
     await fits("Threads");
     await p.screenshot({ path: "target/threads.png" });
     await tab("Storyboard");
@@ -2145,7 +2243,8 @@ async function stages() {
     p.locator(".pop button").filter({ hasText }).first().click();
   const press = (name) =>
     p.getByRole("button", { name, exact: true }).first().click();
-  const tile = (name) => p.locator(`.k[aria-label="${name}"]`);
+  const tileOf = (name) => `.k[aria-label="${name}"]`;
+  const tile = (name) => p.locator(tileOf(name));
   const gap = (name) =>
     p.getByRole("button", { name: "Write The harbour: " + name, exact: true });
   const shape = async () => {
@@ -2281,7 +2380,73 @@ async function stages() {
     await choose("Save for every Level");
     await tile("The harbour: Title card").waitFor();
     assert.ok((await shape()).includes("ring harbour opening"));
+
+    // Inside its folder a card goes by its stage alone. A folder inside an act is a
+    // block of its own, and a discovery is listed with its folder.
+    const { book: last, edition: now } = await read();
+    const extra = ["Bay one", "Bay two"].map((title, i) => ({
+      id: "bay" + i,
+      kind: "Level",
+      title,
+    }));
+    const put = (id, parent, stage, mode) => ({
+      id,
+      page: id,
+      parent,
+      stage,
+      mode,
+    });
+    await call("/api/arrange_storyboard", {
+      edition,
+      expected: now.head,
+      pages: [
+        { id: "bays", kind: "Sequence", title: "The bays" },
+        ...extra,
+        { id: "run0", kind: "Mission" },
+        { id: "run1", kind: "Mission" },
+        { id: "aside", kind: "Comic", title: "An aside" },
+        { id: "tin", kind: "Dossier", title: "A tin" },
+        {
+          id: "tide",
+          kind: "Thread",
+          title: "The tide",
+          parts: [{ kind: "beat", body: "It turns.", destination: "run1" }],
+        },
+      ],
+      order: [
+        ...last.order,
+        put("bays", ""),
+        put("bay0", "bays"),
+        put("run0", "bay0", "mission"),
+        put("bay1", "bays"),
+        put("run1", "bay1", "mission"),
+        put("aside", "bays"),
+        put("tin", "bay0", "journal", "unordered"),
+      ],
+    });
+    await board();
+    const bay = p.locator('.nest[aria-label="Bay one"]');
+    await bay.waitFor();
+    assert.equal(
+      await tile("Bay one: Mission").locator(".t").innerText(),
+      "Mission",
+    );
+    assert.equal(await bay.locator(".cards .k").count(), 2);
+    assert.equal(
+      await bay.locator(tileOf("Bay one: Journal: A tin")).count(),
+      1,
+    );
+    assert.equal(await p.locator(".nest " + tileOf("An aside")).count(), 0);
+    const listed = await p.locator(".rail .r").allInnerTexts();
+    assert.deepEqual(
+      listed.slice(listed.indexOf("Bay one")).map((x) => x.split("\n")[0]),
+      ["Bay one", "Mission", "A tin", "Bay two", "Mission", "An aside"],
+    );
     await p.screenshot({ path: "target/stages.png" });
+    // Threads heads its columns the same way.
+    await p.locator("header nav button").filter({ hasText: "Threads" }).click();
+    await p.locator(".over").getByText("Bay two").waitFor();
+    assert.equal(await p.locator(".col").filter({ hasText: "Bay" }).count(), 0);
     assert.deepEqual(errors, []);
     console.log("Stages in the workbench passed");
   } catch (e) {
@@ -2710,7 +2875,7 @@ async function capabilities() {
   const { manual } = await tool("read_manual");
   for (const name of manual.match(/`[a-z]+_[a-z_]+`/g))
     if (
-      !/folder_types|reference_version|use_when|only_if|part_id|page_id/.test(
+      !/folder_types|shared_from|reference_version|use_when|only_if|part_id|page_id/.test(
         name,
       )
     )

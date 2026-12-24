@@ -209,6 +209,7 @@ pub fn relabel(a: &mut Value, b: &Book, library: &mut Names, cards: &mut Names) 
                     swap(l, "speaker", &entries);
                 }
                 swap(x, "event", &made);
+                swap_all(x, "threads", &made);
                 swap(x, "destination", &places);
             }
         }
@@ -404,6 +405,20 @@ fn new_id(
     }
     names.name(title, kind, section, false)
 }
+/// read_plans lists a shared beat in each of its threads. Sending it back in another
+/// one would make a copy.
+fn shared_already(b: &Book, page: &str, beat: &str) -> Result<()> {
+    for p in b.pages.iter().filter(|p| p.threaded()) {
+        let here = |x: &&Part| x.id == beat && x.threads().iter().any(|t| t == page);
+        ensure!(
+            !p.parts.iter().any(|x| here(&x)),
+            "Beat {beat} is shared from {}. Leave it out of {page}, and edit it in {}.",
+            p.id,
+            p.id
+        );
+    }
+    Ok(())
+}
 fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
     let mut home: HashMap<String, String> = b
         .order
@@ -412,6 +427,7 @@ fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
         .collect();
     home.extend(items(a, "order").map(|o| (text(o, "id").into(), text(o, "page").into())));
     let mut parts: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut beats: HashMap<String, Vec<String>> = HashMap::new();
     for k in ["references", "pages", "page"] {
         for v in pages(a, k) {
             let page = text(v, "id").to_string();
@@ -426,6 +442,7 @@ fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
                 if old(names, &label) {
                     continue;
                 }
+                shared_already(b, &page, &label)?;
                 // The save explains a passage that cannot be read.
                 let Ok(part) = serde_json::from_value::<Part>(x.clone()) else {
                     continue;
@@ -433,6 +450,9 @@ fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
                 let id = names.part(&page, &part, &here);
                 here.insert(id.clone());
                 x["id"] = json!(id);
+                if text(x, "kind") == "beat" && !label.is_empty() {
+                    beats.entry(label.clone()).or_default().push(id.clone());
+                }
                 keep(parts.entry(page.clone()).or_default(), label, id.clone())?;
                 names.parts.entry(id).or_default().insert(page.clone());
             }
@@ -440,7 +460,24 @@ fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
     }
     for k in ["pages", "page"] {
         for v in pages(a, k) {
+            let own = parts.get(text(v, "id")).cloned().unwrap_or_default();
             for x in items(v, "parts") {
+                // A label means the beat beside it first, then one anywhere in the request.
+                for cause in items(x, "because") {
+                    let label = cause.as_str().unwrap_or_default();
+                    let found = own.get(label).or_else(|| match beats.get(label) {
+                        Some(list) if list.len() == 1 => list.first(),
+                        _ => None,
+                    });
+                    if let Some(id) = found {
+                        *cause = json!(id);
+                    } else {
+                        ensure!(
+                            !beats.contains_key(label),
+                            "Two new beats are both labelled {label}, so because cannot tell which is meant"
+                        );
+                    }
+                }
                 if let Some(map) = home.get(text(x, "destination")).and_then(|p| parts.get(p)) {
                     swap_all(x, "passages", map);
                 }

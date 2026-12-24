@@ -116,6 +116,21 @@ const Row = ({
     {note && <small>{note}</small>}
   </button>
 );
+// A story planned without causes lists every beat, so start with a few.
+function Some({ children }: { children: ReactNode[] }) {
+  const [all, set] = useState(false);
+  const few = all || children.length <= 10;
+  return (
+    <>
+      {few ? children : children.slice(0, 8)}
+      {!few && (
+        <button className="link" onClick={() => set(true)}>
+          Show all {children.length}
+        </button>
+      )}
+    </>
+  );
+}
 const spots = (list: Spot[]) =>
   list.map((x) => (
     <Row
@@ -209,6 +224,33 @@ export function Check() {
             run={() => go("Threads", { beat: b.beat })}
           />
         ))}
+      </Part>
+      <Part
+        title="Threads that never affect another"
+        n={data.separate_threads.length}
+      >
+        {data.separate_threads.map((t) => (
+          <Row
+            key={t.plan}
+            text={t.title}
+            run={() => go("Threads", { beat: t.beat })}
+          />
+        ))}
+      </Part>
+      <Part
+        title="Beats with no cause and no consequence"
+        n={data.loose_beats.length}
+      >
+        <Some>
+          {data.loose_beats.map((b) => (
+            <Row
+              key={b.beat}
+              text={b.text || "Untitled beat"}
+              note={b.title}
+              run={() => go("Threads", { beat: b.beat })}
+            />
+          ))}
+        </Some>
       </Part>
       <Part title="Questions" n={questions.length || undefined}>
         {!questions.length && (

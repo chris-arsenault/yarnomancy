@@ -936,6 +936,48 @@ fn people(book: &Book) -> Vec<Value> {
     out.sort_by_key(|(words, _)| std::cmp::Reverse(*words));
     out.into_iter().map(|(_, v)| v).collect()
 }
+/// Threads that share no beat with another plan and neither cause nor follow from one,
+/// and beats that nothing led to and that lead to nothing.
+fn connections(book: &Book) -> (Vec<Value>, Vec<Value>) {
+    let plans: Vec<_> = book
+        .pages
+        .iter()
+        .filter(|p| p.plan() && p.kind != "Experience")
+        .collect();
+    let caused: HashSet<&String> = plans
+        .iter()
+        .flat_map(|p| p.parts.iter().flat_map(|b| b.because()))
+        .collect();
+    let threads: Vec<_> = plans.iter().filter(|p| p.threaded()).collect();
+    let meets = |p: &Page| {
+        let own = book.beats(p);
+        let here = |id: &String| own.iter().any(|(_, b)| b.id == *id);
+        let shared = own
+            .iter()
+            .any(|(home, b)| home.id != p.id || !b.threads().is_empty());
+        let follows = own
+            .iter()
+            .any(|(_, b)| b.because().iter().any(|c| !here(c)));
+        shared
+            || follows
+            || plans
+                .iter()
+                .flat_map(|x| &x.parts)
+                .any(|b| !here(&b.id) && b.because().iter().any(here))
+    };
+    let separate = threads
+        .iter()
+        .filter(|p| threads.len() > 1 && !p.parts.is_empty() && !meets(p))
+        .map(|p| json!({"plan":p.id,"title":p.title,"beat":p.parts[0].id}))
+        .collect();
+    let loose = threads
+        .iter()
+        .flat_map(|p| p.parts.iter().map(move |b| (p, b)))
+        .filter(|(_, b)| b.because().is_empty() && !caused.contains(&b.id))
+        .map(|(p, b)| json!({"plan":p.id,"title":p.title,"beat":b.id,"text":b.body}))
+        .collect();
+    (separate, loose)
+}
 /// A factual report on the whole edition.
 pub fn check(book: &Book) -> Value {
     let routes = routes(book);
@@ -971,6 +1013,7 @@ pub fn check(book: &Book) -> Value {
         .filter(|(p, b)| p.kind != "Event" && b.destination().is_empty())
         .map(|(p, b)| json!({"plan":p.id,"title":p.title,"beat":b.id,"text":b.body}))
         .collect();
+    let (separate, loose) = connections(book);
     let length = |w: &Walk| {
         let n = w
             .shown
@@ -987,6 +1030,7 @@ pub fn check(book: &Book) -> Value {
     json!({"routes":{"played":routes.walks.len(),"every":routes.every,"shortest":shortest,"longest":longest},
         "choices":loose_choices(book),"never_reached":never,"rarely_reached":rarely,"empty":empty,
         "beats_without_a_scene":unwritten,
+        "separate_threads":separate,"loose_beats":loose,
         "integration":integration(book,&routes),"questions":question_report(book, &routes),"characters":people(book)})
 }
 /// The route with the most writing, for a reading that names none.
@@ -1173,6 +1217,70 @@ mod tests {
         assert_eq!(q["problems"][0]["problem"], "Raised and never answered.");
         assert_eq!(q["problems"][0]["example"], json!(["d=2"]));
         assert_eq!(q["answered"][0]["words"], json!(["it was her"]));
+    }
+    #[test]
+    fn threads_and_beats_that_touch_nothing_are_listed() {
+        let beat = |id: &str, more: Value| {
+            let mut b = json!({"id":id,"kind":"beat","body":id,"destination":"c0"});
+            b.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            b
+        };
+        let thread =
+            |id: &str, parts: Value| json!({"id":id,"kind":"Thread","title":id,"parts":parts});
+        let book = story(
+            json!([{"parts":[say("rain", "")]}]),
+            json!([
+                thread(
+                    "a",
+                    json!([
+                        beat("a1", json!({"threads":["b"]})),
+                        beat("a2", json!({"because":["a1"]}))
+                    ])
+                ),
+                thread("b", json!([])),
+                thread("c", json!([beat("c1", json!({"because":["a2"]}))])),
+                thread(
+                    "d",
+                    json!([
+                        beat("d1", json!({})),
+                        beat("d2", json!({"because":["d1"]})),
+                        beat("d3", json!({}))
+                    ])
+                ),
+            ]),
+        );
+        let ids = |v: &Value, k: &str| -> Vec<String> {
+            let list = v.as_array().unwrap().iter();
+            list.map(|x| s(x, k).to_string()).collect()
+        };
+        let r = check(&book);
+        assert_eq!(ids(&r["separate_threads"], "plan"), ["d"]);
+        assert_eq!(ids(&r["loose_beats"], "beat"), ["d3"]);
+        assert!(book.validate(&[]).is_ok());
+        let shared = book.beats(book.page("b").unwrap());
+        assert_eq!(shared[0].1.id, "a1");
+        // a1 and d1 open the threads that hold them.
+        let missing: Vec<_> = book.uncaused().iter().map(|x| x.1.id.clone()).collect();
+        assert_eq!(missing, ["d3"]);
+
+        let mut round = book.clone();
+        let a1 = json!({"id":"a1","kind":"beat","body":"","because":["c1"]});
+        round.pages[1].parts[0] = serde_json::from_value(a1).unwrap();
+        let said = round.validate(&[]).unwrap_err().to_string();
+        assert!(said.contains("in a circle: a1, c1, a2"), "{said}");
+
+        // Removing a thread leaves the beat another one shares.
+        let mut without = book.clone();
+        let gone = without.pages.remove(1);
+        assert_eq!(without.rehome(gone.parts, 9), ["b"]);
+        let again = book.page("a").unwrap().parts.clone();
+        assert!(without.rehome(vec![again[0].clone()], 9).is_empty());
+        let (changed, lost) = without.unlink(&[], 9);
+        assert_eq!((changed, lost.len()), (vec!["c".to_string()], 1));
+        assert!(without.validate(&[]).is_ok());
+        assert_eq!(without.page("b").unwrap().parts[0].id, "a1");
     }
     #[test]
     fn answers_that_change_nothing_are_listed() {

@@ -33,7 +33,7 @@ import {
 import { config, connect, signIn, signOut } from "./session";
 import { depth, children, type Page, type Place } from "./model";
 import { catalogQuery, client, editionQuery, POLL } from "./query";
-import { isFolder } from "./folders";
+import { isFolder, outline } from "./folders";
 import { store, useCatalog, useStudio } from "./store";
 import {
   cardName,
@@ -67,6 +67,7 @@ import {
   restore,
   scenes,
   setUi,
+  shortName,
   spoken,
   unfolded,
   uses,
@@ -535,7 +536,7 @@ function Rail() {
         o.id,
         o.id === u.place,
         <Icon kind={p.kind} />,
-        nameOf(p, book),
+        shortName(p, book),
         <>
           {o.mode && o.mode !== "ordered" && (
             <small>
@@ -560,7 +561,7 @@ function Rail() {
     };
     body = groupReveals(
       book,
-      book.order.filter((o) => !hidden.has(o.id)),
+      outline(book).filter((o) => !hidden.has(o.id)),
     ).map((x) => {
       if (!Array.isArray(x)) return line(x);
       const shown = unfolded(x, u.reveals);

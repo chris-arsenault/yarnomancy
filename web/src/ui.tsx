@@ -397,20 +397,25 @@ export function Tips() {
         if (!t.isConnected) return;
         el.textContent = t.getAttribute("data-tip");
         el.hidden = false;
-        const a = t.getBoundingClientRect(),
+        const box = t.getBoundingClientRect(),
           b = el.getBoundingClientRect();
+        // Something tall has its edges out of sight, so stay by the pointer.
+        const tall = box.height > 200;
+        const y = e instanceof MouseEvent ? e.clientY : Math.max(box.top, 0);
+        const top = tall ? y - 8 : box.top,
+          bottom = tall ? y + 16 : box.bottom;
         el.style.left =
           Math.max(
             4,
             Math.min(
-              a.left + a.width / 2 - b.width / 2,
+              box.left + box.width / 2 - b.width / 2,
               innerWidth - b.width - 4,
             ),
           ) + "px";
         el.style.top =
-          (a.bottom + b.height + 6 > innerHeight
-            ? a.top - b.height - 4
-            : a.bottom + 4) + "px";
+          (bottom + b.height + 6 > innerHeight
+            ? top - b.height - 4
+            : bottom + 4) + "px";
       }, 250);
     };
     document.addEventListener("mouseover", on);
