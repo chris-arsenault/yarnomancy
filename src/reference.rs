@@ -88,7 +88,7 @@ pub async fn canon(db: &mut Db, a: &Value, author: &str, publish: bool) -> Resul
     );
     let mut impacted = vec![];
     let products: Vec<(String, String, Vec<String>)> =
-        sqlx::query_as("SELECT id,title,context FROM product ORDER BY title,id")
+        sqlx::query_as("SELECT id,title,context||('world='||world) FROM product WHERE NOT removed ORDER BY title,id")
             .fetch_all(&mut *db)
             .await?;
     for (id, title, ctx) in products {

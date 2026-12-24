@@ -2,13 +2,38 @@ use super::*;
 const TOOLS: &[(&str, &str, &str)] = &[
     (
         "studio",
-        "Start here. Discover products, editions, headings, card and block types, character kinds and relationship vocabulary.",
+        "Start here. Discover worlds, the manuscripts in them and their editions, card headings, card and block types, character kinds and relationship vocabulary.",
         "",
     ),
     (
-        "start_product",
-        "Create a product with a Draft edition. Context is a list of key=value terms.",
-        "!title context",
+        "create_world",
+        "Create a world. Manuscripts take place in a world and share its knowledge.",
+        "!title",
+    ),
+    (
+        "update_world",
+        "Rename a world, or set removed true to delete it and false to restore it. Move or delete its manuscripts first.",
+        "!world title removed",
+    ),
+    (
+        "read_world",
+        "Read the knowledge that belongs to a world and list its manuscripts. Use world general for knowledge that applies everywhere.",
+        "!world",
+    ),
+    (
+        "start_manuscript",
+        "Start a manuscript in a world, with a Draft edition. Context is an optional list of key=value terms.",
+        "!title !world context",
+    ),
+    (
+        "update_manuscript",
+        "Rename a manuscript, move it to another world, or set removed true to delete it and false to restore it. Product is the manuscript ID.",
+        "!product title world removed",
+    ),
+    (
+        "read_guides",
+        "Call this before drafting or reviewing. Returns the writing guides the authors wrote for this work, in full: the manuscript's own first, then its world's, then general ones. Follow each guide whose use_when fits the task. Supply edition, or world alone.",
+        "edition world query",
     ),
     (
         "read_storyboard",
@@ -67,7 +92,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "read_library",
-        "Search global material or use an edition to scope results.",
+        "Search knowledge. Supply an edition to see only what applies to its manuscript, its world or everywhere.",
         "edition query at",
     ),
     (
@@ -98,7 +123,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "write_reference",
-        "Write a complete character or world entry. Use profile for aliases, character role and voice or historical era. Put biography or article in parts. Give scopes as alternative groups of space-separated key=value terms, product=ID or *. Keep ID and version on revisions. To delete an entry, send it back with removed true; false restores it. Lines that name a deleted entry keep the name.",
+        "Write a complete character or world entry. Use profile for aliases, character role and voice or historical era. Put biography or article in parts. Give scopes as alternative groups of space-separated key=value terms: product=ID for one manuscript, world=ID for every manuscript in a world, or * for everywhere. Prefer the narrowest that fits. Use kind Writing guide for advice that drafting and reviews should follow, with synopsis saying when to use it. Keep ID and version on revisions. To delete an entry, send it back with removed true; false restores it. Lines that name a deleted entry keep the name.",
         "!page",
     ),
     (

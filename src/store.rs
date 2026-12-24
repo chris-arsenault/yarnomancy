@@ -30,9 +30,12 @@ pub struct Edition {
     pub product: String,
     pub context: Vec<String>,
     pub title: String,
+    pub world: String,
+    pub world_title: String,
+    pub removed: bool,
 }
 pub async fn edition(db: &mut Db, id: &str) -> Result<Edition> {
-    query_as("SELECT e.*,p.title,p.context FROM edition e JOIN product p ON e.product=p.id WHERE e.id=$1").bind(id).fetch_optional(db).await?.context("Choose an existing edition")
+    query_as("SELECT e.*,p.title,p.context||('world='||p.world) AS context,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id WHERE e.id=$1").bind(id).fetch_optional(db).await?.context("Choose an existing edition")
 }
 pub async fn list(db: &mut Db, sql: &str, key: &str) -> Result<Vec<Value>> {
     Ok(query_scalar::<_, Json<Value>>(sql)
@@ -44,7 +47,7 @@ pub async fn list(db: &mut Db, sql: &str, key: &str) -> Result<Vec<Value>> {
         .collect())
 }
 pub async fn catalog(db: &mut Db) -> Result<Value> {
-    let editions:Vec<Edition>=query_as("SELECT e.*,p.title,p.context FROM edition e JOIN product p ON e.product=p.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
+    let editions:Vec<Edition>=query_as("SELECT e.*,p.title,p.context||('world='||p.world) AS context,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
     let kinds: Vec<String> = query_scalar("SELECT name FROM kind ORDER BY name")
         .fetch_all(&mut *db)
         .await?;
@@ -53,7 +56,7 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
             .fetch_all(&mut *db)
             .await?;
     Ok(
-        json!({"editions":editions,"kinds":kinds,"relations":relations,"cards":TYPES,"blocks":BLOCKS,"plans":PLANS}),
+        json!({"worlds":crate::world::list(db).await?,"editions":editions,"kinds":kinds,"relations":relations,"cards":TYPES,"blocks":BLOCKS,"plans":PLANS}),
     )
 }
 pub async fn pages(db: &mut Db, source: &str, revision: i64) -> Result<Vec<Page>> {
@@ -374,21 +377,26 @@ async fn arrange(db: &mut Db, b: &mut Book, wanted: Vec<Place>, seen: i64) -> Re
 }
 pub async fn create(db: &mut Db, a: &Value, author: &str, op: &str) -> Result<Value> {
     let id = uid();
-    let (product, name, basis, b) = if op == "start_product" {
+    let (product, name, basis, b) = if op == "start_manuscript" {
         let product = uid();
-        let ctx = strings(a, "context")?;
+        let world = required(a, "world")?;
+        crate::world::available(db, world).await?;
+        let mut ctx = strings(a, "context")?;
         ensure!(
             ctx.iter().all(|g| condition(g)
                 && g.split_whitespace().count() == 1
-                && !g.starts_with("product=")),
+                && !g.starts_with("product=")
+                && !g.starts_with("world=")),
             "Context terms must be key=value"
         );
-        query("INSERT INTO product VALUES($1,$2,$3)")
+        query("INSERT INTO product(id,title,context,world) VALUES($1,$2,$3,$4)")
             .bind(&product)
             .bind(required(a, "title")?)
             .bind(&ctx)
+            .bind(world)
             .execute(&mut *db)
             .await?;
+        ctx.push(format!("world={world}"));
         let mut b = Book {
             library: library(db).await?,
             ..Default::default()

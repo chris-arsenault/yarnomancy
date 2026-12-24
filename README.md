@@ -8,21 +8,28 @@ Install Rust with edition 2024 support, Node 24 with pnpm 10.29.3, Make and Dock
 
 This starts a passwordless PostgreSQL 16 instance on loopback port 55427 with a named Docker volume. The server binds to the private IPv4 address selected by the default route on Linux. Supply `BIND_ADDR` to choose a specific local address. The development server allows edits from anyone who can reach it, so use a trusted LAN. It creates the tables, serves the built app and stores local images in PostgreSQL. Stop the service with Ctrl+C and run `make stop` to stop PostgreSQL while retaining your drafts. For UI development, leave the service running and run `pnpm run dev` from `web` for Vite on port 26005. Use the same `BIND_ADDR` and `PORT` in both processes if overriding the API address.
 
-Start a story, or choose **The Last Light** to add an editable illustrated example. The example uses original artwork rendered locally. It exercises a dialogue scene, a comic page, a mission and a choice with two different follow-up passages.
+Name a world and the first manuscript that takes place in it, or choose **The Last Light** to add an editable illustrated example. The example uses original artwork rendered locally. It exercises a dialogue scene, a comic page, a mission and a choice with two different follow-up passages.
+
+## Worlds, manuscripts and versions
+
+The header has a selector for each. A manuscript takes place in one world, and a world can hold many manuscripts. Choose **No manuscript** to work on what the whole world shares, or **General** for what applies in every world. Each menu creates, renames, deletes and restores its own kind of thing.
+
+**Cast**, **Lore** and **Guides** show what applies to the selected manuscript: its own entries, its world's and general ones. The counts above the list narrow it to one of these. New characters start in the manuscript. New lore and guides start in the world. The control on each entry changes where it applies.
 
 ## Write and revise
 
 Writing saves as you type. The status bar shows whether everything is saved and what Undo will take back. Ctrl/Command+Z works across the whole studio. Ctrl/Command+K finds a scene, a line, a character or a place. Right-click a card, or use its menu, for everything that can be done to it.
 
-1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in the manuscript. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
-2. **Manuscript** is the whole story on one page. Click and type. Enter continues the conversation with the next speaker, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
+1. **Storyboard** shows every scene in story order, grouped by act. Drag cards to rearrange them. Double-click one to open it in Writing. **Show again later** places the same writing a second time, and edits appear in both places. Use the tabs above the board to arrange the same scenes for a particular audience or playthrough, screen by screen.
+2. **Writing** is the whole story on one page. Click and type. Enter continues the conversation with the next speaker, Tab changes an empty line between dialogue, action and heading, and Backspace joins lines. Click a name to change who speaks. Paste a script to turn it into lines. Start a pasted line with `@Name:` to add someone new to the cast. Prose keeps its formatting as Markdown.
 3. **Comic pages** are edited as pages. Drag the gaps between panels to resize them, drag speech into place, and type captions on the panel. Add a JPEG, PNG or WebP picture up to 3.5 MB and reframe it from the panel menu.
 4. **Missions** run from briefing through goals and play to an ending, with success and failure side by side. **Player choices** each name the scene they lead to.
-5. **Cast** and **World** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. The globe control sets which stories can use an entry. **Every story** shows what else will be shared first. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
+5. **Cast** and **Lore** hold characters, places, lore and their relationships. A character's lines are listed in story order and can be edited there. **What the audience learns** reveals a journal entry after a scene. **Everywhere** shows what else will be shared first. Deleting an entry leaves the lines that name it as they are. Restore it from **Deleted** at the end of the list.
 6. **Threads** lays each thread, character arc and event against the scenes. Click an empty cell to add a beat and drag a beat to another scene. The last column holds what the audience has not been shown.
 7. **Read** plays the story as the audience meets it, stopping at choices and mission endings. Titles, notes, synopses and art briefs stay hidden. Use a heading when the audience should see a title.
 8. **Comments** sit beside the line they are about. Comment on a line, a range, a scene, part of a picture, a character or a thread. The counts above the outline list open, ready to check and finished comments for the whole story.
-9. The story menu in the header holds versions. **See what changed** compares now with any earlier sitting. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
+9. **Guides** hold style rules, voice notes and review checklists. Write one or bring in a text or Markdown file. Agents call `read_guides` to get the ones that apply. The studio comes with none of its own.
+10. The version menu in the header holds earlier and alternate versions. **See what changed** compares now with any earlier sitting. **Try a different version** branches, and **Freeze a copy** keeps the order, writing, artwork and library as they are.
 
 When someone else, or an agent, changes the same story, their changes appear alongside yours. If you both changed the same line, the line shows both and asks which to keep. Unsaved writing is kept in the browser and restored when the story is next opened there.
 
@@ -38,6 +45,8 @@ Yarnomancy serves deterministic reading views and stores feedback. The chat clie
 | `read_story` | Events, arcs, threads, screens and linked writing |
 | `read_experience` | Audience passages through a placement or named experience screen, with speaker names, lettering, art IDs and crops |
 | `compare_exchange` | A passage range in an earlier revision and now, with adjacent writing |
+| `read_guides` | The writing guides that apply to a manuscript, in full |
+| `read_world` | Knowledge a whole world shares, and its manuscripts |
 | `review_canon` | Impact of sharing a scoped entry and its dependencies |
 | `read_edition` with `view=manuscript` | Ordered placements, writing and character names |
 | `read_edition` with `view=continuity` | The manuscript and scoped library |

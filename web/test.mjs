@@ -51,8 +51,9 @@ async function editorial() {
     edition,
     product,
     head: expected,
-  } = await tool("start_product", {
+  } = await tool("start_manuscript", {
     title: "Harbor",
+    world: (await tool("create_world", { title: "Harbor" })).world,
     context: ["genre=adventure", "place=coast"],
   });
   const reach = await tool("write_reference", {
@@ -388,7 +389,7 @@ async function ui() {
     await $(".sample").click();
     await $(".k").first().waitFor();
     assert.equal(await $(".k").count(), 6);
-    for (const v of ["Storyboard", "Manuscript", "Cast", "World", "Threads"]) {
+    for (const v of ["Storyboard", "Writing", "Cast", "Lore", "Threads"]) {
       await tab(v);
       await $("main .page, main .ct, main .th, main .bd").first().waitFor();
       await fits(v);
@@ -396,7 +397,7 @@ async function ui() {
     }
 
     // Writing saves itself, and one undo takes a run of typing back.
-    await tab("Manuscript");
+    await tab("Writing");
     const finn = scene("The keeper’s signal").getByRole("textbox", {
       name: "Finn says",
     });
@@ -563,7 +564,7 @@ async function ui() {
     await $(".k").first().waitFor();
 
     // What changed, then an earlier version
-    await $(".ed").click();
+    await $(".version").click();
     await choose("See what changed");
     await $("ins").first().waitFor();
     await p.screenshot({ path: "target/compare.png" });
@@ -584,7 +585,7 @@ async function ui() {
       JSON.stringify(await card("Above the rooftops")),
       /packed three myself/,
     );
-    await tab("World");
+    await tab("Lore");
     await outline("The linen signal");
     assert.equal(await field("Name").inputValue(), "The linen signal");
 
@@ -613,15 +614,15 @@ async function ui() {
     await scene("Above the rooftops").waitFor();
 
     // A frozen copy cannot be typed into.
-    await $(".ed").click();
+    await $(".version").click();
     await choose("Freeze a copy");
     await $(".pop input").fill("Table read");
     await p.keyboard.press("Enter");
     await $("footer").filter({ hasText: "read only" }).waitFor();
-    await tab("Manuscript");
+    await tab("Writing");
     assert.equal(await $(".page textarea:not([readonly])").count(), 0);
     assert.equal(await p.getByLabel("Add to this scene").count(), 0);
-    await $(".ed").click();
+    await $(".version").click();
     await choose("Draft");
     await $("footer").filter({ hasText: "Saved" }).waitFor();
 
@@ -636,12 +637,12 @@ async function ui() {
     p.setDefaultTimeout(6000);
     await p.goto(base);
     await $(".k").first().waitFor();
-    for (const v of ["Storyboard", "Manuscript", "Cast", "World", "Threads"]) {
+    for (const v of ["Storyboard", "Writing", "Cast", "Lore", "Threads"]) {
       await tab(v);
       await fits("Phone " + v);
       await p.screenshot({ path: `target/phone-${v.toLowerCase()}.png` });
     }
-    await tab("Manuscript");
+    await tab("Writing");
     await p.getByRole("button", { name: "Outline", exact: true }).tap();
     await p.screenshot({ path: "target/phone-outline.png" });
     await $(".rail button").filter({ hasText: "Six minutes" }).tap();
@@ -654,10 +655,10 @@ async function ui() {
     p = desk;
     await p.setViewportSize({ width: 1280, height: 720 });
 
-    // A new story, from nothing
-    await $(".ed").click();
-    await choose("New story");
-    await $(".pop .big").fill("New story");
+    // A new manuscript, from nothing
+    await $(".title").click();
+    await choose("New manuscript");
+    await $(".pop input").fill("New story");
     await click("Start");
     await p.locator(".blank").waitFor();
     await p.screenshot({ path: "target/empty.png" });
@@ -674,7 +675,7 @@ async function ui() {
     await p.keyboard.type("The second sentence.");
     await saved();
     await p.reload();
-    await tab("Manuscript");
+    await tab("Writing");
     await $(".page strong").first().waitFor();
     assert.match(await $(".page").innerText(), /second sentence/);
     await click("Next scene");
@@ -705,19 +706,106 @@ async function ui() {
     await p.keyboard.press("Enter");
     await field("Role").fill("Navigator");
     await saved();
-    await tab("World");
-    await click("Add to the world");
+    await tab("Lore");
+    await click("Add lore");
     await choose("Place");
     await $(".pop input").fill("Reach");
     await p.keyboard.press("Enter");
     await saved();
     assert.equal(await field("Name").inputValue(), "Reach");
-    await click("This story");
+    await click("All of Bellwater");
     await p.screenshot({ path: "target/share.png" });
-    await choose("Every story");
+    await choose("Everywhere");
     await $(".pop .go").click();
-    await p.getByRole("button", { name: "Every story", exact: true }).waitFor();
-    await fits("World");
+    await p.getByRole("button", { name: "Everywhere", exact: true }).waitFor();
+    await fits("Lore");
+
+    // The new manuscript shares Bellwater's lore, not the other one's cast.
+    await outline("Bellwater Sound");
+    await tab("Cast");
+    assert.equal(await $(".rail .r").filter({ hasText: "Eda" }).count(), 0);
+    await tab("Lore");
+    await $('.levels button[aria-label$="for every world"]').click();
+    assert.equal(await $(".rail").getByText("Bellwater Sound").count(), 0);
+    await outline("Reach");
+    await $('.levels button[aria-label$="for every world"]').click();
+
+    // Guides are the writer's own content, and agents receive them.
+    await tab("Guides");
+    await $(".blank").waitFor();
+    await p.screenshot({ path: "target/guides-empty.png" });
+    await $(".blank .go").click();
+    await $(".pop input").fill("Dialogue");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("Cut the greeting.");
+    await field("When to use it").fill("Reviewing dialogue");
+    await saved();
+    await fits("Guides");
+    await p.screenshot({ path: "target/guides.png" });
+    const written = (await tool("studio")).editions.find(
+      (e) => e.title === "New story",
+    );
+    const guides = await tool("read_guides", { edition: written.id });
+    assert.deepEqual(
+      guides.map((g) => [g.title, g.use_when, g.applies_to, g.text]),
+      [["Dialogue", "Reviewing dialogue", "world", "Cut the greeting."]],
+    );
+    await tab("Lore");
+    assert.equal(await $(".rail").getByText("Dialogue").count(), 0);
+    await outline("Reach");
+
+    // A world can be open by itself, and another world starts empty.
+    await $(".title").click();
+    await p.screenshot({ path: "target/manuscripts.png" });
+    await choose("No manuscript");
+    await $(".title.no").waitFor();
+    assert.deepEqual(await $("header nav button:visible").allInnerTexts(), [
+      "Cast",
+      "Lore",
+      "Guides",
+    ]);
+    await tab("Lore");
+    await outline("Bellwater Sound");
+    await field("When").fill("After the flood");
+    await saved();
+    await p.screenshot({ path: "target/world-only.png" });
+    await $(".where .world").click();
+    await p.screenshot({ path: "target/worlds.png" });
+    await choose("New world");
+    await $(".pop input").fill("Dry Land");
+    await p.keyboard.press("Enter");
+    await $(".where .world").filter({ hasText: "Dry Land" }).waitFor();
+    await tab("Lore");
+    await outline("Reach");
+    assert.equal(await $(".rail").getByText("Bellwater Sound").count(), 0);
+    await $(".where .world").click();
+    await choose("Delete Dry Land");
+    await $(".title").filter({ hasText: /\w/ }).waitFor();
+    await $(".where .world").filter({ hasText: "Bellwater" }).waitFor();
+    await $(".where .world").click();
+    await choose("Deleted worlds");
+    await choose("Dry Land");
+    await $(".where .world").filter({ hasText: "Dry Land" }).waitFor();
+    await $(".where .world").click();
+    await choose("General");
+    await $(".where .world").filter({ hasText: "General" }).waitFor();
+    await tab("Lore");
+    await outline("Reach");
+    await p.screenshot({ path: "target/general.png" });
+
+    // Returning to a world reopens what was last used there.
+    await $(".where .world").click();
+    await choose("Bellwater");
+    await $(".title").filter({ hasText: "New story" }).waitFor();
+    await $(".title").click();
+    await choose("Delete New story");
+    await $(".title.no").waitFor();
+    await $(".title").click();
+    await choose("Deleted manuscripts");
+    await choose("New story");
+    await $(".title").filter({ hasText: "New story" }).waitFor();
+    await tab("Lore");
+    await outline("Reach");
 
     // Deleting is a new version: undo, the Deleted list and old lines all work.
     await click("Delete Reach");
@@ -736,7 +824,7 @@ async function ui() {
     await p.screenshot({ path: "target/delete.png" });
     await $(".pop .go").click();
     await saved();
-    await tab("Manuscript");
+    await tab("Writing");
     assert.match(await scene("Words").innerText(), /Odo[^]*Where is the boat/);
     await tab("Cast");
     await outline("Deleted");
@@ -821,16 +909,106 @@ try {
   } else {
     await editorial();
     await composition();
+    await worlds();
   }
 } finally {
   if (browser) await browser.close();
   child.kill();
 }
 
+async function worlds() {
+  const world = async (title) => (await tool("create_world", { title })).world;
+  const [north, south] = [await world("North"), await world("South")];
+  const start = (title, w) => tool("start_manuscript", { title, world: w });
+  const [a, b, c] = [
+    await start("A", north),
+    await start("B", north),
+    await start("C", south),
+  ];
+  assert.match(
+    await tool("start_manuscript", { title: "X", world: "missing" }, true),
+    /world/,
+  );
+  const write = (title, scope, kind = "Lore") =>
+    tool("write_reference", {
+      page: {
+        kind,
+        title,
+        scopes: [scope],
+        synopsis: "Reviewing",
+        parts: [
+          { kind: "paragraph", body: "Advice from " + title },
+          { kind: "note", body: "private aside" },
+        ],
+      },
+    });
+  await write("A lore", "product=" + a.product);
+  await write("North lore", "world=" + north);
+  await write("South lore", "world=" + south);
+  for (const [title, scope] of [
+    ["General guide", "*"],
+    ["North guide", "world=" + north],
+    ["A guide", "product=" + a.product],
+    ["South guide", "world=" + south],
+  ])
+    await write(title, scope, "Writing guide");
+  const lore = async (edition) =>
+    (await tool("read_library", { edition, query: "lore" }))
+      .filter((x) => x.kind === "Lore")
+      .map((x) => x.title)
+      .sort();
+  assert.deepEqual(await lore(a.edition), ["A lore", "North lore"]);
+  assert.deepEqual(await lore(b.edition), ["North lore"]);
+  assert.deepEqual(await lore(c.edition), ["South lore"]);
+  const names = (list) => list.map((g) => g.title);
+  const guides = await tool("read_guides", { edition: a.edition });
+  assert.deepEqual(names(guides), ["A guide", "North guide", "General guide"]);
+  assert.equal(guides[0].text, "Advice from A guide");
+  assert.deepEqual(names(await tool("read_guides", { world: south })), [
+    "South guide",
+    "General guide",
+  ]);
+  assert.deepEqual(names(await tool("read_guides", { world: "general" })), [
+    "General guide",
+  ]);
+  await tool("read_guides", {}, true);
+  const read = await tool("read_world", { world: north });
+  assert.deepEqual(names(read.manuscripts), ["A", "B"]);
+  assert(!names(read.library).includes("A lore"));
+
+  // Freezing keeps the knowledge as it was. Moving changes what applies.
+  const frozen = await tool("freeze_milestone", {
+    edition: b.edition,
+    expected: b.head,
+    name: "Before the move",
+  });
+  await tool("update_manuscript", { product: b.product, world: south });
+  assert.deepEqual(await lore(b.edition), ["South lore"]);
+  assert.deepEqual(await lore(frozen.edition), ["North lore"]);
+
+  // A world is deleted once nothing takes place in it.
+  const gone = { world: north, removed: true };
+  assert.match(await tool("update_world", gone, true), /manuscripts/);
+  await tool("update_manuscript", { product: a.product, removed: true });
+  await tool("update_world", gone);
+  const back = { product: a.product, removed: false };
+  assert.match(await tool("update_manuscript", back, true), /Restore/);
+  await tool("update_world", { ...gone, removed: false });
+  await tool("update_manuscript", { ...back, title: "A again" });
+  const cat = await tool("studio");
+  const again = cat.editions.find((e) => e.id === a.edition);
+  assert.deepEqual([again.title, again.world], ["A again", north]);
+}
 async function composition() {
-  const draft = await tool("start_product", { title: "Pilot training" });
+  const draft = await tool("start_manuscript", {
+    title: "Pilot training",
+    world: (await tool("create_world", { title: "Docks" })).world,
+  });
   const { edition, product } = draft;
-  const other = await tool("start_product", { title: "Second product" });
+  const other = await tool("start_manuscript", {
+    title: "Second product",
+    world: (await tool("create_world", { title: "Elsewhere" })).world,
+  });
   const scopes = ["product=" + product];
   const location = await tool("write_reference", {
     page: { kind: "Place", title: "West Dock", scopes },

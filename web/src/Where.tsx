@@ -1,0 +1,557 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  BookX,
+  ChevronDown,
+  ChevronRight,
+  Diff,
+  GitBranch,
+  GitBranchPlus,
+  Globe,
+  Layers,
+  Lock,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { api, type Catalog, type Edition } from "./model";
+import { store, useStudio, worldKey } from "./store";
+import { Ask, Item, pop, shut } from "./ui";
+import { go } from "./studio";
+import { round } from "./Comments";
+
+const open = (id: string) => void store.open(id).catch(() => {});
+// One row per manuscript, preferring the edition people work in.
+export function manuscripts(cat: Catalog, world?: string, removed = false) {
+  return [
+    ...new Map(
+      cat.editions
+        .filter((e) => (!world || e.world === world) && e.removed === removed)
+        .sort((a, b) => Number(b.frozen) - Number(a.frozen))
+        .map((e) => [e.product, e]),
+    ).values(),
+  ].sort((a, b) => a.title.localeCompare(b.title));
+}
+// Return to the manuscript last used in a world.
+function enter(cat: Catalog, world: string) {
+  const last = localStorage.getItem("last/" + world);
+  const known =
+    last === worldKey(world) ||
+    cat.editions.some((e) => e.id === last && !e.removed && e.world === world);
+  open(known ? last! : manuscripts(cat, world)[0]?.id || worldKey(world));
+}
+async function change(op: string, args: Record<string, unknown>, said: string) {
+  try {
+    await store.call(op, args);
+    await store.catalog();
+    await store.refresh();
+    store.say(said);
+    return true;
+  } catch {
+    // The reason is shown in the status bar.
+    return false;
+  }
+}
+async function begin(world: string, title: string) {
+  try {
+    const made = await api<{ edition: string }>("start_manuscript", {
+      world,
+      title,
+    });
+    await store.open(made.edition);
+  } catch (x) {
+    store.fail(x);
+  }
+}
+async function createWorld(title: string) {
+  const made = await api<{ world: string }>("create_world", { title });
+  return made.world;
+}
+// The first screen: name a world and the manuscript that takes place in it.
+export function Begin() {
+  const [world, setWorld] = useState("");
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="card fresh"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        try {
+          await begin(await createWorld(world.trim()), title.trim());
+        } catch (x) {
+          store.fail(x);
+        }
+        setBusy(false);
+      }}
+    >
+      <input
+        className="big"
+        aria-label="World"
+        placeholder="World, such as Bellwater"
+        value={world}
+        onChange={(e) => setWorld(e.target.value)}
+      />
+      <input
+        className="big"
+        aria-label="Manuscript title"
+        placeholder="Manuscript that takes place there"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+      />
+      <button className="go" disabled={busy || !world.trim() || !title.trim()}>
+        Start
+      </button>
+    </form>
+  );
+}
+function useCatalog() {
+  // Agents can add worlds and manuscripts while this window is open.
+  useEffect(() => void store.catalog().catch((x) => store.fail(x)), []);
+  const { cat, state } = useStudio();
+  return { cat: cat!, e: state!.edition };
+}
+function WorldMenu({ at }: { at: Element }) {
+  const { cat, e } = useCatalog();
+  const worlds = cat.worlds.filter((w) => !w.removed);
+  const gone = cat.worlds.filter((w) => w.removed);
+  const inside = manuscripts(cat, e.world).length;
+  const general = e.world === "general";
+  return (
+    <>
+      <div className="list">
+        {worlds.map((w) => {
+          const n = manuscripts(cat, w.id).length;
+          return (
+            <Item
+              key={w.id}
+              icon={Globe}
+              on={w.id === e.world}
+              run={() => w.id !== e.world && enter(cat, w.id)}
+            >
+              {w.title}
+              <small>
+                {n
+                  ? n + (n === 1 ? " manuscript" : " manuscripts")
+                  : "No manuscripts"}
+              </small>
+            </Item>
+          );
+        })}
+      </div>
+      <Item icon={Layers} on={general} run={() => open(worldKey("general"))}>
+        General
+        <small>Applies in every world</small>
+      </Item>
+      <hr />
+      <Item
+        icon={Plus}
+        run={() =>
+          pop(
+            at,
+            "New world",
+            <Ask
+              label="World name"
+              go="Create"
+              done={(title) =>
+                void createWorld(title).then(
+                  (id) => open(worldKey(id)),
+                  (x) => store.fail(x),
+                )
+              }
+            />,
+          )
+        }
+      >
+        New world…
+      </Item>
+      {!general && (
+        <>
+          <Item
+            icon={Pencil}
+            run={() =>
+              pop(
+                at,
+                "Rename world",
+                <Ask
+                  label="World name"
+                  start={e.world_title}
+                  go="Rename"
+                  done={(title) =>
+                    void change(
+                      "update_world",
+                      { world: e.world, title },
+                      "Renamed the world " + title,
+                    )
+                  }
+                />,
+              )
+            }
+          >
+            Rename {e.world_title}…
+          </Item>
+          <Item
+            icon={Trash2}
+            bad
+            disabled={inside > 0}
+            run={async () => {
+              const done = await change(
+                "update_world",
+                { world: e.world, removed: true },
+                "",
+              );
+              if (!done) return;
+              await store.open().catch(() => {});
+              store.say(`Deleted ${e.world_title}. Restore it from this menu.`);
+            }}
+          >
+            Delete {e.world_title}
+            {inside > 0 && <small>Has manuscripts</small>}
+          </Item>
+        </>
+      )}
+      {gone.length > 0 && (
+        <Item
+          icon={Undo2}
+          run={() =>
+            pop(
+              at,
+              "Deleted worlds",
+              <>
+                <h4>Restore a world</h4>
+                {gone.map((w) => (
+                  <Item
+                    key={w.id}
+                    icon={Globe}
+                    run={async () => {
+                      if (
+                        await change(
+                          "update_world",
+                          { world: w.id, removed: false },
+                          "Restored " + w.title,
+                        )
+                      )
+                        open(worldKey(w.id));
+                    }}
+                  >
+                    {w.title}
+                  </Item>
+                ))}
+              </>,
+            )
+          }
+        >
+          Deleted worlds…
+        </Item>
+      )}
+    </>
+  );
+}
+function ManuscriptMenu({ at }: { at: Element }) {
+  const { cat, e } = useCatalog();
+  const here = manuscripts(cat, e.world);
+  const gone = manuscripts(cat, e.world, true);
+  const others = cat.worlds.filter((w) => !w.removed && w.id !== e.world);
+  return (
+    <>
+      <div className="list">
+        {here.map((x) => (
+          <Item
+            key={x.product}
+            icon={BookOpen}
+            on={x.product === e.product}
+            run={() => x.product !== e.product && open(x.id)}
+          >
+            {x.title}
+          </Item>
+        ))}
+      </div>
+      <Item
+        icon={Globe}
+        on={!e.product}
+        run={() => e.product && open(worldKey(e.world))}
+      >
+        No manuscript
+        <small>What all of {e.world_title} shares</small>
+      </Item>
+      <hr />
+      <Item
+        icon={Plus}
+        run={() =>
+          pop(
+            at,
+            "New manuscript",
+            <Ask
+              label="Manuscript title"
+              go="Start"
+              done={(title) => void begin(e.world, title)}
+            />,
+          )
+        }
+      >
+        New manuscript…
+      </Item>
+      {e.product && (
+        <>
+          <Item
+            icon={Pencil}
+            run={() =>
+              pop(
+                at,
+                "Rename manuscript",
+                <Ask
+                  label="Manuscript title"
+                  start={e.title}
+                  go="Rename"
+                  done={(title) =>
+                    void change(
+                      "update_manuscript",
+                      { product: e.product, title },
+                      "Renamed the manuscript " + title,
+                    )
+                  }
+                />,
+              )
+            }
+          >
+            Rename…
+          </Item>
+          {others.length > 0 && (
+            <Item
+              icon={ArrowRight}
+              run={() =>
+                pop(
+                  at,
+                  "Move to another world",
+                  <>
+                    <h4>Move {e.title} to</h4>
+                    <div className="list">
+                      {others.map((w) => (
+                        <Item
+                          key={w.id}
+                          icon={Globe}
+                          run={() =>
+                            void change(
+                              "update_manuscript",
+                              { product: e.product, world: w.id },
+                              "Moved to " + w.title,
+                            )
+                          }
+                        >
+                          {w.title}
+                        </Item>
+                      ))}
+                    </div>
+                  </>,
+                )
+              }
+            >
+              Move to another world…
+            </Item>
+          )}
+          <Item
+            icon={Trash2}
+            bad
+            run={async () => {
+              const done = await change(
+                "update_manuscript",
+                { product: e.product, removed: true },
+                "",
+              );
+              if (!done) return;
+              await store.open(worldKey(e.world)).catch(() => {});
+              store.say(`Deleted ${e.title}. Restore it from this menu.`);
+            }}
+          >
+            Delete {e.title}
+          </Item>
+        </>
+      )}
+      {gone.length > 0 && (
+        <Item
+          icon={Undo2}
+          run={() =>
+            pop(
+              at,
+              "Deleted manuscripts",
+              <>
+                <h4>Restore a manuscript</h4>
+                {gone.map((x) => (
+                  <Item
+                    key={x.product}
+                    icon={BookX}
+                    run={async () => {
+                      if (
+                        await change(
+                          "update_manuscript",
+                          { product: x.product, removed: false },
+                          "Restored " + x.title,
+                        )
+                      )
+                        open(x.id);
+                    }}
+                  >
+                    {x.title}
+                  </Item>
+                ))}
+              </>,
+            )
+          }
+        >
+          Deleted manuscripts…
+        </Item>
+      )}
+    </>
+  );
+}
+function VersionMenu({ at }: { at: Element }) {
+  const { cat, e } = useCatalog();
+  const create = (op: string, name: string) =>
+    void store.call<{ edition: string }>(op, { name }).then(
+      (x) => store.open(x.edition),
+      () => {},
+    );
+  return (
+    <>
+      <div className="list">
+        {cat.editions
+          .filter((x: Edition) => x.product === e.product)
+          .map((x) => (
+            <Item
+              key={x.id}
+              icon={x.frozen ? Lock : GitBranch}
+              on={x.id === e.id}
+              run={() => open(x.id)}
+            >
+              {x.name}
+              {x.frozen && <small>Frozen</small>}
+            </Item>
+          ))}
+      </div>
+      <hr />
+      <Item icon={Diff} run={() => go("Compare", { since: 0 })}>
+        See what changed
+      </Item>
+      <Item
+        icon={GitBranchPlus}
+        run={() =>
+          pop(
+            at,
+            "New version",
+            <Ask
+              label="Version name"
+              go="Start"
+              done={(v) => create("branch_edition", v)}
+            />,
+          )
+        }
+      >
+        Try a different version…
+      </Item>
+      <Item
+        icon={Lock}
+        run={() =>
+          pop(
+            at,
+            "Freeze",
+            <Ask
+              label="Name, such as First reading"
+              go="Freeze"
+              done={(v) => create("freeze_milestone", v)}
+            />,
+          )
+        }
+      >
+        Freeze a copy…
+      </Item>
+      <Item
+        icon={MessageSquare}
+        run={() =>
+          pop(
+            at,
+            "Review round",
+            <Ask
+              label="Review round"
+              start={round()}
+              go="Set"
+              done={(v) => {
+                localStorage.setItem("round", v);
+                store.say("New comments go to " + v);
+                shut();
+              }}
+            />,
+          )
+        }
+      >
+        Review round: {round()}
+      </Item>
+    </>
+  );
+}
+// World, then the manuscript in it, then the version of that manuscript.
+export function Where() {
+  const e = useStudio().state!.edition;
+  const general = e.world === "general";
+  return (
+    <div className="where">
+      <button
+        className="ed world"
+        aria-label={"World: " + e.world_title}
+        data-tip="World"
+        onClick={(x) =>
+          pop(x.currentTarget, "World", <WorldMenu at={x.currentTarget} />)
+        }
+      >
+        {general ? <Layers aria-hidden /> : <Globe aria-hidden />}
+        <span>{e.world_title}</span>
+        <ChevronDown aria-hidden />
+      </button>
+      {!general && (
+        <>
+          <ChevronRight className="sep" aria-hidden />
+          <button
+            className={"ed title" + (e.product ? "" : " no")}
+            aria-label={"Manuscript: " + (e.title || "none")}
+            data-tip="Manuscript"
+            onClick={(x) =>
+              pop(
+                x.currentTarget,
+                "Manuscript",
+                <ManuscriptMenu at={x.currentTarget} />,
+              )
+            }
+          >
+            <span>{e.title || "No manuscript"}</span>
+            <ChevronDown aria-hidden />
+          </button>
+        </>
+      )}
+      {e.product && (
+        <>
+          <ChevronRight className="sep" aria-hidden />
+          <button
+            className="ed version"
+            aria-label={"Version: " + e.name}
+            data-tip="Version"
+            onClick={(x) =>
+              pop(
+                x.currentTarget,
+                "Version",
+                <VersionMenu at={x.currentTarget} />,
+              )
+            }
+          >
+            {e.frozen ? <Lock aria-hidden /> : <GitBranch aria-hidden />}
+            <span>{e.name}</span>
+            <ChevronDown aria-hidden />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

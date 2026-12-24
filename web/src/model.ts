@@ -48,8 +48,13 @@ export type Edition = {
   context: string[];
   name: string;
   frozen: boolean;
+  world: string;
+  world_title: string;
+  removed: boolean;
 };
+export type World = { id: string; title: string; removed: boolean };
 export type Catalog = {
+  worlds: World[];
   editions: Edition[];
   cards: string[];
   blocks: string[];
@@ -115,6 +120,7 @@ export const block = (kind: string, body = ""): Block => ({
   crop: [],
   refs: [],
 });
+export const GUIDE = "Writing guide";
 export const page = (kind: string, title = ""): Page => ({
   id: id(),
   kind,

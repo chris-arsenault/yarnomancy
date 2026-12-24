@@ -9,6 +9,7 @@ import {
   type Page,
   type Place,
   type State,
+  type World,
 } from "./model";
 
 // One undoable step. Pages missing from `before` were created by the step.
@@ -19,6 +20,7 @@ type Step = {
   before: Map<string, Page | undefined>;
   after: Map<string, Page | undefined>;
   order?: { before: Place[]; after: Place[] };
+  library: Set<string>;
 };
 export type Change = {
   pages?: Page[];
@@ -159,6 +161,44 @@ function clean(p: Page): Page {
   };
 }
 
+// A world can be open without a manuscript. It behaves like an edition that has
+// knowledge but no scenes, under the ID "world/ID".
+export const worldKey = (id: string) => "world/" + id;
+async function load(id: string): Promise<State> {
+  if (!id.startsWith(worldKey("")))
+    return api<State>("read_edition", { edition: id });
+  const world = id.slice(worldKey("").length);
+  const found = await api<{ world: World; library: Page[] }>("read_world", {
+    world,
+  });
+  return {
+    edition: {
+      id,
+      head: 0,
+      product: "",
+      title: "",
+      name: "",
+      context: [],
+      frozen: false,
+      removed: false,
+      world,
+      world_title: found.world.title,
+    },
+    book: { order: [], pages: [], library: found.library },
+    at: 0,
+    findings: [],
+  };
+}
+export function whereToOpen(cat: Catalog, key?: string | null): string {
+  const live = cat.editions.filter((e) => !e.removed);
+  const worlds = [
+    "general",
+    ...cat.worlds.flatMap((w) => (w.removed ? [] : w.id)),
+  ];
+  if (key && live.some((e) => e.id === key)) return key;
+  if (key && worlds.some((w) => worldKey(w) === key)) return key;
+  return live[0]?.id || (worlds[1] ? worldKey(worlds[1]) : "");
+}
 export class Store {
   private snap: Snap = {
     loading: true,
@@ -181,6 +221,9 @@ export class Store {
   private stash = 0;
   private active?: Promise<void>;
   private epoch = 0;
+  // Entries moved out of this world or manuscript leave the library, but undo
+  // can still bring them back.
+  private saved = new Map<string, number>();
 
   subscribe = (f: () => void) => {
     this.subs.add(f);
@@ -237,11 +280,12 @@ export class Store {
     try {
       const cat = await api<Catalog>("studio");
       const key = id || localStorage.getItem("edition");
-      const e = cat.editions.find((x) => x.id === key) || cat.editions[0];
-      const state = e
-        ? await api<State>("read_edition", { edition: e.id })
-        : undefined;
-      if (e) localStorage.setItem("edition", e.id);
+      const at = whereToOpen(cat, key);
+      const state = at ? await load(at) : undefined;
+      if (state) {
+        localStorage.setItem("edition", at);
+        localStorage.setItem("last/" + state.edition.world, at);
+      }
       this.epoch++;
       this.server = state;
       this.past = [];
@@ -266,7 +310,14 @@ export class Store {
     const join = !!key && last?.key === key && now - last.time < 1200;
     const step: Step = join
       ? last
-      : { label, key, time: now, before: new Map(), after: new Map() };
+      : {
+          label,
+          key,
+          time: now,
+          before: new Map(),
+          after: new Map(),
+          library: new Set(),
+        };
     step.time = now;
     const lib = change.library || [];
     let pages = change.pages || [];
@@ -292,6 +343,7 @@ export class Store {
           all.find((x) => x.id === p.id),
         );
       step.after.set(p.id, p);
+      if (lib.includes(p)) step.library.add(p.id);
       this.touched.add(p.id);
       this.dropped.delete(p.id);
     }
@@ -393,7 +445,7 @@ export class Store {
       // Reverse only this step, keeping whatever an agent changed since.
       const value =
         !now || !was || now === was ? want : mergePage(was, want, now);
-      if (s.book.library.some((p) => p.id === id)) library.push(value);
+      if (step.library.has(id)) library.push(value);
       else pages.push(value);
     });
     from.pop();
@@ -508,11 +560,12 @@ export class Store {
     const edition = server.edition.id;
     const stamp = (p: Page) => ({
       ...clean(p),
-      version: this.known(p.id)?.version || 0,
+      version: this.known(p.id)?.version || this.saved.get(p.id) || 0,
     });
     const settle = (sent: Page, version: number) => {
       const now = this.page(sent.id);
       if (now === sent) this.touched.delete(sent.id);
+      this.saved.set(sent.id, version);
       const saved = { ...sent, version };
       const put = (list: Page[]) =>
         list.some((p) => p.id === sent.id)
@@ -607,10 +660,7 @@ export class Store {
     };
   }
   private async pull() {
-    const fresh = await api<State>("read_edition", {
-      edition: this.server!.edition.id,
-    });
-    this.absorb(fresh);
+    this.absorb(await load(this.server!.edition.id));
   }
   private absorb(fresh: State) {
     const was = this.server!,
@@ -669,15 +719,16 @@ export class Store {
   async refresh() {
     if (this.active || !this.server) return;
     const epoch = this.epoch;
-    const fresh = await api<State>("read_edition", {
-      edition: this.server.edition.id,
-    }).catch(() => undefined);
+    const fresh = await load(this.server.edition.id).catch(() => undefined);
     if (!fresh || epoch !== this.epoch || this.active || !this.server) return;
     if (this.server.edition.id !== fresh.edition.id) return;
     const v = this.server;
     const stamp = (s: State) =>
       JSON.stringify([
         s.edition.frozen,
+        s.edition.title,
+        s.edition.world_title,
+        s.edition.world,
         s.findings,
         s.book.order,
         [...s.book.pages, ...s.book.library]

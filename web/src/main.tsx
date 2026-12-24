@@ -8,11 +8,11 @@ import {
   CircleDot,
   Circle,
   Copy,
-  Diff,
-  GitBranchPlus,
   Globe,
+  Landmark,
+  Layers,
   LayoutGrid,
-  Lock,
+  Link2,
   LogOut,
   Menu,
   MessageSquare,
@@ -20,17 +20,18 @@ import {
   Play,
   Plus,
   Redo2,
+  ScrollText,
   Search,
   Undo2,
   UserRound,
   Users,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { config, connect, signIn, signOut } from "./session";
-import { api, depth, children, type Page, type Place } from "./model";
+import { depth, children, type Page, type Place } from "./model";
 import { store, useStudio } from "./store";
 import {
-  Ask,
   cardName,
   Glyph,
   Icon,
@@ -45,8 +46,13 @@ import {
   Face,
   getUi,
   go,
+  isShelf,
   jump,
+  type Level,
+  levelOf,
   live,
+  onShelf,
+  shelfOf,
   openEntry,
   openFinding,
   restore,
@@ -65,201 +71,24 @@ import { addEntry, Entry } from "./Entry";
 import { Threads } from "./Threads";
 import { Read } from "./Read";
 import { Compare } from "./Compare";
-import { round, StateIcon } from "./Comments";
+import { StateIcon } from "./Comments";
+import { addGuide, Guide } from "./Guide";
+import { Begin, Where } from "./Where";
 import "@fontsource-variable/source-sans-3";
 import "@fontsource-variable/source-serif-4";
 import "./style.css";
 
-const views = [
-  ["Storyboard", LayoutGrid],
-  ["Manuscript", BookOpen],
-  ["Cast", Users],
-  ["World", Globe],
-  ["Threads", Network],
-] as const;
+// The view, what its tab says, and whether it needs a manuscript.
+const views: [View, string, LucideIcon, boolean][] = [
+  ["Storyboard", "Storyboard", LayoutGrid, true],
+  ["Manuscript", "Writing", BookOpen, true],
+  ["Cast", "Cast", Users, false],
+  ["World", "Lore", Landmark, false],
+  ["Threads", "Threads", Network, true],
+  ["Guides", "Guides", ScrollText, false],
+];
+const title = (v: View) => views.find((x) => x[0] === v)?.[1] || v;
 
-function NewStory({ done }: { done?: () => void }) {
-  const { cat } = useStudio();
-  const [title, setTitle] = useState("");
-  const [terms, setTerms] = useState<string[]>([]);
-  const [setting, setSetting] = useState("");
-  const [busy, setBusy] = useState(false);
-  const known = [...new Set(cat?.editions.flatMap((e) => e.context))].sort();
-  return (
-    <form
-      className="card fresh"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!title.trim() || busy) return;
-        setBusy(true);
-        const slug = setting
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "");
-        try {
-          const made = await api<{ edition: string }>("start_product", {
-            title: title.trim(),
-            context: [...terms, ...(slug ? ["setting=" + slug] : [])],
-          });
-          await store.open(made.edition);
-          done?.();
-        } catch (x) {
-          store.fail(x);
-        }
-        setBusy(false);
-      }}
-    >
-      <input
-        data-first
-        className="big"
-        aria-label="Story title"
-        placeholder="Story title"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-      {known.length > 0 && (
-        <fieldset>
-          <legend>Share cast and world with stories that have</legend>
-          {known.map((t) => (
-            <button
-              type="button"
-              key={t}
-              className="chip"
-              aria-pressed={terms.includes(t)}
-              onClick={() =>
-                setTerms(
-                  terms.includes(t)
-                    ? terms.filter((x) => x !== t)
-                    : [...terms, t],
-                )
-              }
-            >
-              {t.replace("=", " ")}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      <input
-        aria-label="Shared setting"
-        placeholder="Shared setting, if it has one"
-        value={setting}
-        onChange={(e) => setSetting(e.target.value)}
-      />
-      <button className="go" disabled={busy || !title.trim()}>
-        Start
-      </button>
-    </form>
-  );
-}
-function EditionMenu({ at }: { at: Element }) {
-  const { cat, state } = useStudio();
-  const e = state!.edition;
-  const mine = cat!.editions.filter((x) => x.product === e.product);
-  const others = [
-    ...new Map(
-      cat!.editions
-        .filter((x) => x.product !== e.product)
-        .sort((a, b) => Number(b.frozen) - Number(a.frozen))
-        .map((x) => [x.product, x]),
-    ).values(),
-  ].sort((a, b) => a.title.localeCompare(b.title));
-  const create = (op: string, name: string) =>
-    void store.call<{ edition: string }>(op, { name }).then(
-      (x) => store.open(x.edition),
-      () => {},
-    );
-  return (
-    <>
-      <h4>{e.title}</h4>
-      {mine.map((x) => (
-        <Item
-          key={x.id}
-          icon={x.frozen ? Lock : undefined}
-          on={x.id === e.id}
-          run={() => void store.open(x.id).catch(() => {})}
-        >
-          {x.name}
-          {x.frozen && <small>Frozen</small>}
-        </Item>
-      ))}
-      <hr />
-      <Item icon={Diff} run={() => go("Compare", { since: 0 })}>
-        See what changed
-      </Item>
-      <Item
-        icon={GitBranchPlus}
-        run={() =>
-          pop(
-            at,
-            "New version",
-            <Ask
-              label="Version name"
-              go="Start"
-              done={(v) => create("branch_edition", v)}
-            />,
-          )
-        }
-      >
-        Try a different version…
-      </Item>
-      <Item
-        icon={Lock}
-        run={() =>
-          pop(
-            at,
-            "Freeze",
-            <Ask
-              label="Name, such as First reading"
-              go="Freeze"
-              done={(v) => create("freeze_milestone", v)}
-            />,
-          )
-        }
-      >
-        Freeze a copy…
-      </Item>
-      <Item
-        icon={MessageSquare}
-        run={() =>
-          pop(
-            at,
-            "Review round",
-            <Ask
-              label="Review round"
-              start={round()}
-              go="Set"
-              done={(v) => {
-                localStorage.setItem("round", v);
-                store.say("New comments go to " + v);
-              }}
-            />,
-          )
-        }
-      >
-        Review round: {round()}
-      </Item>
-      <hr />
-      <div className="list">
-        {others.map((x) => (
-          <Item
-            key={x.product}
-            icon={BookOpen}
-            run={() => void store.open(x.id).catch(() => {})}
-          >
-            {x.title}
-          </Item>
-        ))}
-      </div>
-      <Item
-        icon={Plus}
-        run={() => pop(at, "New story", <NewStory done={() => shut()} />)}
-      >
-        New story…
-      </Item>
-    </>
-  );
-}
 function Account() {
   const [name, setName] = useState(localStorage.getItem("author") || "");
   const url = (config?.apiBaseUrl || location.origin) + "/mcp";
@@ -484,6 +313,36 @@ function Rail() {
       {note}
     </button>
   );
+  // Which entries belong to this manuscript, to its world, or everywhere.
+  const shelf = isShelf(u.view) && !u.filter ? u.view : undefined;
+  const levels: [Level, string, LucideIcon][] = [
+    ...(edition.product
+      ? [
+          ["manuscript", "only in " + edition.title, BookOpen] as [
+            Level,
+            string,
+            LucideIcon,
+          ],
+        ]
+      : []),
+    ["world", "shared by all of " + edition.world_title, Globe],
+    ["general", "for every world", Layers],
+  ];
+  const mark = (p: Page) => {
+    const level = levelOf(p);
+    if (u.level || level === "manuscript" || edition.world === "general")
+      return null;
+    const [, tip, I] = levels.find((x) => x[0] === level) || [
+      "",
+      "Used here, but belongs elsewhere",
+      Link2,
+    ];
+    return (
+      <em className="lv" data-tip={tip[0].toUpperCase() + tip.slice(1)}>
+        <I aria-hidden />
+      </em>
+    );
+  };
   let body: ReactNode;
   if (u.filter) {
     const list = findings.filter((f) => is[u.filter as "open"](f.status));
@@ -535,9 +394,7 @@ function Rail() {
       </p>
     );
   } else if (u.view === "Cast") {
-    const cast = book.library
-      .filter((p) => p.kind === "Character" && !p.removed)
-      .sort((a, b) => a.title.localeCompare(b.title));
+    const cast = onShelf(book, "Cast");
     const now = book.library.some((p) => p.id === u.cast)
       ? u.cast
       : cast[0]?.id;
@@ -549,14 +406,15 @@ function Rail() {
         p.id === now,
         <Face p={p} tone={tones[p.id]} />,
         p.title,
-        n > 0 && <b className="n">{n}</b>,
+        <>
+          {mark(p)}
+          {n > 0 && <b className="n">{n}</b>}
+        </>,
         () => openEntry(p.id),
       );
     });
   } else if (u.view === "World") {
-    const all = book.library
-      .filter((p) => p.kind !== "Character" && !p.removed)
-      .sort((a, b) => a.title.localeCompare(b.title));
+    const all = onShelf(book, "World");
     const story = scenes(book);
     const kinds = [...new Set(all.map((p) => p.kind))].sort();
     const first = all[0]?.id;
@@ -585,14 +443,17 @@ function Rail() {
                 p.id === now,
                 <Icon kind={k} />,
                 p.title,
-                n > 0 && (
-                  <b
-                    className="n"
-                    data-tip={"In " + n + (n === 1 ? " scene" : " scenes")}
-                  >
-                    {n}
-                  </b>
-                ),
+                <>
+                  {mark(p)}
+                  {n > 0 && (
+                    <b
+                      className="n"
+                      data-tip={"In " + n + (n === 1 ? " scene" : " scenes")}
+                    >
+                      {n}
+                    </b>
+                  )}
+                </>,
                 () => openEntry(p.id),
                 undefined,
                 1,
@@ -600,6 +461,21 @@ function Rail() {
             })}
       </div>
     ));
+  } else if (u.view === "Guides") {
+    const all = onShelf(book, "Guides");
+    const now = book.library.some((p) => p.id === u.guide)
+      ? u.guide
+      : all[0]?.id;
+    body = all.map((p) =>
+      row(
+        p.id,
+        p.id === now,
+        <ScrollText aria-hidden />,
+        p.title,
+        mark(p),
+        () => openEntry(p.id),
+      ),
+    );
   } else {
     const hidden = new Set(
       fold.flatMap((x) =>
@@ -670,25 +546,64 @@ function Rail() {
         );
       });
   }
-  const person = u.view === "Cast";
-  const gone =
-    u.filter || (!person && u.view !== "World")
-      ? []
-      : book.library
-          .filter((p) => p.removed && (p.kind === "Character") === person)
-          .sort((a, b) => a.title.localeCompare(b.title));
+  const gone = !shelf
+    ? []
+    : book.library
+        .filter((p) => p.removed && shelfOf(p) === shelf)
+        .sort((a, b) => a.title.localeCompare(b.title));
   return (
     <aside className={"rail" + (u.drawer ? " open" : "")} aria-label="Outline">
-      <div className="railTop">
-        {filter || <span className="sp" />}
-        {!readOnly && (person || u.view === "World") && (
-          <Glyph
-            icon={Plus}
-            tip={person ? "Add a character" : "Add to the world"}
-            run={(el) => addEntry(el, person)}
-          />
-        )}
-      </div>
+      {(filter || !shelf) && (
+        <div className="railTop">{filter || <span className="sp" />}</div>
+      )}
+      {shelf && (
+        <div className="railTop">
+          {edition.world === "general" ? (
+            <span className="sp" />
+          ) : (
+            <div
+              className="chips levels"
+              role="group"
+              aria-label="Show knowledge"
+            >
+              {levels.map(([level, tip, I]) => {
+                const n = onShelf(book, shelf, level).length;
+                return (
+                  <button
+                    key={level}
+                    aria-pressed={u.level === level}
+                    aria-label={n + " " + tip}
+                    data-tip={n + " " + tip}
+                    onClick={() =>
+                      setUi({ level: u.level === level ? "" : level })
+                    }
+                  >
+                    <I aria-hidden />
+                    {n}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!readOnly && shelf && (
+            <Glyph
+              icon={Plus}
+              tip={
+                {
+                  Cast: "Add a character",
+                  World: "Add lore",
+                  Guides: "Add a guide",
+                }[shelf]
+              }
+              run={(el) =>
+                shelf === "Guides"
+                  ? addGuide(el)
+                  : addEntry(el, shelf === "Cast")
+              }
+            />
+          )}
+        </div>
+      )}
       <nav aria-label="Contents">
         {body}
         {gone.length > 0 && (
@@ -710,7 +625,7 @@ function Rail() {
               gone.map((p) =>
                 row(
                   p.id,
-                  p.id === (person ? u.cast : u.world),
+                  [u.cast, u.world, u.guide].includes(p.id),
                   <Icon kind={p.kind} />,
                   p.title,
                   null,
@@ -842,46 +757,35 @@ function Studio() {
           <img src="/ahara-a.svg" width="20" height="18" alt="Ahara" />
           Yarnomancy
         </a>
-        <button
-          className="ed"
-          onClick={(ev) =>
-            pop(
-              ev.currentTarget,
-              "Story and version",
-              <EditionMenu at={ev.currentTarget} />,
-            )
-          }
-        >
-          <span>{e.title}</span>
-          <i>{e.name}</i>
-          {e.frozen && <Lock aria-label="Frozen" />}
-          <ChevronDown aria-hidden />
-        </button>
+        <Where />
         <nav aria-label="Views">
-          {views.map(([v, I]) => (
+          {views.map(([v, name, I, needs]) => (
             <button
+              hidden={needs && !e.product}
               key={v}
               aria-current={u.view === v ? "page" : undefined}
               onClick={() =>
                 v === "Manuscript" && u.place && u.view !== "Manuscript"
                   ? jumpBack()
-                  : go(v as View)
+                  : go(v)
               }
             >
               <I aria-hidden />
-              {v}
+              {name}
             </button>
           ))}
         </nav>
         <Glyph icon={Search} tip="Find anything  Ctrl K" run={find} />
-        <Glyph
-          icon={Play}
-          tip="Read as the audience"
-          className={u.view === "Read" ? "lit" : ""}
-          run={() =>
-            u.view === "Read" ? go(u.back) : go("Read", { read: u.plan })
-          }
-        />
+        {e.product && (
+          <Glyph
+            icon={Play}
+            tip="Read as the audience"
+            className={u.view === "Read" ? "lit" : ""}
+            run={() =>
+              u.view === "Read" ? go(u.back) : go("Read", { read: u.plan })
+            }
+          />
+        )}
         <Glyph
           icon={UserRound}
           tip="You and your agents"
@@ -894,7 +798,7 @@ function Studio() {
       )}
       <main
         className={full ? "full " + u.view.toLowerCase() : ""}
-        aria-label={u.view}
+        aria-label={title(u.view)}
       >
         {u.view === "Storyboard" ? (
           <Board />
@@ -902,6 +806,8 @@ function Studio() {
           <Manuscript />
         ) : u.view === "Cast" || u.view === "World" ? (
           <Entry key={u.view} person={u.view === "Cast"} />
+        ) : u.view === "Guides" ? (
+          <Guide />
         ) : u.view === "Threads" ? (
           <Threads />
         ) : u.view === "Read" ? (
@@ -973,7 +879,7 @@ function App() {
       ) : cat ? (
         <div className="welcome">
           <h1>Yarnomancy</h1>
-          <NewStory />
+          <Begin />
           <button
             className="sample"
             disabled={busy}
@@ -995,7 +901,7 @@ function App() {
             />
             <span>
               <b>The Last Light</b>
-              {busy ? "Opening…" : "Look around a sample story"}
+              {busy ? "Opening…" : "Look around a sample"}
             </span>
           </button>
           {error && <p role="alert">{error}</p>}
@@ -1003,7 +909,7 @@ function App() {
       ) : (
         <div className="welcome">
           {loading ? (
-            <p>Opening your stories…</p>
+            <p>Opening your worlds…</p>
           ) : (
             <>
               <p role="alert">{error}</p>

@@ -172,16 +172,21 @@ export async function example() {
       ),
     ),
   );
+  const { world } = await api<{ world: string }>("create_world", {
+    title: "Bellwater",
+  });
   const { edition, head, product } = await api<{
     edition: string;
     head: number;
     product: string;
-  }>("start_product", {
+  }>("start_manuscript", {
     title: "The Last Light",
-    context: ["setting=bellwater", "medium=game"],
+    world,
   });
   const reference = async (p: Page) => {
-    p.scopes = ["product=" + product];
+    p.scopes = [
+      p.kind === "Character" ? "product=" + product : "world=" + world,
+    ];
     await api("write_reference", { page: p });
     return p.id;
   };

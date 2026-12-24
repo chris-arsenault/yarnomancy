@@ -4,6 +4,7 @@ mod reference;
 mod review;
 mod store;
 mod tools;
+mod world;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
@@ -87,6 +88,8 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
             | "review_canon"
             | "read_edition"
             | "read_library"
+            | "read_world"
+            | "read_guides"
             | "read_character"
             | "read_world_entry"
             | "read_journal"
@@ -221,6 +224,9 @@ async fn main() -> Result<()> {
         sqlx::raw_sql(include_str!("../db/migrations/003_removed.sql"))
             .execute(&mut *tx)
             .await?;
+        sqlx::raw_sql(include_str!("../db/migrations/004_worlds.sql"))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         pool
     };
@@ -274,10 +280,24 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+async fn find_entries(db: &mut Db, a: &Value) -> Result<Vec<Page>> {
+    let mut items = if s(a, "edition").is_empty() {
+        library(db).await?
+    } else {
+        let e = edition(db, s(a, "edition")).await?;
+        book(db, &e, num(a, "at")).await?.library
+    };
+    let q = s(a, "query").to_lowercase();
+    items.retain(|x| !x.removed && json!(x).to_string().to_lowercase().contains(&q));
+    Ok(items)
+}
 async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Value> {
     Ok(match name {
         "studio" => catalog(db).await?,
-        "start_product" | "branch_edition" | "freeze_milestone" => {
+        "create_world" | "update_world" | "update_manuscript" | "read_world" | "read_guides" => {
+            world::run(db, name, a).await?
+        }
+        "start_manuscript" | "branch_edition" | "freeze_milestone" => {
             create(db, a, author, name).await?
         }
         "review_canon" | "promote_reference" => {
@@ -289,22 +309,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
             ensure!(rev > 0, "Supply reference_version");
             json!(pages(db,"SELECT id AS page,version FROM page WHERE version=$1 AND id IN (SELECT page FROM library)",rev).await?.into_iter().find(|p|p.id==s(a,"id")).context("Unknown reference revision")?)
         }
-        "read_library" => {
-            let items = if s(a, "edition").is_empty() {
-                library(db).await?
-            } else {
-                let e = edition(db, s(a, "edition")).await?;
-                book(db, &e, num(a, "at")).await?.library
-            };
-            let q = s(a, "query").to_lowercase();
-            json!(
-                items
-                    .iter()
-                    .filter(|x| !x.removed)
-                    .filter(|x| json!(x).to_string().to_lowercase().contains(&q))
-                    .collect::<Vec<_>>()
-            )
-        }
+        "read_library" => json!(find_entries(db, a).await?),
         "define_kind" => {
             query("INSERT INTO kind VALUES($1)")
                 .bind(required(a, "name")?)
@@ -386,8 +391,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .library
                 .iter()
                 .filter(|x| {
-                    page.references().any(|r| r == x.id)
-                        || (x.kind == "Writing guide" && !x.removed)
+                    page.references().any(|r| r == x.id) || (x.kind == world::GUIDE && !x.removed)
                 })
                 .collect::<Vec<_>>();
             let comments = review::findings(db, e)

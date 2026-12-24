@@ -210,6 +210,33 @@ header .g.lit {
   color: #a7a3ad;
   max-width: 140px;
 }
+.where {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.where .sep {
+  width: 12px;
+  height: 12px;
+  color: #77717f;
+}
+.where .ed {
+  color: #c9c4cf;
+}
+.where .title {
+  color: #fff;
+  font-weight: 600;
+}
+.where .no {
+  color: #a7a3ad;
+  font-weight: 400;
+}
+.where .ed span {
+  max-width: 150px;
+}
+.where .version span {
+  max-width: 96px;
+}
 .ed svg {
   width: 14px;
   height: 14px;
@@ -330,6 +357,17 @@ header nav button[aria-current="page"] {
 .n.o {
   color: var(--warn);
   font-weight: 650;
+}
+.levels {
+  height: 28px;
+  align-items: center;
+}
+.rail .levels svg {
+  color: inherit !important;
+}
+.lv svg {
+  width: 12px !important;
+  height: 12px !important;
 }
 .rail .note {
   display: flex;
@@ -1434,6 +1472,16 @@ div.hh[tabindex]:hover,
   margin-top: var(--s1);
   gap: 0;
 }
+.guide {
+  max-width: 720px;
+}
+.guide h1 {
+  font: 600 24px/1.2 var(--serif);
+}
+.guide .tools {
+  border-bottom: 1px solid var(--rule);
+  margin: var(--s1) 0 var(--s3);
+}
 .strip {
   display: flex;
   gap: 2px;
@@ -2269,6 +2317,14 @@ legend {
   }
   .brand,
   .ed i {
+    display: none;
+  }
+  .where {
+    margin-right: auto;
+  }
+  .where .world span,
+  .where .version span,
+  .where .sep {
     display: none;
   }
   .ed {

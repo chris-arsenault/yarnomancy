@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   block,
+  GUIDE,
   source,
   tokens,
   type Block,
@@ -630,6 +631,9 @@ export const Passage = memo(function Passage({
     if (!/\n\s*\n/.test(text.trim()) && !/^@[^:\n]+:/.test(text.trim())) return;
     e.preventDefault();
     e.stopPropagation();
+    // Advice often looks like a script ("Note: ..."), so keep it as written.
+    if (p.kind === GUIDE)
+      return set([b.body.trim(), text.trim()].filter(Boolean).join("\n\n"));
     const { parts, made } = parseScript(text, p.kind === "Prose" || isEntry(p));
     const page = store.page(p.id)!;
     const i = page.parts.findIndex((x) => x.id === b.id);

@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { Eye, GitBranch, UserRoundPlus } from "lucide-react";
 import {
+  GUIDE,
   block,
   children,
   id,
@@ -26,6 +27,7 @@ export type View =
   | "Cast"
   | "World"
   | "Threads"
+  | "Guides"
   | "Read"
   | "Compare";
 export type Draft = {
@@ -41,6 +43,8 @@ type Ui = {
   place: string;
   cast: string;
   world: string;
+  guide: string;
+  level: "" | Level;
   beat: string;
   plan: string;
   read: string;
@@ -56,6 +60,8 @@ let ui: Ui = {
   place: "",
   cast: "",
   world: "",
+  guide: "",
+  level: "",
   beat: "",
   plan: "",
   read: "",
@@ -78,6 +84,7 @@ export function setUi(change: Partial<Ui>) {
         place: ui.place,
         cast: ui.cast,
         world: ui.world,
+        guide: ui.guide,
       }),
     );
   subs.forEach((f) => f());
@@ -99,10 +106,13 @@ export function restore(edition: string) {
   }
   scrolls.clear();
   setUi({
-    view: "Storyboard",
+    // Without a manuscript there is only knowledge to show.
+    view: store.get().state?.edition.product ? "Storyboard" : "World",
     place: "",
     cast: "",
     world: "",
+    guide: "",
+    level: "",
     beat: "",
     plan: "",
     read: "",
@@ -142,8 +152,48 @@ export function jump(place: string, part = "", comment = "") {
 export function openEntry(entry: string) {
   const p = store.page(entry);
   if (!p) return;
-  if (p.kind === "Character") go("Cast", { cast: entry });
-  else go("World", { world: entry });
+  const shelf = shelfOf(p);
+  // Show it even if the list was narrowed to another level.
+  const level = ui.level && ui.level !== levelOf(p) ? "" : ui.level;
+  if (shelf === "Cast") go("Cast", { cast: entry, level });
+  else if (shelf === "Guides") go("Guides", { guide: entry, level });
+  else go("World", { world: entry, level });
+}
+
+/* Knowledge: who and what a manuscript can draw on */
+export type Shelf = "Cast" | "World" | "Guides";
+export const isShelf = (v: View): v is Shelf =>
+  ["Cast", "World", "Guides"].includes(v);
+export const shelfOf = (p: Page): Shelf =>
+  p.kind === "Character" ? "Cast" : p.kind === GUIDE ? "Guides" : "World";
+export type Level = "manuscript" | "world" | "general";
+// Entries can also arrive because something here refers to them.
+export function levelOf(p: Page): Level | "linked" {
+  const e = store.get().state!.edition;
+  if (p.scopes.includes("*")) return "general";
+  if (e.product && p.scopes.includes("product=" + e.product))
+    return "manuscript";
+  if (p.scopes.includes("world=" + e.world)) return "world";
+  return "linked";
+}
+export const onShelf = (b: Book, shelf: Shelf, level = ui.level) =>
+  b.library
+    .filter(
+      (p) =>
+        !p.removed && shelfOf(p) === shelf && (!level || levelOf(p) === level),
+    )
+    .sort((a, c) => a.title.localeCompare(c.title));
+// Cast belongs to the manuscript and the rest to its world, unless the list is
+// narrowed to one level. A new entry should appear in the list it was added to.
+export function homeFor(kind: string): string {
+  const e = store.get().state!.edition;
+  const level =
+    (isShelf(ui.view) && ui.level) ||
+    (kind === "Character" ? "manuscript" : "world");
+  if (e.world === "general" || level === "general") return "*";
+  return level === "manuscript" && e.product
+    ? "product=" + e.product
+    : "world=" + e.world;
 }
 export function openFinding(f: Finding) {
   const b = store.book;
@@ -211,7 +261,7 @@ export const people = (b: Book) =>
     .sort((a, c) => a.title.localeCompare(c.title));
 export function newEntry(kind: string, title: string) {
   const p = page(kind, title);
-  p.scopes = ["product=" + store.get().state!.edition.product];
+  p.scopes = [homeFor(kind)];
   p.parts = [block("paragraph")];
   return p;
 }

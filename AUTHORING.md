@@ -1,6 +1,26 @@
 # Writing over MCP
 
-Connect to the studio's `/mcp` endpoint. Call `studio` to list the products, editions, library vocabulary, card kinds and passage types. Use the IDs returned by your studio in place of the placeholders below.
+Connect to the studio's `/mcp` endpoint. Call `studio` to list the worlds, manuscripts, editions, library vocabulary, card kinds and passage types. Use the IDs returned by your studio in place of the placeholders below.
+
+## Choose the world and manuscript
+
+A manuscript takes place in one world, and a world can hold many manuscripts. Each edition from `studio` names its `world` and its manuscript as `product`. Use `create_world` and `start_manuscript` for new work.
+
+Every library entry says where it applies in `scopes`:
+
+| Scope | Applies to |
+| --- | --- |
+| `product=PRODUCT_ID` | One manuscript |
+| `world=WORLD_ID` | Every manuscript in a world |
+| `*` | Every world |
+
+Reading with an `edition` returns only what applies to it, plus anything it refers to. Use `read_world` for what a whole world shares.
+
+## Follow the writing guides
+
+Before drafting or reviewing, call `read_guides` with the edition. It returns the guides the authors wrote for this work in full, with the manuscript's own first, then its world's, then general ones. `use_when` says which tasks a guide is for. When two disagree, follow the narrower one. A review comment that relies on a guide should name it.
+
+To add a guide, use `write_reference` with kind `Writing guide`, the task it is for in `synopsis` and the advice in `parts`.
 
 ## Prepare the scene
 
@@ -56,7 +76,7 @@ Create named objects with `write_reference`. A character’s page ID survives ch
       "aliases": "Captain Vale",
       "voice": "Gives orders as questions."
     },
-    "scopes": ["setting=bellwater"],
+    "scopes": ["world=WORLD_ID"],
     "parts": [{"kind":"paragraph","body":"Her first crossing was in the laundry boat."}],
     "links": [{"verb":"lives in","target":"bellwater","detail":"Above the old quay"}]
   }
@@ -103,4 +123,4 @@ For comics, set panel `span` in sixths of the page width and `height` from 1 to 
 
 Use `compare_exchange` with `edition`, `page_id`, `part_id`, optional `through` and the earlier edition revision in `at`. The response includes the selected range in both versions, the cast and neighboring passages. Replace the complete page in one `write_card` call when revising several lines together.
 
-Create product inventions with `scopes` set to `["product=PRODUCT_ID"]`. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. The studio lets a human review related records and share the reviewed versions together.
+Set `scopes` to `["product=PRODUCT_ID"]` for inventions that belong to one manuscript. A new adaptation may link to the original with `inspired by`. Before recommending it for shared canon, inspect `review_canon` with the entry ID. The studio lets a human review related records and share the reviewed versions together.

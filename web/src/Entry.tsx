@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import {
+  Layers,
+  type LucideIcon,
   ArrowRight,
   BookOpen,
   Copy,
@@ -12,7 +14,7 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { api, block, page, type Page } from "./model";
+import { api, block, page, type Page, GUIDE } from "./model";
 import { store, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
 import { Plain } from "./Text";
@@ -31,7 +33,13 @@ import {
   uses,
   useTones,
   useUi,
+  homeFor,
+  levelOf,
+  onShelf,
+  shelfOf,
+  type Shelf,
 } from "./studio";
+import { manuscripts } from "./Where";
 import { Passage, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
 
@@ -40,18 +48,24 @@ export function addEntry(at: Element, person: boolean) {
     return pop(
       at,
       "New character",
-      <Ask
-        label="Character’s name"
-        go="Add"
-        done={(title) => create("Character", title)}
-      />,
+      <>
+        <Ask
+          label="Character’s name"
+          go="Add"
+          done={(title) => create("Character", title)}
+        />
+        <hr />
+        <Item icon={Globe} run={() => void borrow(at, "Cast")}>
+          From another world or manuscript…
+        </Item>
+      </>,
     );
   const kinds = store
     .get()
-    .cat!.kinds.filter((k) => k !== "Character" && k !== "World");
+    .cat!.kinds.filter((k) => !["Character", "World", GUIDE].includes(k));
   pop(
     at,
-    "Add to the world",
+    "Add lore",
     <>
       <div className="list">
         {kinds.map((k) => (
@@ -103,8 +117,8 @@ export function addEntry(at: Element, person: boolean) {
       >
         Another kind…
       </Item>
-      <Item icon={Globe} run={() => void borrow(at)}>
-        From another story…
+      <Item icon={Globe} run={() => void borrow(at, "World")}>
+        From another world or manuscript…
       </Item>
     </>,
   );
@@ -117,16 +131,29 @@ function create(kind: string, title: string) {
 const restoreEntry = (p: Page) =>
   store.patch(p.id, (x) => ({ ...x, removed: false }), "Restored " + p.title);
 // Say what else a delete touches. When nothing else is involved, just do it.
-function removeEntry(at: Element, p: Page) {
+export function removeEntry(at: Element, p: Page) {
   const story = scenes(store.book);
   const lines = story.reduce((n, s) => n + spoken(s.card, p.id), 0);
   const used = story.filter((s) => uses(s.card, p.id)).length;
-  const shared = !p.scopes.every(
-    (g) => g === "product=" + store.get().state!.edition.product,
+  const { cat, state } = store.get();
+  const e = state!.edition;
+  const level = levelOf(p);
+  const others = manuscripts(cat!, e.world).some(
+    (x) => x.product !== e.product,
   );
+  const shared =
+    level === "general"
+      ? "It also disappears from every other world."
+      : level === "world" && others
+        ? "It also disappears from the other manuscripts in " +
+          e.world_title +
+          "."
+        : level === "linked"
+          ? "It also disappears from where it belongs: " + scopeWord(p) + "."
+          : "";
   const drop = () => {
     store.patch(p.id, (x) => ({ ...x, removed: true }), "Deleted " + p.title);
-    setUi(p.kind === "Character" ? { cast: "" } : { world: "" });
+    setUi({ cast: "", world: "", guide: "" });
   };
   if (!used && !lines && !shared) return drop();
   pop(
@@ -135,8 +162,8 @@ function removeEntry(at: Element, p: Page) {
     <div className="card">
       {lines > 0 ? (
         <p>
-          {lines === 1 ? "1 line stays" : lines + " lines stay"} in the story,
-          still under this name.
+          {lines === 1 ? "1 line stays" : lines + " lines stay"} in the
+          manuscript, still under this name.
         </p>
       ) : (
         used > 0 && (
@@ -146,9 +173,7 @@ function removeEntry(at: Element, p: Page) {
           </p>
         )
       )}
-      {shared && (
-        <p>It also disappears from the other stories that share it.</p>
-      )}
+      {shared && <p>{shared}</p>}
       <button
         className="go bad"
         data-first
@@ -162,28 +187,29 @@ function removeEntry(at: Element, p: Page) {
     </div>,
   );
 }
-async function borrow(at: Element) {
+export async function borrow(at: Element, shelf: Shelf) {
   const all = await api<Page[]>("read_library").catch((x) => {
     store.fail(x);
     return [];
   });
   const mine = store.book.library;
-  const product = store.get().state!.edition.product;
   pop(
     at,
-    "From another story",
+    "From another world or manuscript",
     <Pick
       label="Find an entry"
-      items={all.filter((p) => !mine.some((x) => x.id === p.id))}
+      items={all.filter(
+        (p) => shelfOf(p) === shelf && !mine.some((x) => x.id === p.id),
+      )}
       text={(p) => p.title}
       row={(p) => ({
         mark: <Icon kind={p.kind} />,
-        note: p.synopsis.slice(0, 60),
+        note: scopeWord(p),
       })}
       choose={async (p) => {
         try {
           await api("write_reference", {
-            page: { ...p, scopes: [...p.scopes, "product=" + product] },
+            page: { ...p, scopes: [...p.scopes, homeFor(p.kind)] },
           });
           await store.refresh();
           openEntry(p.id);
@@ -201,7 +227,7 @@ type Report = {
   similar: Page[];
   versions: number[];
 };
-// Sharing with every story also shares whatever the entry links to, so say so.
+// Making an entry general also shares whatever the entry links to, so say so.
 function Share({ p }: { p: Page }) {
   const [report, setReport] = useState<Report>();
   useEffect(() => {
@@ -215,12 +241,10 @@ function Share({ p }: { p: Page }) {
   return (
     <div className="card">
       <p>
-        {p.title} becomes available in{" "}
-        {[
-          ...(report?.products.map((x) => x.title) || []),
-          "every future story",
-        ].join(", ")}
-        . Frozen versions stay as they are.
+        {p.title} will apply to{" "}
+        {[...(report?.products.map((x) => x.title) || []), ""].join(", ")}
+        and every future manuscript in any world. Frozen versions stay as they
+        are.
       </p>
       {!!report?.dependencies.length && (
         <p>
@@ -246,69 +270,110 @@ function Share({ p }: { p: Page }) {
               versions: report!.versions,
             });
             await store.refresh();
-            store.say("Shared with every story");
+            store.say("Now applies everywhere");
             shut();
           } catch {
             // The reason is shown in the status bar.
           }
         }}
       >
-        Share {n === 1 ? "it" : n + " entries"} with every story
+        Use {n === 1 ? "it" : "all " + n} everywhere
       </button>
     </div>
   );
 }
 function scopeWord(p: Page) {
-  const e = store.get().state!.edition;
-  if (p.scopes.includes("*")) return "Every story";
-  return p.scopes
-    .map((g) =>
-      g
-        .split(/\s+/)
-        .map((t) => {
-          if (t === "product=" + e.product) return "This story";
-          const [k, v] = t.split("=");
-          if (k === "product")
-            return (
-              store.get().cat?.editions.find((x) => x.product === v)?.title ||
-              "Another story"
-            );
-          return "Stories with " + k + " " + v;
-        })
-        .join(" and "),
-    )
-    .join(", ");
+  const { cat, state } = store.get();
+  const name = (t: string) => {
+    const [k, v] = t.split("=");
+    if (k === "product") {
+      const e = cat!.editions.find((x) => x.product === v);
+      return "Only " + (e?.title || "another manuscript");
+    }
+    if (k === "world")
+      return (
+        "All of " +
+        (cat!.worlds.find((x) => x.id === v)?.title ||
+          (v === state!.edition.world && state!.edition.world_title) ||
+          "another world")
+      );
+    return "Where " + k + " is " + v;
+  };
+  if (p.scopes.includes("*")) return "Everywhere";
+  return p.scopes.map((g) => g.split(/\s+/).map(name).join(", ")).join(" and ");
 }
 function scopeMenu(at: Element, p: Page) {
-  const e = store.get().state!.edition;
-  const only = "product=" + e.product;
-  const set = (scopes: string[]) =>
-    store.patch(p.id, (x) => ({ ...x, scopes }), "Changed where it can appear");
+  const { cat, state } = store.get();
+  const e = state!.edition;
+  const set = (scope: string) =>
+    store.patch(
+      p.id,
+      (x) => ({ ...x, scopes: [scope] }),
+      "Changed where " + p.title + " applies",
+    );
+  const row = (scope: string, title: string, icon: LucideIcon) => (
+    <Item
+      key={scope}
+      icon={icon}
+      on={p.scopes.length === 1 && p.scopes[0] === scope}
+      run={() => set(scope)}
+    >
+      {title}
+    </Item>
+  );
   const all = p.scopes.includes("*");
+  const general = e.world === "general";
   pop(
     at,
-    "Where this can appear",
+    "Where this applies",
     <>
-      <h4>Where {p.title} can appear</h4>
+      <h4>Where {p.title} applies</h4>
+      <div className="list">
+        {manuscripts(cat!, e.world)
+          .filter((x) => !e.product || x.product === e.product)
+          .map((x) => row("product=" + x.product, "Only " + x.title, BookOpen))}
+        {(general
+          ? cat!.worlds.filter((w) => !w.removed)
+          : [{ id: e.world, title: e.world_title }]
+        ).map((w) => row("world=" + w.id, "All of " + w.title, Globe))}
+      </div>
       <Item
-        on={p.scopes.length === 1 && p.scopes[0] === only}
-        run={() => set([only])}
-      >
-        This story
-      </Item>
-      {e.context.map((t) => (
-        <Item key={t} on={p.scopes.includes(t)} run={() => set([t])}>
-          Stories with {t.replace("=", " ")}
-        </Item>
-      ))}
-      <Item
-        icon={Globe}
+        icon={Layers}
         on={all}
-        run={() => !all && pop(at, "Share with every story", <Share p={p} />)}
+        run={() => !all && pop(at, "Use everywhere", <Share p={p} />)}
       >
-        Every story{all ? "" : "…"}
+        Everywhere{all ? "" : "…"}
       </Item>
     </>,
+  );
+}
+export function Scope({ p, readOnly }: { p: Page; readOnly: boolean }) {
+  const level = levelOf(p);
+  const I =
+    level === "general" ? Layers : level === "manuscript" ? BookOpen : Globe;
+  return (
+    <button
+      className="quiet"
+      disabled={readOnly}
+      onClick={(e) => scopeMenu(e.currentTarget, p)}
+      data-tip="Where this applies"
+    >
+      <I aria-hidden />
+      {scopeWord(p)}
+    </button>
+  );
+}
+export function Deleted({ p, lines = 0 }: { p: Page; lines?: number }) {
+  const frozen = useStudio().state!.edition.frozen;
+  if (!p.removed) return null;
+  return (
+    <div className="clash" role="status">
+      <span>
+        {p.title} was deleted.
+        {lines > 0 && " The lines below keep this name."}
+      </span>
+      {!frozen && <button onClick={() => restoreEntry(p)}>Restore</button>}
+    </div>
   );
 }
 function relate(at: Element, p: Page, old?: { verb: string; target: string }) {
@@ -509,20 +574,17 @@ export function Entry({ person }: { person: boolean }) {
   const { library } = book;
   const tones = useTones(library);
   const [query, setQuery] = useState("");
-  const all = library
-    .filter((p) => (p.kind === "Character") === person && !p.removed)
-    .sort((a, b) => a.title.localeCompare(b.title));
+  const shelf = person ? "Cast" : "World";
+  const all = onShelf(book, shelf);
   const id = person ? u.cast : u.world;
   // A deleted entry can still be opened from a line that names it.
-  const p =
-    library.find((x) => x.id === id && (x.kind === "Character") === person) ||
-    all[0];
+  const p = library.find((x) => x.id === id && shelfOf(x) === shelf) || all[0];
   const readOnly = edition.frozen || !!p?.removed;
   useEffect(() => setQuery(""), [p?.id]);
   if (!p)
     return (
       <div className="blank">
-        <h2>{person ? "Who’s in this story?" : "What’s out there?"}</h2>
+        <h2>{person ? "Who’s in this?" : "What’s out there?"}</h2>
         <p>
           {person
             ? "Add someone here, or name a new speaker while you write."
@@ -533,7 +595,7 @@ export function Entry({ person }: { person: boolean }) {
             className="go"
             onClick={(e) => addEntry(e.currentTarget, person)}
           >
-            {person ? "Add a character" : "Add to the world"}
+            {person ? "Add a character" : "Add lore"}
           </button>
         )}
       </div>
@@ -604,17 +666,7 @@ export function Entry({ person }: { person: boolean }) {
     });
   return (
     <div className="ct">
-      {p.removed && (
-        <div className="clash" role="status">
-          <span>
-            {p.title} was deleted.
-            {lines.length > 0 && " The lines below keep this name."}
-          </span>
-          {!edition.frozen && (
-            <button onClick={() => restoreEntry(p)}>Restore</button>
-          )}
-        </div>
-      )}
+      <Deleted p={p} lines={lines.length} />
       <div className="id">
         <Portrait
           asset={p.cover}
@@ -705,15 +757,7 @@ export function Entry({ person }: { person: boolean }) {
             )}
           </div>
           <div className="row tools">
-            <button
-              className="quiet"
-              disabled={readOnly}
-              onClick={(e) => scopeMenu(e.currentTarget, p)}
-              data-tip="Where this can appear"
-            >
-              <Globe aria-hidden />
-              {scopeWord(p)}
-            </button>
+            <Scope p={p} readOnly={readOnly} />
             <span className="sp" />
             <Glyph
               icon={StickyNote}
@@ -721,15 +765,17 @@ export function Entry({ person }: { person: boolean }) {
               className={p.notes ? "has" : ""}
               run={(el) => pop(el, "Notes", <Notes id={p.id} />)}
             />
-            <Glyph
-              icon={MessageSquare}
-              tip="Comment"
-              run={() => startComment({ page: p.id })}
-            />
-            {!readOnly && (
+            {edition.product && (
+              <Glyph
+                icon={MessageSquare}
+                tip="Comment"
+                run={() => startComment({ page: p.id })}
+              />
+            )}
+            {!readOnly && edition.product && (
               <Glyph
                 icon={Copy}
-                tip="Make a separate version for this story"
+                tip="Make a separate version for this manuscript"
                 run={() => {
                   const copy = {
                     ...p,
@@ -820,7 +866,7 @@ export function Entry({ person }: { person: boolean }) {
           </button>
         )}
       </div>
-      {(reveals.length > 0 || !readOnly) && (
+      {(reveals.length > 0 || (!readOnly && edition.product)) && (
         <section className="part">
           <h3>
             What the audience learns
@@ -847,7 +893,7 @@ export function Entry({ person }: { person: boolean }) {
           ))}
         </section>
       )}
-      {person && (
+      {person && edition.product && (
         <section className="part">
           <h3>
             {lines.length} {lines.length === 1 ? "line" : "lines"}
