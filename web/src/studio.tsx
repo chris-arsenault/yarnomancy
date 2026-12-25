@@ -468,6 +468,7 @@ export function scenes(b: Book, all = false) {
   });
 }
 export function speakers(p: Page) {
+  if (p.loaded === false && p.stats) return p.stats.speakers ?? [];
   return [
     ...new Set(
       p.parts.flatMap((b) => [b.speaker, ...b.balloons.map((l) => l.speaker)]),
@@ -475,6 +476,7 @@ export function speakers(p: Page) {
   ].filter(Boolean);
 }
 export function spoken(p: Page, who: string) {
+  if (p.loaded === false && p.stats) return p.stats.spoken?.[who] ?? 0;
   return p.parts.reduce(
     (n, b) =>
       n +
@@ -484,6 +486,13 @@ export function spoken(p: Page, who: string) {
   );
 }
 export function uses(p: Page, entry: string) {
+  if (p.loaded === false && p.stats) {
+    return (
+      p.subject === entry ||
+      p.links.some((l) => l.target === entry) ||
+      (p.stats.refs ?? []).includes(entry)
+    );
+  }
   return (
     p.subject === entry ||
     p.links.some((l) => l.target === entry) ||
@@ -589,7 +598,9 @@ export const useFilled = (field: string, value: string) =>
 export function threadScenes(b: Book) {
   const used = new Set(
     b.pages.flatMap((p) =>
-      p.parts.map((x) => x.kind === "beat" && x.destination),
+      p.loaded === false && p.beats_at
+        ? p.beats_at
+        : p.parts.map((x) => x.kind === "beat" && x.destination),
     ),
   );
   return scenes(b).filter(
@@ -604,7 +615,9 @@ export function cardKinds(current?: Page) {
       (f) =>
         !["Sequence", "Dossier", "Lore"].includes(f.kind) &&
         (!current ||
-          (current.parts.every((b) => f.parts.includes(b.kind)) &&
+          ((current.loaded === false && current.stats?.part_kinds
+            ? current.stats.part_kinds.every((k) => f.parts.includes(k))
+            : current.parts.every((b) => f.parts.includes(b.kind))) &&
             Object.keys(current.fields ?? {}).every((k) =>
               f.fields.includes(k),
             ))),
@@ -1029,6 +1042,9 @@ export function outcomes(b: Book) {
     const g = groups.get(key)!;
     if (!g.items.has(term)) g.items.set(term, label);
   };
+  for (const g of b.outcomes ?? []) {
+    for (const item of g.items) add(item.term, g.title, item.label);
+  }
   for (const p of b.pages)
     for (const x of p.parts) {
       if (setters.includes(x.kind) && x.cue)

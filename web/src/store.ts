@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { MutationObserver, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import {
@@ -14,7 +15,15 @@ import {
   type Place,
   type State,
 } from "./model";
-import { catalogQuery, client, editionQuery, load, worldKey } from "./query";
+import {
+  catalogQuery,
+  client,
+  editionQuery,
+  fetchPages,
+  load,
+  worldKey,
+} from "./query";
+import { cacheKey, putCached } from "./cache";
 import { fit, isFolder } from "./folders";
 import { clean, mergeOrder, mergePage, same, unlink } from "./merge";
 
@@ -275,7 +284,117 @@ function replace(
     order,
     pages: next,
     library: swap(b.library, library),
+    outcomes: b.outcomes,
   };
+}
+
+function mergeHydrated(old: Page, fetched: Page): Page {
+  return {
+    ...fetched,
+    loaded: true,
+    stats: old.stats,
+    beats_at: old.beats_at,
+    display: old.display,
+    author_only: old.author_only,
+  };
+}
+
+const inflight = new Map<string, Promise<void>>();
+
+async function hydrate(ids: string[]): Promise<void> {
+  const s = snap().state;
+  if (!s) return;
+  const want = [...new Set(ids.filter(Boolean))];
+  const waiters: Promise<void>[] = [];
+  const need: string[] = [];
+  for (const id of want) {
+    const key = s.key + ":" + id;
+    const pendingReq = inflight.get(key);
+    if (pendingReq) {
+      waiters.push(pendingReq);
+      continue;
+    }
+    const existing = page(id);
+    if (existing && existing.loaded === false) need.push(id);
+  }
+  if (need.length) {
+    const editionKey = s.key;
+    const frozen = !!s.selection.frozen;
+    const run = fetchPages(editionKey, frozen, need)
+      .then(({ pages: fetchedPages, library: fetchedLib }) => {
+        const cur = snap().state;
+        if (!cur || cur.key !== editionKey) return;
+        const pageMap = new Map(fetchedPages.map((p) => [p.id, p]));
+        const libMap = new Map(fetchedLib.map((p) => [p.id, p]));
+        const { touched } = snap().draft;
+        const applyList = (
+          list: Page[],
+          map: Map<string, Page>,
+          respectTouched: boolean,
+        ) =>
+          list.map((p) => {
+            const f = map.get(p.id);
+            if (!f) return p;
+            if (respectTouched && touched.has(p.id)) return p;
+            if (p.loaded !== false && p.version >= f.version) return p;
+            return mergeHydrated(p, f);
+          });
+        const base = confirmed();
+        if (base && base.key === editionKey) {
+          const nextBase: State = {
+            ...base,
+            book: {
+              ...base.book,
+              pages: applyList(base.book.pages, pageMap, false),
+              library: applyList(base.book.library, libMap, false),
+            },
+          };
+          client.setQueryData(editionQuery(editionKey).queryKey, nextBase, {
+            updatedAt: snap().checked,
+          });
+        }
+        set({
+          state: {
+            ...cur,
+            book: {
+              ...cur.book,
+              pages: applyList(cur.book.pages, pageMap, true),
+              library: applyList(cur.book.library, libMap, true),
+            },
+          },
+        });
+      })
+      .finally(() => {
+        for (const id of need) inflight.delete(editionKey + ":" + id);
+      });
+    for (const id of need) inflight.set(editionKey + ":" + id, run);
+    waiters.push(run);
+  }
+  if (waiters.length) await Promise.all(waiters);
+}
+
+function prefetch(ids: string[]) {
+  void hydrate(ids).catch(() => {});
+}
+
+export function useHydrate(ids: string[]): boolean {
+  const { state } = useStudio();
+  const key = state?.key || "";
+  const list = [...new Set(ids.filter(Boolean))];
+  const unloaded = state
+    ? list.filter((id) => {
+        const p =
+          state.book.pages.find((x) => x.id === id) ||
+          state.book.library.find((x) => x.id === id);
+        return p?.loaded === false;
+      })
+    : [];
+  const sig = key + "|" + unloaded.join(",");
+  useEffect(() => {
+    if (!key || !unloaded.length) return;
+    void hydrate(unloaded).catch((x) => fail(x));
+  }, [sig]);
+  return !!state && unloaded.length === 0;
 }
 function patch(id: string, fn: (p: Page) => Page, label: string, key = "") {
   const p = page(id);
@@ -515,8 +634,21 @@ async function push() {
   const savedLibrary = library.map((p) => {
     const version = entries.find((e) => e.id === p.id)!.version;
     versions.set(p.id, version);
-    return { ...clean(p, false), version };
+    return { ...clean(p, false), version, loaded: true };
   });
+  const frozen = !!selection.frozen;
+  putCached([
+    ...pages.map((p) => ({
+      key: cacheKey(base.key, frozen, p.id, false),
+      version: p.version,
+      page: p,
+    })),
+    ...savedLibrary.map((p) => ({
+      key: cacheKey(base.key, frozen, p.id, true),
+      version: p.version,
+      page: p,
+    })),
+  ]);
   const fresh = await remember(
     {
       ...base,
@@ -557,9 +689,49 @@ async function push() {
     );
   }
 }
+async function resolveRemoteConflicts(fresh: State): Promise<State> {
+  const { touched } = snap().draft;
+  if (!touched.size) return fresh;
+  const conflictIds: string[] = [];
+  for (const [id, base] of touched) {
+    const remote =
+      fresh.book.pages.find((p) => p.id === id) ||
+      fresh.book.library.find((p) => p.id === id);
+    if (
+      remote &&
+      remote.loaded === false &&
+      (!base || base.version !== remote.version)
+    ) {
+      conflictIds.push(id);
+    }
+  }
+  if (!conflictIds.length) return fresh;
+  const fetched = await fetchPages(
+    fresh.key,
+    !!fresh.selection.frozen,
+    conflictIds,
+  );
+  const pMap = new Map(fetched.pages.map((p) => [p.id, p]));
+  const lMap = new Map(fetched.library.map((p) => [p.id, p]));
+  return {
+    ...fresh,
+    book: {
+      ...fresh.book,
+      pages: fresh.book.pages.map((p) =>
+        pMap.has(p.id) ? mergeHydrated(p, pMap.get(p.id)!) : p,
+      ),
+      library: fresh.book.library.map((p) =>
+        lMap.has(p.id) ? mergeHydrated(p, lMap.get(p.id)!) : p,
+      ),
+    },
+  };
+}
+
 async function pull() {
   const checked = Date.now();
-  absorb(await remember(await load(snap().state!.key), checked));
+  const key = snap().state!.key;
+  const fresh = await resolveRemoteConflicts(await load(key));
+  absorb(await remember(fresh, checked));
   set({ checked });
 }
 function absorb(fresh: State) {
@@ -570,9 +742,20 @@ function absorb(fresh: State) {
   const combine = (theirs: Page[], mine: Page[]) => {
     const out = theirs.map((t) => {
       const m = mine.find((p) => p.id === t.id);
-      if (!m || !touched.has(t.id)) return t;
+      if (!m || !touched.has(t.id)) {
+        if (
+          m &&
+          m.loaded !== false &&
+          t.loaded === false &&
+          m.version === t.version
+        ) {
+          return mergeHydrated(t, m);
+        }
+        return t;
+      }
       const base = touched.get(t.id);
       if (!base || base.version === t.version) return m;
+      if (t.loaded === false) return m;
       touched.set(t.id, t);
       return mergePage(base, m, t, (id, other) => (conflicts[id] = other));
     });
@@ -605,6 +788,7 @@ function absorb(fresh: State) {
         (plans.includes(p.kind) || order.some((o) => o.page === p.id)),
     ),
     library: combine(fresh.book.library, local.book.library),
+    outcomes: fresh.book.outcomes,
   };
   if (orderBase) draft.orderBase = fresh.book.order;
   if (draft.orderBase) {
@@ -626,7 +810,14 @@ function absorb(fresh: State) {
 // Take in what a poll found. A save in progress reads the server itself.
 function receive(fresh: State, checked: number) {
   if (active || fresh.key !== snap().state?.key) return;
-  if (fresh !== snap().state) absorb(fresh);
+  if (fresh !== snap().state) {
+    void resolveRemoteConflicts(fresh).then((resolved) => {
+      if (active || resolved.key !== snap().state?.key) return;
+      absorb(resolved);
+      set({ checked });
+    });
+    return;
+  }
   set({ checked });
 }
 // Show something that was just changed outside the autosave.
@@ -679,6 +870,8 @@ export const store = {
     return book();
   },
   page,
+  hydrate,
+  prefetch,
   fail,
   say,
   clearError,

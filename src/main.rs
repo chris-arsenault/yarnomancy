@@ -403,6 +403,19 @@ async fn main() -> Result<()> {
 }
 
 async fn find_entries(db: &mut Db, a: &Value) -> Result<Value> {
+    if s(a, "edition").is_empty() && s(a, "query").is_empty() {
+        let kind = s(a, "kind");
+        let limit = a["limit"].as_u64().map(|n| n as usize);
+        let rows = library_headers_all(db).await?;
+        let iter = rows
+            .into_iter()
+            .filter(|v| v["removed"] != true)
+            .filter(|v| kind.is_empty() || s(v, "kind").eq_ignore_ascii_case(kind));
+        return Ok(match limit {
+            Some(n) => json!(iter.take(n).collect::<Vec<_>>()),
+            None => json!(iter.collect::<Vec<_>>()),
+        });
+    }
     let mut items = if s(a, "edition").is_empty() {
         library(db).await?
     } else {
@@ -479,6 +492,40 @@ async fn define(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
     );
     Ok(json!({"relationship":name,"source":a["source"],"target":a["target"]}))
 }
+async fn dispatch_edition(
+    db: &mut Db,
+    e: &Edition,
+    name: &str,
+    a: &Value,
+    author: &str,
+) -> Result<Value> {
+    Ok(match name {
+        "write_card" | "arrange_storyboard" | "revise_passage" | "define_folder_type" => {
+            save(db, e, a, name).await?
+        }
+        "read_character" | "read_world_entry" | "read_journal" => {
+            let b = book(db, e).await?;
+            if name == "read_journal" {
+                reference::journal(&b, a)?
+            } else {
+                let mut out = reference::inspect(&b, required(a, "id")?, name == "read_character")?;
+                out["head"] = json!(e.head);
+                out
+            }
+        }
+        "compare_exchange" => composition::compare(db, e, a).await?,
+        "read_discoveries" => json!(composition::discoveries(&book(db, e).await?, a)?),
+        "read_story" => composition::text(&book(db, e).await?, e, s(a, "within"))?,
+        "check_story" | "follow_choice" | "start_reading" | "read_readings" => {
+            reading::run(db, e, a, name).await?
+        }
+        "read_plans" => composition::story(&book(db, e).await?, a)?,
+        "comment_on_story" | "reply_to_finding" => review::discuss(db, e, a, author, name).await?,
+        "prepare_scene" | "read_experience" => read_view(db, e, name, a).await?,
+        _ => anyhow::bail!("Unknown operation {name}"),
+    })
+}
+
 async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Value> {
     Ok(match name {
         "studio" => catalog(db).await?,
@@ -490,6 +537,9 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         "start_manuscript" | "branch_edition" | "freeze_milestone" => create(db, a, name).await?,
         "write_reference" => write_reference(db, a).await?,
         "read_library" => find_entries(db, a).await?,
+        "read_index" => read_index(db, a).await?,
+        "read_pages" => read_pages(db, a).await?,
+        "search" => search(db, a).await?,
         "read_review_findings" => json!(review::search(db, a).await?),
         "continue_reading" => reading::proceed(db, a, author).await?,
         "define_kind" | "define_relationship" => define(db, a, name).await?,
@@ -501,60 +551,9 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
                     .context("Supply manuscript, or edition for a particular version")?,
             )
             .await?;
-            match name {
-                "write_card" | "arrange_storyboard" | "revise_passage" | "define_folder_type" => {
-                    save(db, &e, a, name).await?
-                }
-                "read_character" | "read_world_entry" | "read_journal" => {
-                    let b = book(db, &e).await?;
-                    if name == "read_journal" {
-                        reference::journal(&b, a)?
-                    } else {
-                        let mut out =
-                            reference::inspect(&b, required(a, "id")?, name == "read_character")?;
-                        out["head"] = json!(e.head);
-                        out
-                    }
-                }
-                "compare_exchange" => composition::compare(db, &e, a).await?,
-                "read_discoveries" => json!(composition::discoveries(&book(db, &e).await?, a)?),
-                "read_story" => composition::text(&book(db, &e).await?, &e, s(a, "within"))?,
-                "check_story" | "follow_choice" | "start_reading" | "read_readings" => {
-                    reading::run(db, &e, a, name).await?
-                }
-                "read_plans" => composition::story(&book(db, &e).await?, a)?,
-                "comment_on_story" | "reply_to_finding" => {
-                    review::discuss(db, &e, a, author, name).await?
-                }
-                "read_edition" | "read_storyboard" | "prepare_scene" | "read_experience" => {
-                    read_view(db, &e, name, a).await?
-                }
-                _ => anyhow::bail!("Unknown operation {name}"),
-            }
+            dispatch_edition(db, &e, name, a, author).await?
         }
     })
-}
-/// Keep one part of the story, the plans that use it and the entries it names.
-fn narrow(b: &mut Book, within: &str) -> Result<()> {
-    if within.is_empty() {
-        return Ok(());
-    }
-    let keep: Vec<String> = b.within(within)?.into_iter().map(String::from).collect();
-    b.order.retain(|o| keep.contains(&o.id));
-    let order = &b.order;
-    b.pages.retain(|p| {
-        if p.plan() {
-            p.parts
-                .iter()
-                .any(|x| keep.iter().any(|id| id == x.destination()))
-        } else {
-            order.iter().any(|o| o.page == p.id)
-        }
-    });
-    let pages = &b.pages;
-    b.library
-        .retain(|x| pages.iter().any(|p| p.references().any(|r| r == x.id)));
-    Ok(())
 }
 // Saving a partial order would remove everything else, so it has another name.
 pub fn order_key(within: &str) -> &'static str {
@@ -565,15 +564,12 @@ pub fn order_key(within: &str) -> &'static str {
     }
 }
 async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Value> {
-    if name == "read_storyboard" {
-        return storyboard(db, e, s(a, "within")).await;
-    }
-    let mut b = book(db, e).await?;
+    let b = book(db, e).await?;
     Ok(match name {
         "read_experience" if !s(a, "experience").is_empty() => {
-            json!(composition::experience(&b, a)?)
+            composition::experience_window(&b, a)?
         }
-        "read_experience" => json!(composition::reading(&b, a)?),
+        "read_experience" => composition::reading_window(&b, a)?,
         "prepare_scene" => {
             let n = b
                 .order
@@ -655,54 +651,6 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                 .collect::<Vec<_>>();
             json!({"edition":e,"placement":b.order[n],"page":page,"folder":folder,"gameplay":gameplay,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"knowledge":analysis::before(&b, n),"references":refs,"findings":comments})
         }
-        _ => {
-            let view = s(a, "view");
-            ensure!(
-                matches!(view, "" | "editorial" | "manuscript" | "continuity"),
-                "Choose manuscript, continuity or editorial"
-            );
-            let editorial = matches!(view, "" | "editorial");
-            let within = s(a, "within");
-            narrow(&mut b, within)?;
-            if view == "manuscript" {
-                let hidden: std::collections::HashSet<String> = b
-                    .pages
-                    .iter()
-                    .filter(|p| p.plan() || b.is_gameplay(p))
-                    .map(|p| p.id.clone())
-                    .collect();
-                b.pages.retain(|p| !hidden.contains(&p.id));
-                b.order.retain(|o| !hidden.contains(&o.page));
-            }
-            if !editorial {
-                b.forget_removed();
-                for page in &mut b.pages {
-                    page.notes.clear();
-                    page.synopsis.clear();
-                    page.purpose = None;
-                    page.parts.retain(|part| part.kind() != "note");
-                }
-            }
-            let mut v = json!({"edition":e,"book":b});
-            if !within.is_empty() {
-                v["book"]["order"].take();
-                v["book"][order_key(within)] = json!(b.order);
-            }
-            if view == "manuscript" {
-                v["book"]["library"] = json!(
-                    b.library
-                        .iter()
-                        .filter(|p| p.kind == "Character")
-                        .map(|p| json!({"id":p.id,"title":p.title}))
-                        .collect::<Vec<_>>()
-                );
-            }
-            if editorial {
-                let mut comments = review::findings(db, e).await?;
-                comments.retain(|f| within.is_empty() || b.pages.iter().any(|p| f["page"] == p.id));
-                v["findings"] = json!(comments);
-            }
-            v
-        }
+        _ => anyhow::bail!("Unknown operation {name}"),
     })
 }

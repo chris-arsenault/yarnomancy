@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { api, toWire, block, page, type Page, GUIDE } from "./model";
 
-import { client, libraryQuery } from "./query";
-import { catalogNow, store, useStudio } from "./store";
+import { client, fetchPages, libraryQuery } from "./query";
+import { catalogNow, store, useHydrate, useStudio } from "./store";
 import { Ask, Glyph, Icon, Item, Pick, pop, Portrait, shut } from "./ui";
 import { Plain } from "./Text";
 import {
@@ -226,11 +226,13 @@ export async function borrow(at: Element, shelf: Shelf, level: Level) {
       })}
       choose={async (p) => {
         try {
+          const fetched = await fetchPages(undefined, false, [p.id]);
+          const full = fetched.library[0] || p;
           await api("write_reference", {
             page: toWire({
-              ...p,
+              ...full,
               scopes:
-                level === "general" ? ["*"] : [...p.scopes, scopeAt(level)],
+                level === "general" ? ["*"] : [...full.scopes, scopeAt(level)],
             }),
           });
           await store.refresh();
@@ -449,20 +451,23 @@ export function entryMenu(at: Element, p: Page, readOnly: boolean) {
   );
 }
 function separate(p: Page) {
-  const { selection: edition } = useStudio.getState().state!;
-  const copy = {
-    ...p,
-    id: page(p.kind).id,
-    version: 0,
-    title: p.title + " (" + edition.title + ")",
-    scopes: ["product=" + edition.product],
-    links: [
-      ...p.links.filter((l) => l.verb !== "inspired by"),
-      { verb: "inspired by", target: p.id },
-    ],
-  };
-  store.edit("Copied " + p.title, { library: [copy] });
-  openEntry(copy.id);
+  void store.hydrate([p.id]).then(() => {
+    const full = store.page(p.id) || p;
+    const { selection: edition } = useStudio.getState().state!;
+    const copy = {
+      ...full,
+      id: page(full.kind).id,
+      version: 0,
+      title: full.title + " (" + edition.title + ")",
+      scopes: ["product=" + edition.product],
+      links: [
+        ...full.links.filter((l) => l.verb !== "inspired by"),
+        { verb: "inspired by", target: full.id },
+      ],
+    };
+    store.edit("Copied " + full.title, { library: [copy] });
+    openEntry(copy.id);
+  });
 }
 export function Deleted({ p, lines = 0 }: { p: Page; lines?: number }) {
   const frozen = useStudio().state!.selection.frozen;
@@ -651,6 +656,7 @@ function Bond({
 }
 function Notes({ id, readOnly }: { id: string; readOnly: boolean }) {
   useStudio();
+  useHydrate([id]);
   const p = store.page(id);
   return (
     <div className="card">
@@ -682,6 +688,15 @@ export function Entry({ person }: { person: boolean }) {
   // A deleted entry can still be opened from a line that names it.
   const p = library.find((x) => x.id === id && shelfOf(x) === shelf) || all[0];
   const readOnly = edition.frozen || !!p?.removed;
+  const story = scenes(book, true).filter(
+    ({ place }) => place.mode !== "unplaced",
+  );
+  const reveals = p ? story.filter((s) => s.card.subject === p.id) : [];
+  const speakingIds =
+    p && person
+      ? story.filter((s) => spoken(s.card, p.id) > 0).map((s) => s.card.id)
+      : [];
+  useHydrate(p ? [p.id, ...reveals.map((r) => r.card.id), ...speakingIds] : []);
   useEffect(() => setQuery(""), [p?.id]);
   if (!p)
     return (
@@ -721,9 +736,6 @@ export function Entry({ person }: { person: boolean }) {
       "Typing in " + p.title,
       p.id + k,
     );
-  const story = scenes(book, true).filter(
-    ({ place }) => place.mode !== "unplaced",
-  );
   const heard = Math.max(1, ...story.map((s) => spoken(s.card, p.id)));
   const lines = story.flatMap(({ place, card }) =>
     card.parts.flatMap((b) => [
@@ -737,7 +749,6 @@ export function Entry({ person }: { person: boolean }) {
   const found = lines.filter((l) =>
     (l.text + nameOf(l.card)).toLowerCase().includes(q),
   );
-  const reveals = story.filter((s) => s.card.subject === p.id);
   const bonds = [
     ...p.links.flatMap((l) => {
       const other = library.find((x) => x.id === l.target);
@@ -989,27 +1000,33 @@ export function Entry({ person }: { person: boolean }) {
         </div>
       )}
       <div className="article">
-        {p.parts.map((b) => (
-          <Passage
-            key={b.id}
-            {...{ p, b, library, tones, readOnly }}
-            conflict={conflicts[b.id]}
-          />
-        ))}
-        {!p.parts.length && !readOnly && (
-          <button
-            className="quiet"
-            onClick={() =>
-              store.patch(
-                p.id,
-                (x) => ({ ...x, parts: [block("paragraph")] }),
-                "Started an article",
-              )
-            }
-          >
-            <Plus aria-hidden />
-            {person ? "Write their background" : "Write about it"}
-          </button>
+        {p.loaded === false ? (
+          <p className="none">Loading…</p>
+        ) : (
+          <>
+            {p.parts.map((b) => (
+              <Passage
+                key={b.id}
+                {...{ p, b, library, tones, readOnly }}
+                conflict={conflicts[b.id]}
+              />
+            ))}
+            {!p.parts.length && !readOnly && (
+              <button
+                className="quiet"
+                onClick={() =>
+                  store.patch(
+                    p.id,
+                    (x) => ({ ...x, parts: [block("paragraph")] }),
+                    "Started an article",
+                  )
+                }
+              >
+                <Plus aria-hidden />
+                {person ? "Write their background" : "Write about it"}
+              </button>
+            )}
+          </>
         )}
       </div>
       {(reveals.length > 0 || (!readOnly && edition.product)) && (

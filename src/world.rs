@@ -109,26 +109,22 @@ async fn knowledge(db: &mut Db, id: &str) -> Result<Book> {
         ..Default::default()
     })
 }
-/// Library entries that match a request, whole or as summaries.
+/// Library entry headers that match a request. Never returns full article bodies.
 pub fn entries(library: &[Page], a: &Value) -> Value {
     let (query, kind) = (s(a, "query"), s(a, "kind"));
-    library
+    let limit = a["limit"].as_u64().map(|n| n as usize);
+    let iter = library
         .iter()
         .filter(|p| kind.is_empty() || p.kind.eq_ignore_ascii_case(kind))
         .filter(|p| p.matches(query))
-        .map(|p| {
-            if a["brief"] == true {
-                json!({"id":p.id,"version":p.version,"kind":p.kind,"title":p.title,"synopsis":p.synopsis,"scopes":p.scopes,
-                    "importance":p.profile.as_ref().map(|x| &x.importance).filter(|x| !x.is_empty())})
-            } else {
-                json!(p)
-            }
-        })
-        .collect()
+        .map(entry_header);
+    match limit {
+        Some(n) => iter.take(n).collect(),
+        None => iter.collect(),
+    }
 }
-async fn read(db: &mut Db, a: &Value) -> Result<Value> {
+pub async fn read(db: &mut Db, a: &Value) -> Result<Value> {
     let id = required(a, "world")?;
-    let book = knowledge(db, id).await?;
     let world = if id == "general" {
         json!({"id":"general","title":"General"})
     } else {
@@ -138,9 +134,28 @@ async fn read(db: &mut Db, a: &Value) -> Result<Value> {
         "SELECT json_build_object('manuscript',id,'title',title) FROM product WHERE world=$1 AND NOT removed ORDER BY title",
     )
     .bind(id)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
-    Ok(json!({"world":world,"manuscripts":manuscripts,"library":entries(&book.library, a)}))
+    let library = if s(a, "query").is_empty() {
+        let mut scopes = vec!["*".to_string()];
+        if id != "general" {
+            scopes.push(format!("world={id}"));
+        }
+        let kind = s(a, "kind");
+        let limit = a["limit"].as_u64().map(|n| n as usize);
+        let rows = library_headers_scoped(db, &scopes, &[]).await?;
+        let iter = rows
+            .into_iter()
+            .filter(|v| kind.is_empty() || s(v, "kind").eq_ignore_ascii_case(kind));
+        match limit {
+            Some(n) => json!(iter.take(n).collect::<Vec<_>>()),
+            None => json!(iter.collect::<Vec<_>>()),
+        }
+    } else {
+        let book = knowledge(db, id).await?;
+        entries(&book.library, a)
+    };
+    Ok(json!({"world":world,"manuscripts":manuscripts,"library":library}))
 }
 pub fn guide_scope(p: &Page, product: &str, world: &str) -> Option<(u8, &'static str)> {
     if p.kind != GUIDE || p.removed {

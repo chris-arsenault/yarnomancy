@@ -31,8 +31,20 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { config, connect, signIn, signOut } from "./session";
-import { depth, children, type Page, type Place } from "./model";
-import { catalogQuery, client, editionQuery, POLL } from "./query";
+import {
+  depth,
+  children,
+  type Page,
+  type Place,
+  type SearchHit,
+} from "./model";
+import {
+  catalogQuery,
+  client,
+  editionQuery,
+  POLL,
+  searchStudio,
+} from "./query";
 import { isFolder, outline } from "./folders";
 import { store, useCatalog, useStudio } from "./store";
 import {
@@ -164,6 +176,34 @@ function Finder() {
   const { book } = state!;
   const tones = useTones(book.library);
   const [q, setQ] = useState("");
+  const [remote, setRemote] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (trimmed.length < 2) {
+      setRemote([]);
+      setSearching(false);
+      return;
+    }
+    let alive = true;
+    setSearching(true);
+    const id = window.setTimeout(() => {
+      void searchStudio(state!.key, trimmed, 30)
+        .then((res) => {
+          if (alive) setRemote(res.hits);
+        })
+        .catch(() => {
+          if (alive) setRemote([]);
+        })
+        .finally(() => {
+          if (alive) setSearching(false);
+        });
+    }, 180);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
+  }, [q, state]);
   const hits = useMemo(() => {
     const words = q.trim().toLowerCase();
     const story = scenes(book, true);
@@ -189,39 +229,39 @@ function Finder() {
         run: () => openEntry(p.id),
       }));
     if (!words) return [...cards.slice(0, 6), ...entries.slice(0, 6)];
-    const lines: Hit[] = story.flatMap(({ place, card }) =>
-      card.parts.flatMap((b) => {
-        const text = [b.body, b.caption, ...b.balloons.map((l) => l.body)]
-          .filter(Boolean)
-          .join(" ");
-        const i = text.toLowerCase().indexOf(words);
-        return i < 0
-          ? []
-          : [
-              {
-                key: place.id + b.id,
-                mark: b.speaker ? (
-                  <Face
-                    p={book.library.find((p) => p.id === b.speaker)}
-                    tone={tones[b.speaker]}
-                  />
-                ) : (
-                  <Icon kind={card.kind} />
-                ),
-                text:
-                  (i > 30 ? "…" : "") + text.slice(Math.max(0, i - 30), i + 70),
-                note: nameOf(card),
-                run: () => jump(place.id, b.id),
-              },
-            ];
-      }),
-    );
     const match = (h: Hit) => (h.text + h.note).toLowerCase().includes(words);
-    return [...cards.filter(match), ...entries.filter(match), ...lines].slice(
-      0,
-      40,
-    );
-  }, [q, book, tones]);
+    const localHits = [...cards.filter(match), ...entries.filter(match)];
+    const seen = new Set(localHits.map((h) => h.key));
+    const lines: Hit[] = remote.flatMap((hit) => {
+      const key = hit.part_id
+        ? (hit.placement || hit.id) + ":" + hit.part_id
+        : hit.placement || hit.id;
+      if (!hit.part_id && seen.has(key)) return [];
+      seen.add(key);
+      return [
+        {
+          key,
+          mark: hit.speaker ? (
+            <Face
+              p={book.library.find((p) => p.id === hit.speaker)}
+              tone={tones[hit.speaker]}
+            />
+          ) : (
+            <Icon kind={hit.kind} />
+          ),
+          text: hit.snippet,
+          note: hit.title,
+          run: () =>
+            hit.library
+              ? openEntry(hit.id)
+              : hit.placement
+                ? jump(hit.placement, hit.part_id || "")
+                : go("Threads", { beat: hit.part_id || "" }),
+        },
+      ];
+    });
+    return [...localHits, ...lines].slice(0, 40);
+  }, [q, book, tones, remote]);
   return (
     <>
       <input
@@ -245,7 +285,11 @@ function Finder() {
             <small>{h.note}</small>
           </Item>
         ))}
-        {!hits.length && <p className="none">Nothing matches.</p>}
+        {!hits.length && (
+          <p className="none">
+            {searching ? "Searching…" : "Nothing matches."}
+          </p>
+        )}
       </div>
     </>
   );

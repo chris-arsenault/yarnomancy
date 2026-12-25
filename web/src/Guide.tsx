@@ -1,6 +1,6 @@
 import { Ellipsis, Plus, ScrollText, Upload } from "lucide-react";
 import { block, GUIDE } from "./model";
-import { store, useStudio } from "./store";
+import { store, useHydrate, useStudio } from "./store";
 import { Ask, Glyph, Item, pop } from "./ui";
 import { focusOn, Plain } from "./Text";
 import {
@@ -73,6 +73,7 @@ export function Guide() {
   const all = onShelf(book, "Guides");
   const p =
     book.library.find((x) => x.id === u.guide && x.kind === GUIDE) || all[0];
+  useHydrate(p ? [p.id] : []);
   if (!p)
     return (
       <div className="blank">
@@ -145,27 +146,33 @@ export function Guide() {
         </div>
       )}
       <div className="article">
-        {p.parts.map((b) => (
-          <Passage
-            key={b.id}
-            {...{ p, b, library: book.library, tones, readOnly }}
-            conflict={conflicts[b.id]}
-          />
-        ))}
-        {!p.parts.length && !readOnly && (
-          <button
-            className="quiet"
-            onClick={() =>
-              store.patch(
-                p.id,
-                (x) => ({ ...x, parts: [block("paragraph")] }),
-                "Started a guide",
-              )
-            }
-          >
-            <Plus aria-hidden />
-            Write the guide
-          </button>
+        {p.loaded === false ? (
+          <p className="none">Loading…</p>
+        ) : (
+          <>
+            {p.parts.map((b) => (
+              <Passage
+                key={b.id}
+                {...{ p, b, library: book.library, tones, readOnly }}
+                conflict={conflicts[b.id]}
+              />
+            ))}
+            {!p.parts.length && !readOnly && (
+              <button
+                className="quiet"
+                onClick={() =>
+                  store.patch(
+                    p.id,
+                    (x) => ({ ...x, parts: [block("paragraph")] }),
+                    "Started a guide",
+                  )
+                }
+              >
+                <Plus aria-hidden />
+                Write the guide
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

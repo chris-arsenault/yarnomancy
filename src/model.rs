@@ -1031,7 +1031,7 @@ pub fn condition(s: &str) -> bool {
 pub struct Way<'a> {
     not: bool,
     pub key: &'a str,
-    value: &'a str,
+    pub value: &'a str,
 }
 impl Way<'_> {
     /// Whether this holds when its key has the value given.
@@ -1372,7 +1372,7 @@ impl Book {
             .iter()
             .position(|p| p.id == parent)
             .ok_or_else(|| {
-                anyhow::anyhow!("There is no placement {parent} on this storyboard. Use order.id from read_storyboard, not a page ID.")
+                anyhow::anyhow!("There is no placement {parent} on this storyboard. Use order.id from read_index, not a page ID.")
             })?;
         let mut descendants = HashSet::from([parent]);
         let mut index = start + 1;

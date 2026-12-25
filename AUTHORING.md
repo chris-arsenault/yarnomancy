@@ -32,7 +32,7 @@ A save returns the new `head`, each card's ID and version, the `placements` it a
 
 ## Fill the stages of a folder
 
-A manuscript can define its own kinds of folder. A Level might have the stages Opening, Mission, Debrief and Journal. `read_storyboard` returns the definitions in `folder_types` and the stages without a card in `gaps`. An empty stage is somewhere to write next, not an error. A Sequence is a plain folder, with no stages, that holds anything in any order.
+A manuscript can define its own kinds of folder. A Level might have the stages Opening, Mission, Debrief and Journal. `read_index` returns the definitions in `types` and the stages without a card in `gaps`. An empty stage is somewhere to write next, not an error. A Sequence is a plain folder, with no stages, that holds anything in any order.
 
 To fill a stage, call `write_card` with the folder in `parent` and the stage ID in `stage`. The stage decides where the card goes and which kinds it can be, so `kind` can be left out when there is only one.
 
@@ -50,7 +50,9 @@ To give an existing Sequence a type, send that folder in `pages` with its new `k
 
 ## Read only what you need
 
-`read_storyboard`, `read_story`, `read_edition` and `read_experience` take `within`, the placement ID of an act or card, to return only that part. A partial storyboard lists `placements` rather than `order`, because `arrange_storyboard` removes placements left out of the order it receives. Search with `read_library` using `query` and `kind`. Queries match whole words. Add `brief` for a list without the articles.
+No read tool returns an entire manuscript or world library body in one call. Start with `read_index` to get the lightweight index of an edition or world: structure, placements, folder types, gaps, outcomes, findings, and header-only metadata with version tokens and derived stats. Pass `within` (a folder or card placement ID) to narrow `read_index` to one section; a partial index lists `placements` rather than `order`, because `arrange_storyboard` removes placements left out of the order it receives.
+
+To read writing, call `read_pages` with up to 25 explicit IDs (cards, plans or library entries), `prepare_scene` for a single scene with full surrounding context, `read_story` with a required `within` folder (at most 25 placements), or `search` for compact passage and header matches across an edition or world. `read_library` and `read_world` always return headers only; fetch full entry bodies with `read_pages` or `read_world_entry`. `read_experience` returns bounded screen windows (`screens`, `toc`, `cursor`, `next`, `total`) so large manuscripts never exceed response limits.
 
 ## Follow the writing guides
 
@@ -62,7 +64,7 @@ To add a guide, use `write_reference` with kind `Writing guide`, the task it is 
 
 Every tool that works on a story takes a manuscript ID as `manuscript`, meaning its working edition. Supply `edition` for a particular version, or when a manuscript has several working editions.
 
-Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
+Call `read_index`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
 Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with its enclosing `folder`, any author-only `Gameplay` cards for that folder (alongside the enemies or mechanics they reference), every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Pass `guides` as false for later scenes, once you have read the guides. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
 
@@ -118,7 +120,7 @@ A page can carry a private `purpose` with `wants` (who wants what from whom), `o
 
 ## Record gameplay outcomes
 
-Use a `Gameplay` card to keep mechanical descriptions separate from story prose. A manuscript can include a `Gameplay` stage in its Level folder type, or place a `Gameplay` card directly inside any folder. Readers never see a `Gameplay` card: `read_experience`, blind readings, `read_edition` with `view=manuscript` and `export_campaign` exclude it, and audience screens cannot include it as a slot.
+Use a `Gameplay` card to keep mechanical descriptions separate from story prose. A manuscript can include a `Gameplay` stage in its Level folder type, or place a `Gameplay` card directly inside any folder. Readers never see a `Gameplay` card: `read_experience`, blind readings, `export_manuscript` and `export_campaign` exclude it, and audience screens cannot include it as a slot.
 
 Two passage kinds record the mechanics alongside headings, paragraphs, notes and board images:
 
@@ -139,7 +141,7 @@ Two passage kinds record the mechanics alongside headings, paragraphs, notes and
 }
 ```
 
-When you call `prepare_scene` on any card inside a folder, the studio automatically returns that folder, its `Gameplay` cards and every library entry those cards target or reference. `read_storyboard` lists each `Gameplay` card's mechanical items so levels with or without combat stand out at a glance. A `guard` on a `requirement` or `unit` works with `follow_choice` and `check_story`, and `read_world_entry` lists every level where a targeted unit appears. Put game-wide combat rules and narrative constraints in a `Writing guide`.
+When you call `prepare_scene` on any card inside a folder, the studio automatically returns that folder, its `Gameplay` cards and every library entry those cards target or reference. `read_index` lists each `Gameplay` card's mechanical items in its stats so levels with or without combat stand out at a glance. A `guard` on a `requirement` or `unit` works with `follow_choice` and `check_story`, and `read_world_entry` lists every level where a targeted unit appears. Put game-wide combat rules and narrative constraints in a `Writing guide`.
 
 ## Write a complete scene
 
@@ -219,7 +221,7 @@ Some of these are intended. Treat the list as places to look, and change the sto
 
 ## Review the result
 
-Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms. It includes everything before that point. Use `within` for one act alone. [Blind readings](#run-a-blind-reading) hold back what comes next. For a wider review, call `read_edition` with `view` set to `manuscript`, `continuity` or `editorial`.
+Read the audience view with `read_experience` through the intended placement and supply the selected route as an array of terms; page through large manuscripts using `cursor` and `next`, or pass `within` for one act alone. [Blind readings](#run-a-blind-reading) hold back what comes next. For editorial review of specific cards or chapters, fetch the structure with `read_index` and read target cards with `read_pages` or `prepare_scene`.
 
 The chat client can submit a review with `comment_on_story`. For comments on a library entry, include its current version as `reference_version`. Supply the edition head as `expected`, the finding as `body`, and the review round. Use `page_id`, `placement`, `part_id` and an optional `through` passage to target a particular exchange.
 
@@ -308,7 +310,7 @@ A beat can take part in a question. Set `role` to `raises`, `hints`, `answers` o
 
 A Mission can combine original writing with linked passages. Start a stage with a `screen` and follow it with writing such as a briefing, an objective, instructions or dialogue. Use a `slot` to draw from an existing scene or another non-mission card. An `objective` is a goal the player must meet. An `optional` passage is one they may, with its label in `body`, what is at stake in `caption` and the outcome of finishing it in `cue`, such as `medic=saved`. Guard what follows with that term, and what follows from leaving it undone with `!medic=saved`. A guard on a screen applies to the whole stage. For example, use `result=success` on the victory stage and `result=failure` on the retry stage.
 
-Write separate Experience plans for each audience path. The following page groups a line and the interface text visible beside it, then shows a mission. Use placement IDs from `read_storyboard` and passage IDs from `prepare_scene`. Omitting `passages` includes the full visible source. Slots follow their authored order, and selected passages within a slot follow source order.
+Write separate Experience plans for each audience path. The following page groups a line and the interface text visible beside it, then shows a mission. Use placement IDs from `read_index` and passage IDs from `prepare_scene`. Omitting `passages` includes the full visible source. Slots follow their authored order, and selected passages within a slot follow source order.
 
 ```json
 {

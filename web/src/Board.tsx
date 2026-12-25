@@ -36,7 +36,7 @@ import {
 } from "./model";
 import { contents, isFolder, locked, roomy, typeOf, type Gap } from "./folders";
 import { addTo, GapButton, setStage } from "./FolderMenus";
-import { store, useStudio } from "./store";
+import { store, useHydrate, useStudio } from "./store";
 import { Art, Ask, cardName, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { Plain } from "./Text";
 import {
@@ -81,9 +81,14 @@ const within = (b: Book, act: string) =>
       ),
   ).length;
 const count = (p: Page) => {
+  const st = p.loaded === false ? p.stats : undefined;
   if (isGameplay(p)) {
-    const units = p.parts.filter((b) => b.kind === "unit").length;
-    const rules = p.parts.filter((b) => b.kind === "requirement").length;
+    const units = st
+      ? (st.units ?? 0)
+      : p.parts.filter((b) => b.kind === "unit").length;
+    const rules = st
+      ? (st.rules ?? 0)
+      : p.parts.filter((b) => b.kind === "requirement").length;
     return units && rules
       ? `${say(units, "unit")} · ${say(rules, "rule")}`
       : units
@@ -92,14 +97,24 @@ const count = (p: Page) => {
           ? say(rules, "rule")
           : "Author-only";
   }
-  const panels = p.parts.filter((b) => b.kind === "panel").length;
-  const options = p.parts.filter((b) => b.kind === "option").length;
-  const lines = p.parts.filter((b) => b.kind === "line").length;
-  const goals = p.parts.filter((b) => b.kind === "objective").length;
-  const words = p.parts.reduce(
-    (n, b) => n + b.body.split(/\s+/).filter(Boolean).length,
-    0,
-  );
+  const panels = st
+    ? (st.panels ?? 0)
+    : p.parts.filter((b) => b.kind === "panel").length;
+  const options = st
+    ? (st.options ?? 0)
+    : p.parts.filter((b) => b.kind === "option").length;
+  const lines = st
+    ? (st.lines ?? 0)
+    : p.parts.filter((b) => b.kind === "line").length;
+  const goals = st
+    ? (st.goals ?? 0)
+    : p.parts.filter((b) => b.kind === "objective").length;
+  const words = st
+    ? (st.words ?? 0)
+    : p.parts.reduce(
+        (n, b) => n + b.body.split(/\s+/).filter(Boolean).length,
+        0,
+      );
   return panels
     ? say(panels, "panel")
     : layoutOf(p.kind) === "Choice"
@@ -110,8 +125,14 @@ const count = (p: Page) => {
           ? say(lines, "line")
           : say(words, "word");
 };
-const gameplayPreview = (b: Book, p: Page) =>
-  p.parts
+const gameplayPreview = (b: Book, p: Page) => {
+  if (p.loaded === false && p.stats?.gameplay) {
+    return p.stats.gameplay
+      .slice(0, 3)
+      .map((x) => x.replace(/^(\d+)x /, "$1× "))
+      .join(" · ");
+  }
+  return p.parts
     .filter((x) => x.kind === "unit" || x.kind === "requirement")
     .slice(0, 3)
     .map((x) => {
@@ -126,6 +147,7 @@ const gameplayPreview = (b: Book, p: Page) =>
     })
     .filter(Boolean)
     .join(" · ");
+};
 let carried = "";
 // Dropping on the left half of a card places before it, the right half after.
 function useDrop(drop: (id: string, target: string, after: boolean) => void) {
@@ -409,19 +431,22 @@ function LoosePages({
           .map((p) => (
             <button
               key={p.id}
-              onClick={() =>
-                jump(
-                  addCard(
-                    "Dialogue",
-                    {
-                      mode: "unordered",
-                      parent,
-                      game: { banter: true, anywhere: !parent },
-                    },
-                    { title: p.title, parts: p.parts },
-                  ),
-                )
-              }
+              onClick={() => {
+                void store.hydrate([p.id]).then(() => {
+                  const full = store.page(p.id) || p;
+                  jump(
+                    addCard(
+                      "Dialogue",
+                      {
+                        mode: "unordered",
+                        parent,
+                        game: { banter: true, anywhere: !parent },
+                      },
+                      { title: full.title, parts: full.parts },
+                    ),
+                  );
+                });
+              }}
             >
               Use shared exchange · {p.title}
             </button>
@@ -582,9 +607,10 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
       (f) =>
         live(f) && f.page === c.id && (!f.placement || f.placement === o.id),
     ).length;
-    const routes = c.parts.some(
-      (b) => b.kind === "option" || b.kind === "success",
-    );
+    const routes =
+      c.loaded === false && c.stats
+        ? !!c.stats.branches
+        : c.parts.some((b) => b.kind === "option" || b.kind === "success");
     const repeats = book.order.filter((x) => x.page === c.id).length;
     return (
       <article
@@ -903,6 +929,11 @@ function Audience({
   const { findings } = useStudio().state!;
   const { comment, draft } = useUi();
   const tones = useTones(book.library);
+  const slotSources = p.parts
+    .filter((b) => b.kind === "slot" && b.destination)
+    .map((b) => book.order.find((o) => o.id === b.destination)?.page || "")
+    .filter(Boolean);
+  const ready = useHydrate([p.id, ...slotSources]);
   const groups: { screen: Block; slots: Block[] }[] = [];
   for (const b of p.parts)
     if (b.kind === "screen") groups.push({ screen: b, slots: [] });
@@ -927,6 +958,9 @@ function Audience({
       "Moved a page",
     );
   });
+  if (p.loaded === false && !ready) {
+    return <p className="none">Loading…</p>;
+  }
   const notes = findings.filter(
     (f) => f.page === p.id && (live(f) || f.id === comment),
   );

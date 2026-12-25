@@ -270,9 +270,27 @@ async function encounters(call, engine, route, seen) {
   }
 }
 
+async function readAllExperience(call, args) {
+  const screens = [];
+  let cursor = 0;
+  for (;;) {
+    const page = await call("read_experience", {
+      ...args,
+      cursor,
+      limit: 10,
+    });
+    if (!page || !Array.isArray(page.screens))
+      throw Error("Invalid read_experience response");
+    screens.push(...page.screens);
+    if (page.next == null) break;
+    cursor = page.next;
+  }
+  return screens;
+}
+
 async function compareRoute(call, engine, route) {
   const { edition, experience, screens } = engine.data;
-  const expected = await call("read_experience", {
+  const expected = await readAllExperience(call, {
     edition,
     experience,
     route,

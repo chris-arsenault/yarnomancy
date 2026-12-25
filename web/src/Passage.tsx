@@ -56,7 +56,7 @@ import {
   type Place,
 } from "./model";
 import { Follow } from "./Check";
-import { catalogNow, line, store, useStudio } from "./store";
+import { catalogNow, line, store, useHydrate, useStudio } from "./store";
 import {
   Art,
   Ask,
@@ -653,7 +653,9 @@ function Passages({ p, part }: { p: string; part: string }) {
   const book = useStudio().state!.book;
   const b = store.page(p)?.parts.find((x) => x.id === part);
   const src = b && source(book, { ...b, passages: [] });
+  useHydrate(src ? [src.card.id] : []);
   if (!b || !src) return null;
+  if (src.card.loaded === false) return <p className="none">Loading…</p>;
   const all = src.parts.filter((x) => !["note", "screen"].includes(x.kind));
   const set = (passages: string[]) =>
     store.part(p, part, { passages }, "Chose which lines to use");
@@ -1397,7 +1399,9 @@ function Leads({
   const to = scenes(book).filter(
     ({ place, card }) =>
       needs(place.guard).includes(cue) ||
-      card.parts.some((x) => needs(x.guard).includes(cue)),
+      (card.loaded === false && card.stats
+        ? (card.stats.guards ?? []).includes(cue)
+        : card.parts.some((x) => needs(x.guard).includes(cue))),
   );
   const first = store
     .page(p)

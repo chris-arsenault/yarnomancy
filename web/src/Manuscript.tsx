@@ -1,4 +1,11 @@
-import { Fragment, memo, useMemo, useRef, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   BookOpen,
   ChevronLeft,
@@ -41,7 +48,7 @@ import {
 } from "./model";
 import { filled, isFolder, locked, roomy, typeOf } from "./folders";
 import { addTo, GapButton, stageMenu, typeMenu } from "./FolderMenus";
-import { store, useStudio } from "./store";
+import { store, useHydrate, useStudio } from "./store";
 import { Art, cardName, choosePicture, Glyph, Icon, Item, pop } from "./ui";
 import { focusAfter, Plain } from "./Text";
 import {
@@ -244,7 +251,9 @@ function SceneBody({
         />
       </div>
       <PageDetails p={p} place={place} readOnly={readOnly} />
-      {layoutOf(p.kind) === "Prose" && longForm ? (
+      {p.loaded === false ? (
+        <p className="none">Loading page…</p>
+      ) : layoutOf(p.kind) === "Prose" && longForm ? (
         <ProseEditor
           {...{
             p,
@@ -295,6 +304,7 @@ function SceneBody({
         )
       )}
       {!readOnly &&
+        p.loaded !== false &&
         layoutOf(p.kind) !== "Mission" &&
         !(layoutOf(p.kind) === "Prose" && longForm) && (
           <div className="more">
@@ -490,6 +500,7 @@ export function guardMenu(
 }
 function Details({ id }: { id: string }) {
   useStudio();
+  useHydrate([id]);
   const p = store.page(id);
   if (!p) return null;
   const set = (k: "synopsis" | "notes") => (v: string) =>
@@ -749,19 +760,25 @@ export function cardMenu(
         <>
           <Item
             icon={Copy}
-            run={() =>
-              addCard(
-                p.kind,
-                { after: place, stage: o.stage },
-                {
-                  ...p,
-                  id: newId(nameOf(p)),
-                  version: 0,
-                  title: nameOf(p) + " (copy)",
-                  parts: p.parts.map((b) => ({ ...b, id: newId(b.kind) })),
-                },
-              )
-            }
+            run={() => {
+              void store.hydrate([p.id]).then(() => {
+                const full = store.page(p.id) || p;
+                addCard(
+                  full.kind,
+                  { after: place, stage: o.stage },
+                  {
+                    ...full,
+                    id: newId(nameOf(full)),
+                    version: 0,
+                    title: nameOf(full) + " (copy)",
+                    parts: full.parts.map((b) => ({
+                      ...b,
+                      id: newId(b.kind),
+                    })),
+                  },
+                );
+              });
+            }}
           >
             Duplicate
           </Item>
@@ -849,6 +866,15 @@ export function Manuscript() {
     above.unshift(o);
   }
   const act = section ? titled(at!) : undefined;
+  const activeIds = [
+    ...(act ? [act.id] : []),
+    ...inside.filter((o) => !isFolder(book, titled(o))).map((o) => o.page),
+  ];
+  useHydrate(activeIds);
+  useEffect(() => {
+    const near = [before?.page, after?.page].filter(Boolean) as string[];
+    if (near.length) store.prefetch(near);
+  }, [before?.page, after?.page]);
   const show = (o: Place) => {
     const p = titled(o);
     if (!p) return null;

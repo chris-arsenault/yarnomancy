@@ -36,7 +36,7 @@ import {
   type Page,
 } from "./model";
 import { rehome } from "./merge";
-import { store, useStudio } from "./store";
+import { store, useHydrate, useStudio } from "./store";
 import { ThreadLines } from "./ThreadLines";
 import { Ask, Glyph, Icon, Item, Pick, pop } from "./ui";
 import { focusOn, Plain, Rich } from "./Text";
@@ -82,7 +82,12 @@ const planned = (b: Book) =>
     );
 let carried: { p: string; b: string } | undefined;
 export function Threads() {
-  const { key } = useStudio().state!;
+  const { key, book } = useStudio().state!;
+  const planIds = book.pages
+    .filter((p) => tale.includes(p.kind))
+    .map((p) => p.id);
+  const ready = useHydrate(planIds);
+  if (!ready) return <p className="none">Loading threads…</p>;
   return <Lanes key={key} />;
 }
 function Lanes() {
@@ -111,6 +116,10 @@ function Lanes() {
   const detail = useRef<HTMLDivElement>(null);
   const all = plans.flatMap((p) => p.parts.map((b) => ({ p, b })));
   const at = all.find((x) => x.b.id === u.beat) || all[0];
+  const atCardId = at?.b.destination
+    ? book.order.find((o) => o.id === at.b.destination)?.page || ""
+    : "";
+  useHydrate(atCardId ? [atCardId] : []);
   const tone = (p: Page) => tones[plans.indexOf(p) % tones.length];
   const eras = book.library
     .filter((x) => !x.removed && x.kind === "Era")

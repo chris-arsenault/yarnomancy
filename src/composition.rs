@@ -172,6 +172,61 @@ pub fn discoveries(b: &Book, a: &Value) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
+fn window_screens(all: Vec<Value>, book: &Book, a: &Value) -> Value {
+    let total = all.len();
+    let cursor = a["cursor"].as_u64().unwrap_or(0) as usize;
+    let limit = a["limit"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
+    let toc: Vec<Value> = all
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let page_id = s(item, "page_id");
+            let title = if !page_id.is_empty() {
+                book.page(page_id).map(|p| book.name(p)).unwrap_or_default()
+            } else {
+                s(item, "screen").to_owned()
+            };
+            json!({
+                "index": index,
+                "placement": item["placement"],
+                "page_id": item["page_id"],
+                "kind": item["kind"],
+                "screen": item["screen"],
+                "sources": item["sources"],
+                "title": title,
+                "ends": item["ends"],
+            })
+        })
+        .collect();
+    let mut screens = Vec::new();
+    let mut bytes = 0usize;
+    let budget = 200_000usize;
+    for item in all.into_iter().skip(cursor).take(limit) {
+        let size = item.to_string().len();
+        if !screens.is_empty() && bytes + size > budget {
+            break;
+        }
+        bytes += size;
+        screens.push(item);
+    }
+    let next_idx = cursor + screens.len();
+    let next = (next_idx < total).then_some(next_idx);
+    json!({
+        "screens": screens,
+        "toc": toc,
+        "cursor": cursor,
+        "next": next,
+        "total": total,
+    })
+}
+
+pub fn reading_window(b: &Book, a: &Value) -> Result<Value> {
+    Ok(window_screens(reading(b, a)?, b, a))
+}
+pub fn experience_window(book: &Book, a: &Value) -> Result<Value> {
+    Ok(window_screens(experience(book, a)?, book, a))
+}
+
 /// The story in order, a card or one of its screens at a time.
 pub fn reading(b: &Book, a: &Value) -> Result<Vec<Value>> {
     // Without a placement, read to the end.
@@ -287,9 +342,18 @@ pub fn experience(book: &Book, a: &Value) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// The whole manuscript as writing, every branch included.
+/// One card or folder of the manuscript as writing, every branch included.
 pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
+    ensure!(
+        !within.trim().is_empty(),
+        "Supply within (a card or folder placement ID from read_index)"
+    );
     let part_of = book.within(within)?;
+    ensure!(
+        part_of.len() <= 25,
+        "That folder has {} placements (limit 25). Pass a narrower within folder, or use read_index and read_pages.",
+        part_of.len()
+    );
     let name = |id: &str| book.page(id).map_or("", |p| p.title.as_str());
     let passage = |x: &Part| {
         let image = matches!(x.kind(), "panel" | "image");
@@ -351,6 +415,7 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
     let route = route(book, a)?;
     let order = book.visible(&route);
     let mut result = vec![];
+    let include_writing = !s(a, "id").is_empty();
     for page in book
         .pages
         .iter()
@@ -379,7 +444,17 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
                 }
             }
             let source = at.map(|i| book.page(&order[i].page)).transpose()?;
-            steps.push(json!({"step":step,"shared_from":(home.id!=page.id).then_some(&home.id),"because":linked(book,|b|step.because().contains(&b.id)),"led_to":linked(book,|b|b.because().contains(&step.id)),"source":source.map(|p|book.name(p)),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
+            let writing = if include_writing {
+                source.map(|p| {
+                    p.parts
+                        .iter()
+                        .filter(|b| step.passages().is_empty() || step.passages().contains(&b.id))
+                        .collect::<Vec<_>>()
+                })
+            } else {
+                None
+            };
+            steps.push(json!({"step":step,"shared_from":(home.id!=page.id).then_some(&home.id),"because":linked(book,|b|step.because().contains(&b.id)),"led_to":linked(book,|b|b.because().contains(&step.id)),"source":source.map(|p|book.name(p)),"writing":writing,"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
         }
         result.push(json!({"title":page.title,"id":page.id,"kind":page.kind,"version":page.version,"synopsis":page.synopsis,"subject":page.subject,"time":page.time,"steps":steps}));
     }

@@ -152,7 +152,7 @@ async function folders() {
     m: folder + ".mission",
     j: folder + ".journal.kero-vale",
   });
-  const board = () => agent("read_storyboard", { manuscript });
+  const board = () => agent("read_index", { manuscript });
   let b = await board();
   assert.deepEqual(
     b.order.map((o) => [o.id, o.stage || ""]),
@@ -163,7 +163,10 @@ async function folders() {
       [folder + ".journal.kero-vale", "journal"],
     ],
   );
-  const title = (id) => b.pages.find((p) => p.id === id).title;
+  const title = (id) => {
+    const p = b.pages.find((x) => x.id === id);
+    return p.display || p.title;
+  };
   assert.equal(title(folder), "Receiving Light");
   assert.equal(title(folder + ".mission"), "Receiving Light: Mission");
   assert.equal(
@@ -171,7 +174,7 @@ async function folders() {
     "Receiving Light: Journal: Kero Vale",
   );
   assert.deepEqual(b.gaps, { [folder]: ["opening", "debrief"] });
-  assert.equal(b.folder_types.length, 2);
+  assert.equal(b.types.length, 2);
 
   // Writing into a gap needs only the folder, the stage and the words.
   const slot = (stage, page) => ({ parent: folder, stage, page });
@@ -222,7 +225,15 @@ async function folders() {
   );
   // The displayed name comes back as no title, and a card keeps its stage when edited.
   const card = b.pages.find((p) => p.id === folder + ".debrief");
-  await call("write_card", { page: { ...card, parts: ask } });
+  await call("write_card", {
+    page: {
+      id: card.id,
+      version: card.version,
+      kind: card.kind,
+      title: card.display,
+      parts: ask,
+    },
+  });
 
   // A change to the type reaches every folder, and cannot strand a card.
   const [opening, play, choice, journal] = level.stages;
@@ -266,9 +277,9 @@ async function folders() {
   const frozen = await call("freeze_milestone", { name: "Proof" });
   expected = plan.head;
   await call(define, level);
-  const pinned = await agent("read_storyboard", { edition: frozen.edition });
-  assert.equal(pinned.folder_types[0].stages[1].display, "Aftermath");
-  assert.equal((await board()).folder_types[0].stages[2].display, "Debrief");
+  const pinned = await agent("read_index", { edition: frozen.edition });
+  assert.equal(pinned.types[0].stages[1].display, "Aftermath");
+  assert.equal((await board()).types[0].stages[2].display, "Debrief");
   const { chunk } = await seed(
     "export_campaign",
     {
@@ -328,9 +339,7 @@ async function folders() {
     "runaway",
   ]);
   const stored = async (id) =>
-    (await seed("read_edition", { edition }, false)).book.pages.find(
-      (p) => p.id === id,
-    );
+    (await seed("read_pages", { edition, ids: [id] }, false)).pages[0];
   let kept = await stored("after-runaway");
   assert.equal(kept.title, "");
   assert.equal(kept.notes, "Earlier title: After Runaway");
@@ -450,7 +459,7 @@ async function naming() {
     at3: "an-empty-boat",
     at4: "an-empty-boat-2",
   });
-  const board = await agent("read_storyboard", { manuscript });
+  const board = await agent("read_index", { manuscript });
   assert.deepEqual(
     board.order.map((o) => [o.id, o.page, o.parent || ""]),
     [
@@ -461,7 +470,7 @@ async function naming() {
     ],
   );
   const known = board.pages.find((p) => p.kind === "Tutorial");
-  assert.equal(known.title, "A room on land: Tutorial");
+  assert.equal(known.display, "A room on land: Tutorial");
   const [thread] = await agent("read_plans", { manuscript, id: "who-rowed" });
   const { step } = thread.steps[0];
   assert.deepEqual(
@@ -498,9 +507,7 @@ async function naming() {
     ["the-oars-are-gone", "oars"],
   );
   const stored = async (id) =>
-    (await agent("read_edition", { edition })).book.pages.find(
-      (p) => p.id === id,
-    );
+    (await agent("read_pages", { edition, ids: [id] })).pages[0];
   const debts = await stored("debts");
   assert.match(
     await save(
@@ -548,16 +555,21 @@ async function naming() {
   await save({ page: { kind: "Scene", title: "A room on landing" }, parent });
   // The displayed name can come back in an edit, and is still not a title.
   const kept = await save({
-    page: { ...known, synopsis: "How to row", parts: [] },
+    page: {
+      id: known.id,
+      version: known.version,
+      kind: known.kind,
+      title: known.display,
+      synopsis: "How to row",
+      parts: [],
+    },
   });
   assert.equal(kept.pages[0].id, known.id);
   const read = async (id) =>
-    (await seed("read_edition", { edition }, false)).book.pages.find(
-      (p) => p.id === id,
-    );
+    (await seed("read_pages", { edition, ids: [id] }, false)).pages[0];
   assert.equal((await read(known.id)).title, "");
   // Out of its section, an untitled card has nothing to be known by.
-  const { order } = await agent("read_storyboard", { manuscript });
+  const { order } = await agent("read_index", { manuscript });
   const out = order.map((o) => (o.id === known.id ? { ...o, parent: "" } : o));
   out.push(out.splice(1, 1)[0]);
   assert.match(await save({ order: out }, true), /Give this Tutorial a title/);
@@ -685,7 +697,7 @@ async function slugs() {
   assert.equal(frozen.edition, "zoes-tide-first-proof");
   await tool("update_manuscript", { manuscript, title: "Renamed" });
   assert.equal(
-    (await tool("read_story", { manuscript })).edition,
+    (await tool("read_index", { manuscript })).edition.id,
     "zoes-tide-draft",
   );
 }
@@ -738,9 +750,7 @@ async function editorial() {
   });
   expected = first.head;
   const whole = async (id) =>
-    (await tool("read_edition", { edition })).book.pages.find(
-      (x) => x.id === id,
-    );
+    (await tool("read_pages", { edition, ids: [id] })).pages[0];
   // A save names the passages without repeating them.
   assert.deepEqual(
     first.pages[0].passages.map((x) => [x.id, x.kind, x.speaker]),
@@ -757,8 +767,7 @@ async function editorial() {
     part = page.parts[1],
     placement = first.placements[0].id;
   assert.equal(first.order, undefined, "a save lists only what it placed");
-  const orderNow = async () =>
-    (await tool("read_storyboard", { edition })).order;
+  const orderNow = async () => (await tool("read_index", { edition })).order;
   assert.equal(part.speaker, character.id);
   const initial = await tool("freeze_milestone", {
     ...context(),
@@ -773,8 +782,8 @@ async function editorial() {
     },
   });
   expected = change.head;
-  const old = await tool("read_edition", { edition: initial.edition });
-  assert.equal(old.book.pages.length, 1);
+  const old = await tool("read_index", { edition: initial.edition });
+  assert.equal(old.pages.length, 1);
   const finding = await tool("comment_on_story", {
     ...context(),
     placement,
@@ -856,11 +865,17 @@ async function editorial() {
   await tool("write_reference", {
     page: { ...character, title: "Captain Sara" },
   });
-  const frozen = await tool("read_edition", { edition: milestone.edition });
+  const frozen = await tool("read_index", { edition: milestone.edition });
+  assert.equal(frozen.library.find((x) => x.id === character.id).title, "Sara");
   assert.equal(
-    frozen.book.library.find((x) => x.id === character.id).title,
-    "Sara",
+    frozen.library.find((x) => x.id === character.id).parts,
+    undefined,
   );
+  const frozenChar = await tool("read_pages", {
+    edition: milestone.edition,
+    ids: [character.id],
+  });
+  assert.equal(frozenChar.library[0].title, "Sara");
   assert.match(
     await tool(
       "revise_passage",
@@ -876,44 +891,35 @@ async function editorial() {
     expected: initial.head,
   });
   assert.equal(
-    (await tool("read_edition", { edition: branch.edition })).book.pages.length,
+    (await tool("read_index", { edition: branch.edition })).pages.length,
     1,
   );
   const firstReader = await tool("read_experience", { edition, placement });
-  assert.equal(firstReader[0].passages[1].speaker, "Captain Sara");
+  assert.equal(firstReader.screens[0].passages[1].speaker, "Captain Sara");
   assert.doesNotMatch(
-    JSON.stringify(firstReader.map((x) => x.passages)),
+    JSON.stringify(firstReader.screens.map((x) => x.passages)),
     /secret|spoiler/i,
   );
-  const manuscript = await tool("read_edition", {
-    edition,
-    view: "manuscript",
-  });
+  // read_edition is removed: index + read_pages replace full-content dumps.
+  assert(!tools.some((t) => t.name === "read_edition"));
+  assert(!tools.some((t) => t.name === "read_storyboard"));
+  assert.match(
+    await tool("read_edition", { edition }, true),
+    /Unknown MCP tool/,
+  );
+  const idx = await tool("read_index", { edition });
   assert.equal(
-    manuscript.book.library.find((x) => x.id === character.id).title,
+    idx.library.find((x) => x.id === character.id).title,
     "Captain Sara",
   );
-  assert.doesNotMatch(
-    JSON.stringify(manuscript),
-    /secret identity|secret ending|secret notes/i,
-  );
-  const continuity = await tool("read_edition", {
+  assert.equal(idx.pages[0].parts, undefined);
+  assert.equal(idx.library[0].parts, undefined);
+  const fetched = await tool("read_pages", {
     edition,
-    view: "continuity",
+    ids: [page.id, character.id],
   });
-  assert.equal(
-    continuity.book.library.find((x) => x.id === character.id).notes,
-    "secret identity",
-  );
-  assert.doesNotMatch(
-    JSON.stringify(continuity),
-    /secret ending|secret notes/i,
-  );
-  const full = await tool("read_edition", { edition, view: "editorial" });
-  assert.match(JSON.stringify(full), /secret notes/);
-  assert.match(JSON.stringify(full), /secret ending/);
-  assert.deepEqual(full, await tool("read_edition", { edition }));
-  assert.equal("discussion" in full, false);
+  assert.equal(fetched.pages[0].notes, "secret ending");
+  assert.equal(fetched.library[0].notes, "secret identity");
   assert(!tools.some((t) => t.name === "ask_editor"));
   assert.match(await tool("ask_editor", { edition }, true), /Unknown MCP tool/);
   const malformed = [{ ...first.placements[0], parent: placement }];
@@ -921,7 +927,7 @@ async function editorial() {
     await tool("arrange_storyboard", { ...context(), order: malformed }, true),
     /parent/,
   );
-  assert.equal((await tool("read_storyboard", { edition })).order.length, 2);
+  assert.equal((await tool("read_index", { edition })).order.length, 2);
   const person = { edition, id: character.id };
   const original = await tool("read_character", {
     ...person,
@@ -1056,11 +1062,22 @@ async function ui() {
   };
   const story = async () => {
     const { editions } = await tool("studio");
-    const { edition, book } = await call("/api/read_edition", {
-      edition: editions.find((e) => e.title === "The Last Light" && !e.frozen)
-        .id,
-    });
-    return { ...book, id: edition.id, head: edition.head };
+    const id = editions.find(
+      (e) => e.title === "The Last Light" && !e.frozen,
+    ).id;
+    const idx = await call("/api/read_index", { edition: id });
+    const allIds = [...idx.pages, ...idx.plans].map((x) => x.id);
+    const full = allIds.length
+      ? (await call("/api/read_pages", { edition: id, ids: allIds })).pages
+      : [];
+    return {
+      types: idx.types,
+      order: idx.order,
+      pages: full,
+      library: idx.library,
+      id: idx.edition.id,
+      head: idx.edition.head,
+    };
   };
   const card = async (title) =>
     (await story()).pages.find((x) => x.title === title);
@@ -1335,7 +1352,7 @@ async function ui() {
     const edition = now.id;
     const placement = now.order.find((o) => o.page === comic.id).id;
     const reading = await tool("read_experience", { edition, placement });
-    const panels = reading.at(-1).passages;
+    const panels = reading.screens.at(-1).passages;
     assert.equal(panels.length, 4);
     for (const x of panels) {
       const art = await rpc("tools/call", {
@@ -1801,11 +1818,18 @@ async function ui() {
       (e) => e.title === "New story",
     ).id;
     const shed = async (title) => {
-      const { book } = await tool("read_edition", { edition: written1 });
-      const who = (id) => book.library.find((x) => x.id === id)?.title;
-      return book.pages
-        .find((x) => x.title === title)
-        .parts.map((b) => [b.kind, who(b.speaker), b.direction, b.body]);
+      const idx = await tool("read_index", { edition: written1 });
+      const who = (id) => idx.library.find((x) => x.id === id)?.title;
+      const target = idx.pages.find((x) => x.title === title);
+      const full = (
+        await tool("read_pages", { edition: written1, ids: [target.id] })
+      ).pages[0];
+      return full.parts.map((b) => [
+        b.kind,
+        who(b.speaker),
+        b.direction,
+        b.body,
+      ]);
     };
     assert.deepEqual(await shed("The boathouse"), [
       ["heading", undefined, undefined, "INT. BOATHOUSE, DAWN"],
@@ -2117,10 +2141,17 @@ async function ui() {
     // Neighbouring reveals fold into one row and one card, in their own order.
     const open = async () => {
       const { editions } = await tool("studio");
-      const v = await call("/api/read_edition", {
+      const v = await call("/api/read_index", {
         edition: editions.find((e) => e.title === "New story" && !e.frozen).id,
       });
-      return { ...v.book, id: v.edition.id, head: v.edition.head };
+      return {
+        types: v.types,
+        order: v.order,
+        pages: [...v.pages, ...v.plans],
+        library: v.library,
+        id: v.edition.id,
+        head: v.edition.head,
+      };
     };
     const told = await open();
     let expected = told.head;
@@ -2214,7 +2245,22 @@ async function stages() {
     false,
   );
   const { edition } = made;
-  const read = () => call("/api/read_edition", { edition });
+  const read = async () => {
+    const idx = await call("/api/read_index", { edition });
+    const allIds = [...idx.pages, ...idx.plans].map((x) => x.id);
+    const full = allIds.length
+      ? (await call("/api/read_pages", { edition, ids: allIds })).pages
+      : [];
+    return {
+      edition: idx.edition,
+      book: {
+        types: idx.types,
+        order: idx.order,
+        pages: full,
+        library: idx.library,
+      },
+    };
+  };
   const pages = [
     { id: "harbour", kind: "Sequence", title: "The harbour" },
     { id: "ring", kind: "Comic", title: "One ring" },
@@ -2584,7 +2630,7 @@ async function worlds() {
   const guides = await tool("read_guides", { edition: a.edition });
   const spot = await tool("write_card", {
     edition: a.edition,
-    expected: (await tool("read_story", { edition: a.edition })).head,
+    expected: (await tool("read_index", { edition: a.edition })).edition.head,
     page: { kind: "Prose", title: "Spot" },
   });
   const ready = (extra) =>
@@ -2745,13 +2791,24 @@ async function agents() {
     route: ["tell=silent"],
   });
   assert.deepEqual(
-    heard.map((x) => [x.placement, x.kind]),
+    heard.screens.map((x) => [x.placement, x.kind]),
     [
       ["p1", "Choice"],
       ["p3", "Scene"],
       ["p4", "Scene"],
     ],
   );
+  assert.equal(heard.total, 3);
+  assert.equal(heard.next, undefined);
+  const paged = await tool("read_experience", {
+    edition,
+    route: ["tell=silent"],
+    cursor: 0,
+    limit: 1,
+  });
+  assert.equal(paged.screens.length, 1);
+  assert.equal(paged.next, 1);
+  assert.equal(paged.toc.length, 3);
   await bad(
     "read_experience",
     { edition, route: ["tell=banana"] },
@@ -2769,7 +2826,7 @@ async function agents() {
   assert.equal(preview.preview, true);
   assert.equal(preview.head, undefined);
   assert.equal(
-    (await tool("read_storyboard", { edition })).edition.head,
+    (await tool("read_index", { edition })).edition.head,
     saved.head,
   );
   const said = await tool("write_card", spoken);
@@ -2799,22 +2856,22 @@ async function agents() {
   );
   // A manuscript ID is enough to read, comment, edit and answer.
   const { manuscript } = m;
-  const whole = await tool("read_story", { manuscript });
-  assert.equal(whole.edition, edition);
-  assert.deepEqual(
-    whole.cards.map((x) => [x.title, x.only_if, x.passages?.at(-1).text]),
-    [
-      ["ask", undefined, "Say nothing"],
-      ["loud", "tell=aloud", "She says it."],
-      ["quiet", "tell=silent", "She does not."],
-      ["after", undefined, "The cart goes over."],
-      ["Bridge", undefined, "Mind the third plank."],
-    ],
-  );
-  assert.equal(whole.cards[4].passages[0].speaker, "Ibby Sallow");
+  await bad("read_story", { manuscript, within: "" }, /Supply within/);
+  const bridge = await tool("read_story", {
+    manuscript,
+    within: said.placements[0].id,
+  });
+  assert.equal(bridge.edition, edition);
+  assert.equal(bridge.cards[0].passages[0].speaker, "Ibby Sallow");
+  assert.equal(bridge.cards[0].passages[0].text, "Mind the third plank.");
+  const hits = await tool("search", { manuscript, query: "third plank" });
+  assert.equal(hits.hits.length, 1);
+  assert.equal(hits.hits[0].placement, said.placements[0].id);
+  const whole = await tool("read_index", { manuscript });
+  assert.equal(whole.edition.id, edition);
   const asked = await tool("comment_on_story", {
     manuscript,
-    expected: whole.head,
+    expected: whole.edition.head,
     body: "Which plank?",
   });
   const waiting = async () =>
@@ -2841,19 +2898,24 @@ async function agents() {
     await tool("read_review_findings", { manuscript, status: "open" }),
     [],
   );
-  await bad("read_storyboard", {}, /Supply manuscript/);
-  await bad("read_storyboard", { manuscript: "no" }, /no manuscript/);
+  await bad("read_index", {}, /Supply manuscript/);
+  await bad("read_index", { manuscript: "no" }, /no manuscript/);
   await bad(
-    "read_storyboard",
+    "read_index",
     { manuscript, edition: n.edition },
     /another manuscript/,
   );
+  await bad(
+    "read_pages",
+    { edition, ids: Array.from({ length: 26 }, (_, i) => "id-" + i) },
+    /at most 25/,
+  );
   // A frozen copy does not count as a working edition, a second draft does.
-  const at = { manuscript, expected: whole.head };
+  const at = { manuscript, expected: whole.edition.head };
   await tool("freeze_milestone", { ...at, name: "Copy" });
-  await tool("read_storyboard", { manuscript });
+  await tool("read_index", { manuscript });
   await tool("branch_edition", { ...at, name: "Alt" });
-  await bad("read_storyboard", { manuscript }, /2 working editions.*Alt/);
+  await bad("read_index", { manuscript }, /2 working editions.*Alt/);
   await capabilities();
   console.log("Agent mistakes, branches, previews and sharing passed");
 }
@@ -2868,7 +2930,7 @@ async function capabilities() {
   for (const t of tools) {
     assert.equal(
       !!t.annotations?.readOnlyHint,
-      /^(read_|studio|prepare_|compare_|review_|reference_|check_|follow_|export_)/.test(
+      /^(read_|studio|prepare_|compare_|review_|reference_|check_|follow_|export_|search$)/.test(
         t.name,
       ),
       t.name,
@@ -2949,9 +3011,9 @@ async function capabilities() {
   const [listed] = await tool("read_library", {
     edition,
     query: "Town",
-    brief: true,
   });
   assert.equal(listed.parts, undefined);
+  assert.equal(listed.stats.parts, 1);
   const abroad = (verb) =>
     tool("write_reference", {
       page: {
@@ -3069,9 +3131,9 @@ async function capabilities() {
   assert.match(saved.warnings[1], /Passage 6.*sets zz/);
   assert.equal(saved.placements.length, 5);
   const told = async (route, more = {}) =>
-    (await tool("read_experience", { edition, route, ...more })).flatMap((x) =>
-      x.passages.map((p) => p.text),
-    );
+    (
+      await tool("read_experience", { edition, route, ...more })
+    ).screens.flatMap((x) => x.passages.map((p) => p.text));
   const ending = (route) => told(route, { within: "o-end" });
   assert.deepEqual(await ending(["tram=ari"]), [
     "Renn waves.",
@@ -3100,17 +3162,19 @@ async function capabilities() {
     route: ["medic=saved"],
   });
   assert.doesNotMatch(JSON.stringify(seen), /secret/);
-  assert.equal(seen[0].passages[0].caption, "ari will remember");
-  assert.equal(seen[1].passages[1].chosen, true);
-  assert.equal(seen[1].passages[1].sets, "medic=saved");
+  assert.equal(seen.screens[0].passages[0].caption, "ari will remember");
+  assert.equal(seen.screens[1].passages[1].chosen, true);
+  assert.equal(seen.screens[1].passages[1].sets, "medic=saved");
   const plan = { edition, experience: "play" };
   const screens = async (more) =>
-    (await tool("read_experience", { ...plan, ...more })).map((x) => x.screen);
+    (await tool("read_experience", { ...plan, ...more })).screens.map(
+      (x) => x.screen,
+    );
   assert.deepEqual(await screens({ screen: "s2" }), ["s1", "s2"]);
   assert.deepEqual(await screens({ within: "s2" }), ["s2"]);
 
   // One act at a time, never mistaken for the whole order.
-  const act = await tool("read_storyboard", { edition, within: "o-act" });
+  const act = await tool("read_index", { edition, within: "o-act" });
   assert.equal(act.order, undefined);
   assert.deepEqual(
     act.placements.map((x) => x.id),
@@ -3120,12 +3184,13 @@ async function capabilities() {
     act.plans.map((x) => x.id),
     ["play"],
   );
-  const part = await tool("read_edition", { edition, within: "o-end" });
-  assert.equal(part.book.order, undefined);
+  const part = await tool("read_index", { edition, within: "o-end" });
+  assert.equal(part.order, undefined);
   assert.deepEqual(
-    part.book.library.map((x) => x.id),
+    part.library.map((x) => x.id),
     ["g-ari"],
   );
+  assert.equal(part.pages[0].parts, undefined);
   const written = await tool("read_story", { edition, within: "o-act" });
   assert.equal(written.cards.length, 3);
   assert.equal(written.cards[2].passages[1].sets, "medic=saved");
@@ -3272,8 +3337,8 @@ async function composition() {
   const first = await tool("continue_reading", { reading: screening.reading });
   assert.deepEqual(
     first.story[0].passages,
-    (await tool("read_experience", { ...scope, route: ["result=success"] }))[0]
-      .passages,
+    (await tool("read_experience", { ...scope, route: ["result=success"] }))
+      .screens[0].passages,
   );
   assert.doesNotMatch(JSON.stringify(first.story), /unseen|Only the editor/);
   assert.match(
@@ -3285,7 +3350,7 @@ async function composition() {
     /screen stops/,
   );
   assert.deepEqual(
-    blind[0].passages.map((p) => p.text),
+    blind.screens[0].passages.map((p) => p.text),
     [
       "Hang on.",
       "The cable snaps.",
@@ -3301,17 +3366,23 @@ async function composition() {
         route: ["result=success"],
         screen: "two",
       })
-    ).length,
+    ).screens.length,
     2,
   );
   assert.match(
     await tool("read_experience", { ...scope, screen: "two" }, true),
     /route/,
   );
-  assert.equal((await tool("read_storyboard", { edition })).pages.length, 3);
+  assert.equal((await tool("read_index", { edition })).pages.length, 3);
+  const allPlans = await tool("read_plans", { edition });
+  assert.equal(
+    allPlans.find((x) => x.id === "arc").steps[0].writing,
+    undefined,
+  );
   const [arc] = await tool("read_plans", { edition, id: "arc" });
   assert.equal(arc.steps[1].intervening_cards, 1);
   assert(arc.steps[0].intersections.some((p) => p.id === "thread"));
+  assert(arc.steps[0].writing.length > 0);
   const locked = await tool("freeze_milestone", {
     edition,
     expected: saved.head,
@@ -3324,7 +3395,7 @@ async function composition() {
     part: { ...pages[0].parts[0], body: "Hold fast." },
   });
   assert.equal(
-    (await tool("read_experience", scope))[0].passages[0].text,
+    (await tool("read_experience", scope)).screens[0].passages[0].text,
     "Hold fast.",
   );
   assert.deepEqual(
@@ -3372,7 +3443,12 @@ async function composition() {
   assert(!(await names(edition)).includes("Spare"));
   assert((await names(kept.edition)).includes("Spare"));
   assert.match(
-    JSON.stringify(await tool("read_edition", { edition, view: "manuscript" })),
+    JSON.stringify(
+      await tool("read_experience", {
+        edition,
+        within: spoken.placements[0].id,
+      }),
+    ),
     /Spare/,
   );
   // The story that still names a deleted character can go on being edited.
@@ -3457,15 +3533,15 @@ async function formats() {
     await tool("arrange_storyboard", wrong, true),
     /Mission briefing accepts/,
   );
-  const before = await tool("read_edition", { edition });
+  const before = await tool("read_index", { edition });
   assert.equal(before.edition.head, made.head);
-  assert.equal(before.book.pages[0].id, "plan");
-  assert(!before.book.library.some((p) => p.id === "speaker"));
+  assert.equal(before.plans[0].id, "plan");
+  assert(!before.library.some((p) => p.id === "speaker"));
   const saved = await tool("arrange_storyboard", save);
   assert.equal(saved.references[0].id, "speaker");
-  const after = await tool("read_edition", { edition });
-  assert.deepEqual(after.book.pages.map((p) => p.id).sort(), ["intro", "rest"]);
-  assert(after.book.library.some((p) => p.id === "speaker"));
+  const after = await tool("read_index", { edition });
+  assert.deepEqual(after.pages.map((p) => p.id).sort(), ["intro", "rest"]);
+  assert(after.library.some((p) => p.id === "speaker"));
 }
 
 async function facts() {
@@ -3572,11 +3648,10 @@ async function facts() {
       ["Ann", "answered or unknown"],
     ],
   );
-  for (const view of ["manuscript", "continuity"])
-    assert.doesNotMatch(
-      JSON.stringify(await tool("read_edition", { edition, view })),
-      /secret change/,
-    );
+  assert.doesNotMatch(
+    JSON.stringify(await tool("read_experience", { edition })),
+    /secret change/,
+  );
 
   // A reader gets one part at a time, and only the tools for reading it.
   const { reading, connect, stops } = await tool("start_reading", {
@@ -3607,7 +3682,7 @@ async function facts() {
     listed.result.tools.map((t) => t.name),
     ["continue_reading", "read_art"],
   );
-  assert((await reader("read_story", { edition }))[0]);
+  assert((await reader("read_story", { edition, within: "f1" }))[0]);
   assert((await reader("continue_reading", { reading: "other" }))[0]);
   const [, one] = await reader("continue_reading", { reading });
   assert.match(one, /rang twice/);
@@ -3633,15 +3708,13 @@ async function facts() {
   assert.equal(record.stops[0].notes.wondering, "Who rang it?");
 
   // Rewriting a line lets go of the beat that pointed at it, and says so.
-  const now = await tool("read_story", { edition });
+  const now = await tool("read_index", { edition });
   const current = async (id) =>
-    (await tool("read_edition", { edition })).book.pages.find(
-      (x) => x.id === id,
-    );
+    (await tool("read_pages", { edition, ids: [id] })).pages[0];
   const f3 = await current("f3");
   const redraft = await tool("write_card", {
     edition,
-    expected: now.head,
+    expected: now.edition.head,
     page: { ...f3, parts: [] },
     script: "A boy lets go of the rope.",
   });
@@ -3786,14 +3859,15 @@ async function flexible() {
     },
   });
   const route = { edition, route: ["power=on"] };
-  const story = await tool("read_story", { edition });
+  const story = await tool("read_story", { edition, within: "hall" });
   assert.equal(story.discoveries.length, 1);
   const context = await tool("prepare_scene", { edition, placement: "stub" });
   assert.equal(context.placement.parent, "hall");
   assert(!context.before && !context.after);
-  assert.equal(story.unplaced.length, 1);
+  const idxFlex = await tool("read_index", { edition });
+  assert.equal(idxFlex.order.filter((o) => o.mode === "unplaced").length, 1);
   assert.deepEqual(
-    (await tool("read_experience", route)).map((s) => s.placement),
+    (await tool("read_experience", route)).screens.map((s) => s.placement),
     ["intro", "other"],
   );
   assert.deepEqual(await tool("read_discoveries", { edition }), []);
@@ -3960,7 +4034,7 @@ async function gameplay() {
   const raider = first.named["e-raider"];
 
   // Missing Gameplay stage is reported in gaps.
-  const sbBefore = await agent("read_storyboard", { edition });
+  const sbBefore = await agent("read_index", { edition });
   assert.deepEqual(sbBefore.gaps[l1], ["gameplay"]);
 
   // Fill Gameplay stage in level 1.
@@ -3990,17 +4064,17 @@ async function gameplay() {
   });
   const gp1Id = gp1.placements[0].id;
 
-  // read_storyboard surfaces Gameplay items and author_only at a glance.
-  const sb = await agent("read_storyboard", { edition });
+  // read_index surfaces Gameplay items and author_only at a glance.
+  const sb = await agent("read_index", { edition });
   const gpMeta = sb.pages.find((p) => p.id === gp1.pages[0].id);
   assert.equal(gpMeta.author_only, true);
   assert(
-    gpMeta.items.some((x) => x.includes("2x Raider (Initial)")),
-    JSON.stringify(gpMeta.items),
+    gpMeta.stats.gameplay.some((x) => x.includes("2x Raider (Initial)")),
+    JSON.stringify(gpMeta.stats.gameplay),
   );
   assert(
-    gpMeta.items.some((x) => x.includes("Deadline: 7 rounds")),
-    JSON.stringify(gpMeta.items),
+    gpMeta.stats.gameplay.some((x) => x.includes("Deadline: 7 rounds")),
+    JSON.stringify(gpMeta.stats.gameplay),
   );
 
   // prepare_scene on sibling Opening card automatically surfaces folder, Gameplay card and Raider dossier.
@@ -4026,23 +4100,19 @@ async function gameplay() {
   assert.equal(entry.appearances.length, 2);
   assert.equal(entry.appearances[0].mentions[0].count, 2);
 
-  // read_story marks Gameplay author_only, while read_experience, blind reading, manuscript view and .yarn exclude it.
-  const story = await agent("read_story", { edition });
+  // read_story marks Gameplay author_only, while read_experience, blind reading, and .yarn exclude it.
+  const story = await agent("read_story", { edition, within: l1 });
   const gpStory = story.cards.find((c) => c.placement === gp1Id);
   assert.equal(gpStory.author_only, true);
   assert.equal(gpStory.passages[1].target_name, "Raider");
 
   const exp = await agent("read_experience", { edition });
-  assert(!exp.some((x) => x.placement === gp1Id));
+  assert(!exp.screens.some((x) => x.placement === gp1Id));
   assert.doesNotMatch(JSON.stringify(exp), /7 rounds|two raiders/);
 
   const blind = await agent("start_reading", { edition });
   const step1 = await agent("continue_reading", { reading: blind.reading });
   assert.doesNotMatch(JSON.stringify(step1), /7 rounds|two raiders/);
-
-  const ms = await agent("read_edition", { edition, view: "manuscript" });
-  assert(!ms.book.pages.some((p) => p.kind === "Gameplay"));
-  assert(!ms.book.order.some((o) => o.id === gp1Id));
 
   // follow_choice and check_story see choice -> Gameplay effect without flagging warn as unused.
   const checked = await agent("check_story", { edition });
@@ -4322,11 +4392,11 @@ async function narrativeExtensions() {
 
   // Audience reading keeps annotations and image treatment.
   const exp = await agent("read_experience", { edition });
-  const kinds = exp[0].passages.map((x) => x.kind);
+  const kinds = exp.screens[0].passages.map((x) => x.kind);
   assert.deepEqual(kinds, ["paragraph", "annotation", "image"]);
-  assert.equal(exp[0].passages[1].category, "skepticism");
-  assert.equal(exp[0].passages[1].display, "margin");
-  assert.equal(exp[0].passages[2].treatment, "plate");
+  assert.equal(exp.screens[0].passages[1].category, "skepticism");
+  assert.equal(exp.screens[0].passages[1].display, "margin");
+  assert.equal(exp.screens[0].passages[2].treatment, "plate");
 
   // World entry inspection surfaces plans bound via subject.
   const entry = await agent("read_world_entry", { edition, id: accordId });
@@ -4485,9 +4555,10 @@ async function importance() {
   });
   await agent(define, { id: "recurring", name: "Returning", rank: 5 });
   assert.equal((await tiers())[0].name, "Returning");
-  const { library } = await agent("read_world", { world, brief: true });
+  const { library } = await agent("read_world", { world });
   const brief = library.find((x) => x.id === wren.id);
-  assert.equal(brief.importance, "recurring");
+  assert.equal(brief.profile.importance, "recurring");
+  assert.equal(brief.parts, undefined);
 
   // A tier stays while someone has it. Deleting it clears deleted characters.
   await refuse(define, { id: "recurring", removed: true }, /first: Wren/);
@@ -4658,21 +4729,38 @@ async function narrativeUi() {
   });
   const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
+  const apiCalls = [];
   p.on("pageerror", (e) => errors.push(e.message));
+  p.on("request", (req) => {
+    const url = req.url();
+    const m = url.match(/\/api\/([a-z_]+)/);
+    if (m) apiCalls.push(m[1]);
+  });
   p.setDefaultTimeout(6000);
   await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
   await p.goto(base);
 
-  // Storyboard shows Export manuscript button on Story order.
+  // Storyboard shows Export manuscript button on Story order, using read_index (never read_edition).
   await p.getByRole("button", { name: "Export manuscript" }).waitFor();
+  assert(apiCalls.includes("read_index"));
+  assert(!apiCalls.includes("read_edition"));
+  assert(!apiCalls.includes("read_pages"));
 
-  // Open the Prose card and switch into Long-form mode.
+  // Open the Prose card (hydrates via read_pages) and switch into Long-form mode.
   await p.getByText("Opening Chronicle").first().click();
   const modeBtn = p.getByRole("button", { name: "Long-form" });
   await modeBtn.waitFor();
   await modeBtn.click();
   await p.locator(".prose-sheet").waitFor();
   await p.getByText("Verified in core sample IV.").waitFor();
+  assert(apiCalls.includes("read_pages"));
+
+  // Reloading serves Opening Chronicle from the IndexedDB versioned cache with zero read_pages calls.
+  apiCalls.length = 0;
+  await p.reload();
+  await p.getByText("Verified in core sample IV.").waitFor();
+  assert(apiCalls.includes("read_index"));
+  assert(!apiCalls.includes("read_pages"));
 
   // Switch to Threads, collapse the Part I folder, then toggle Chronology view.
   await p.getByRole("button", { name: "Threads" }).click();

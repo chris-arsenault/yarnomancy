@@ -65,7 +65,7 @@ export async function download(call, edition, experience) {
 }
 
 async function hasExperience(call, edition, id) {
-  const board = await call("read_storyboard", { edition: edition.id });
+  const board = await call("read_index", { edition: edition.id });
   return board.plans?.some((p) => p.kind === "Experience" && p.id === id);
 }
 

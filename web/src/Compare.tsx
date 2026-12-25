@@ -12,8 +12,8 @@ import {
 import { type Block, type Page, type State } from "./model";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { same } from "./merge";
-import { editionQuery } from "./query";
-import { store, useCatalog, useStudio } from "./store";
+import { editionQuery, fetchPages } from "./query";
+import { store, useCatalog, useHydrate, useStudio } from "./store";
 import { Art, Recording, cardName, Glyph, Icon, Item, pop } from "./ui";
 import { getUi, go, tierOf, toneMap, useUi } from "./studio";
 import { kinds } from "./Passage";
@@ -73,7 +73,55 @@ const text = (b?: Block) =>
         .filter(Boolean)
         .join("\n")
     : "";
-const core = (p?: Page) => p && { ...p, version: 0 };
+const core = (p?: Page) => {
+  if (!p) return undefined;
+  const {
+    version: _v,
+    loaded: _l,
+    stats: _s,
+    beats_at: _b,
+    display: _d,
+    author_only: _a,
+    ...rest
+  } = p;
+  void _v;
+  void _l;
+  void _s;
+  void _b;
+  void _d;
+  void _a;
+  return rest;
+};
+
+function headerChanged(was?: Page, now?: Page) {
+  if (!was || !now) return was !== now;
+  if (
+    was.version === now.version &&
+    was.loaded === false &&
+    now.loaded === false
+  ) {
+    return false;
+  }
+  if (was.loaded !== false && now.loaded !== false) {
+    return !same(core(was), core(now));
+  }
+  return (
+    was.version !== now.version ||
+    was.kind !== now.kind ||
+    was.title !== now.title ||
+    was.synopsis !== now.synopsis ||
+    was.cover !== now.cover ||
+    was.audio !== now.audio ||
+    was.subject !== now.subject ||
+    !!was.removed !== !!now.removed ||
+    !same(was.purpose, now.purpose) ||
+    !same(was.time, now.time) ||
+    !same(was.fields, now.fields) ||
+    !same(was.links, now.links) ||
+    !same(was.profile, now.profile) ||
+    !same(was.stats, now.stats)
+  );
+}
 
 export function Compare() {
   const { state } = useStudio();
@@ -110,15 +158,14 @@ export function Compare() {
         ...old.book.order.filter((o) => !book.order.some((x) => x.id === o.id)),
       ]
     : [];
-  const rows = order.flatMap((o) => {
+  const candidateRows = order.flatMap((o) => {
     const now = book.pages.find(
       (p) => p.id === o.page && book.order.some((x) => x.id === o.id),
     );
     const was = old!.book.pages.find((p) => p.id === o.page);
-    if (same(core(was), core(now))) return [];
-    return [{ o, was, now }];
+    return headerChanged(was, now) ? [{ o, was, now }] : [];
   });
-  const plans = (old ? [...book.pages, ...old.book.pages] : [])
+  const candidatePlans = (old ? [...book.pages, ...old.book.pages] : [])
     .filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i)
     .filter((p) => !order.some((o) => o.page === p.id))
     .concat(
@@ -132,8 +179,62 @@ export function Compare() {
       const there = (x?: Page) => (x?.removed ? undefined : x);
       const was = there(find(old!)),
         now = there(find(state!));
-      return same(core(was), core(now)) ? [] : [{ was, now }];
+      return headerChanged(was, now) ? [{ was, now }] : [];
     });
+  const [limit, setLimit] = useState(25);
+  useEffect(() => setLimit(25), [other]);
+  const visibleRows = candidateRows.slice(0, limit);
+  const visiblePlans = candidatePlans.slice(
+    0,
+    Math.max(0, limit - visibleRows.length),
+  );
+  const needNow = [
+    ...visibleRows.flatMap((r) => (r.now ? [r.now.id] : [])),
+    ...visiblePlans.flatMap((r) => (r.now ? [r.now.id] : [])),
+  ];
+  const needWas = [
+    ...visibleRows.flatMap((r) =>
+      r.was && r.was.loaded === false ? [r.was.id] : [],
+    ),
+    ...visiblePlans.flatMap((r) =>
+      r.was && r.was.loaded === false ? [r.was.id] : [],
+    ),
+  ];
+  const nowReady = useHydrate(needNow);
+  const oldHydrated = useQuery({
+    queryKey: ["compare-pages", other, needWas.join(",")],
+    enabled: !!old && needWas.length > 0,
+    queryFn: () => fetchPages(other, !!old!.selection.frozen, needWas),
+    staleTime: 0,
+  });
+  const oldMap = new Map<string, Page>([
+    ...(oldHydrated.data?.pages ?? []).map((p): [string, Page] => [p.id, p]),
+    ...(oldHydrated.data?.library ?? []).map((p): [string, Page] => [p.id, p]),
+  ]);
+  const resolveOld = (p?: Page) => (p ? oldMap.get(p.id) || p : undefined);
+  const rows = visibleRows.flatMap(({ o, was, now }) => {
+    const w = resolveOld(was);
+    if (
+      w?.loaded !== false &&
+      now?.loaded !== false &&
+      same(core(w), core(now))
+    )
+      return [];
+    return [{ o, was: w, now }];
+  });
+  const plans = visiblePlans.flatMap(({ was, now }) => {
+    const w = resolveOld(was);
+    if (
+      w?.loaded !== false &&
+      now?.loaded !== false &&
+      same(core(w), core(now))
+    )
+      return [];
+    return [{ was: w, now }];
+  });
+  const loadingDiff =
+    !nowReady || (needWas.length > 0 && oldHydrated.isPending);
+  const totalCandidates = candidateRows.length + candidatePlans.length;
   const moved =
     old &&
     !same(
@@ -170,27 +271,40 @@ export function Compare() {
             Freeze a copy or start a second version to compare your writing.
           </p>
         )}
-        {old && !rows.length && !plans.length && !moved && (
+        {old && !loadingDiff && !rows.length && !plans.length && !moved && (
           <p className="same">These two versions are the same.</p>
         )}
+        {loadingDiff && <p className="same">Loading differences…</p>}
         {moved && (
           <p className="same">Page placement, order or conditions changed.</p>
         )}
-        {rows.map(({ o, was, now }) => (
-          <Changed
-            key={o.id}
-            {...{ was, now, who, tones }}
-            restore={edition.frozen ? undefined : () => restore(was, now)}
-          />
-        ))}
-        {plans.length > 0 && <div className="act">Cast, lore and threads</div>}
-        {plans.map(({ was, now }) => (
-          <Changed
-            key={(now || was)!.id}
-            {...{ was, now, who, tones }}
-            restore={edition.frozen ? undefined : () => restore(was, now)}
-          />
-        ))}
+        {!loadingDiff &&
+          rows.map(({ o, was, now }) => (
+            <Changed
+              key={o.id}
+              {...{ was, now, who, tones }}
+              restore={edition.frozen ? undefined : () => restore(was, now)}
+            />
+          ))}
+        {!loadingDiff && plans.length > 0 && (
+          <div className="act">Cast, lore and threads</div>
+        )}
+        {!loadingDiff &&
+          plans.map(({ was, now }) => (
+            <Changed
+              key={(now || was)!.id}
+              {...{ was, now, who, tones }}
+              restore={edition.frozen ? undefined : () => restore(was, now)}
+            />
+          ))}
+        {!loadingDiff && totalCandidates > limit && (
+          <p className="same">
+            Showing {limit} of {totalCandidates} changed items.{" "}
+            <button className="quiet" onClick={() => setLimit((n) => n + 25)}>
+              Load more changes
+            </button>
+          </p>
+        )}
       </div>
       <div className="vb">
         <Glyph icon={X} tip="Close comparison  Esc" run={() => go(u.back)} />

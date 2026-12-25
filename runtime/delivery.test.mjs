@@ -104,7 +104,7 @@ async function project(t) {
   function respond(name, args) {
     const { edition, offset, route } = args;
     if (name === "studio") return { editions };
-    if (name === "read_storyboard")
+    if (name === "read_index")
       return {
         plans: edition === "other" ? [] : [{ kind: "Experience", id: "play" }],
       };
@@ -128,21 +128,26 @@ async function project(t) {
         choices: [{ title: "Greeting", problem: "Check this." }],
       };
     if (name === "read_experience")
-      return [
-        {
-          screen: "start",
-          sources: ["greeting"],
-          passages: [
-            { kind: "line", speaker: "Jo", text: state.message },
-            {
-              kind: "option",
-              text: "Open",
-              sets: "door=open",
-              chosen: route.includes("door=open"),
-            },
-          ],
-        },
-      ];
+      return {
+        screens: [
+          {
+            screen: "start",
+            sources: ["greeting"],
+            passages: [
+              { kind: "line", speaker: "Jo", text: state.message },
+              {
+                kind: "option",
+                text: "Open",
+                sets: "door=open",
+                chosen: route.includes("door=open"),
+              },
+            ],
+          },
+        ],
+        toc: [{ index: 0, screen: "start", sources: ["greeting"], title: "start" }],
+        cursor: 0,
+        total: 1,
+      };
     throw Error("Unexpected tool " + name);
   }
   const server = createServer(async (req, res) => {
@@ -327,16 +332,21 @@ test("sampled levels check banter, gated lore and discovery history against stud
     const line = { kind: "line", speaker: "Jo", text: "Morning." };
     const chosen = args.route.includes("door=open");
     if (name === "read_experience")
-      return [
-        {
-          screen: "start",
-          sources: ["greeting"],
-          passages: [
-            line,
-            { kind: "option", text: "Open", sets: "door=open", chosen },
-          ],
-        },
-      ];
+      return {
+        screens: [
+          {
+            screen: "start",
+            sources: ["greeting"],
+            passages: [
+              line,
+              { kind: "option", text: "Open", sets: "door=open", chosen },
+            ],
+          },
+        ],
+        toc: [{ index: 0, screen: "start", sources: ["greeting"], title: "start" }],
+        cursor: 0,
+        total: 1,
+      };
     assert.equal(name, "read_discoveries");
     const pool = [
       { placement: "talk", game: { banter: true }, passages: [line] },

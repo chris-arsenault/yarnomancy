@@ -134,19 +134,22 @@ export function rehome(b: Book, drop: string[]): Page[] {
 // Links into removed writing would make the edition invalid, so drop them in the
 // same step that removes their source.
 export function unlink(b: Book): Page[] {
-  const threads = new Set(
-    b.pages.filter((p) => plans.includes(p.kind)).map((p) => p.id),
-  );
+  const allPlans = b.pages.filter((p) => plans.includes(p.kind));
+  const threads = new Set(allPlans.map((p) => p.id));
+  const plansLoaded = allPlans.every((p) => p.loaded !== false);
   const beats = new Set(b.pages.flatMap((p) => p.parts.map((x) => x.id)));
   const links = (x: Block): Block => {
     const lines = x.threads.filter((id) => threads.has(id));
-    const because = x.because.filter((id) => beats.has(id));
+    const because = plansLoaded
+      ? x.because.filter((id) => beats.has(id))
+      : x.because;
     return lines.length === x.threads.length &&
       because.length === x.because.length
       ? x
       : { ...x, threads: lines, because };
   };
   return b.pages.flatMap((p) => {
+    if (p.loaded === false) return [];
     let touched = false;
     const parts = p.parts.flatMap((was) => {
       const x = links(was);
@@ -160,6 +163,7 @@ export function unlink(b: Book): Page[] {
           ? []
           : [{ ...x, destination: "", passages: [] }];
       }
+      if (src.loaded === false) return [x];
       const kept = x.passages.filter((id) =>
         src.parts.some((q) => q.id === id),
       );

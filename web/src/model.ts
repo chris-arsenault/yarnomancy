@@ -54,6 +54,28 @@ export type Block = {
   target: string;
   count: number;
 };
+export type PageStats = {
+  parts: number;
+  words?: number;
+  lines?: number;
+  panels?: number;
+  options?: number;
+  goals?: number;
+  units?: number;
+  rules?: number;
+  branches?: boolean;
+  speakers?: string[];
+  spoken?: Record<string, number>;
+  refs?: string[];
+  guards?: string[];
+  part_kinds?: string[];
+  gameplay?: string[];
+};
+export type OutcomeGroup = {
+  key: string;
+  title: string;
+  items: { term: string; label: string }[];
+};
 export type Purpose = { wants: string; obstacle: string; change: string };
 export type Page = {
   id: string;
@@ -80,6 +102,12 @@ export type Page = {
     // The ID of a tier in the catalog.
     importance?: string;
   } | null;
+  // Client-only index metadata, stripped before sending to the server.
+  loaded?: boolean;
+  stats?: PageStats;
+  beats_at?: string[];
+  display?: string;
+  author_only?: boolean;
 };
 export const ordered = (o: Place) => !o.mode || o.mode === "ordered";
 export type Place = {
@@ -147,6 +175,34 @@ export type Book = {
   order: Place[];
   pages: Page[];
   library: Page[];
+  outcomes?: OutcomeGroup[];
+};
+export type TocEntry = {
+  index: number;
+  placement?: string;
+  page_id?: string;
+  kind?: string;
+  screen?: string;
+  sources?: string[];
+  title: string;
+  ends?: boolean;
+};
+export type ScreenWindow = {
+  screens: Screen[];
+  toc: TocEntry[];
+  cursor: number;
+  next?: number;
+  total: number;
+};
+export type SearchHit = {
+  id: string;
+  library: boolean;
+  kind: string;
+  title: string;
+  placement?: string;
+  part_id?: string;
+  speaker?: string;
+  snippet: string;
 };
 export type Finding = {
   id: string;
@@ -254,12 +310,52 @@ const cleanTime = (t?: Chronology | null): Chronology | undefined => {
 // Only the editing controls need defaults for fields absent from this variant.
 export const fromWire = (p: Page): Page => ({
   ...p,
-  parts: p.parts.map((b) => ({ ...emptyBlock, ...b })),
+  loaded: true,
+  parts: (p.parts || []).map((b) => ({ ...emptyBlock, ...b })),
+});
+export const fromHeader = (
+  h: Partial<Page> & { id: string; kind: string },
+): Page => ({
+  id: h.id,
+  version: h.version ?? 0,
+  title: h.title ?? "",
+  kind: h.kind,
+  synopsis: h.synopsis ?? "",
+  notes: h.notes ?? "",
+  cover: h.cover ?? "",
+  audio: h.audio ?? "",
+  subject: h.subject ?? "",
+  removed: h.removed ?? false,
+  scopes: h.scopes ?? [],
+  links: h.links ?? [],
+  fields: h.fields,
+  purpose: h.purpose,
+  time: h.time,
+  profile: h.profile,
+  parts: [],
+  loaded: false,
+  stats: h.stats,
+  beats_at: h.beats_at,
+  display: h.display,
+  author_only: h.author_only,
 });
 export const toWire = (p: Page) => {
   const time = cleanTime(p.time);
-  const { time: _drop, ...rest } = p;
+  const {
+    time: _drop,
+    loaded: _loaded,
+    stats: _stats,
+    beats_at: _beatsAt,
+    display: _display,
+    author_only: _authorOnly,
+    ...rest
+  } = p;
   void _drop;
+  void _loaded;
+  void _stats;
+  void _beatsAt;
+  void _display;
+  void _authorOnly;
   return {
     ...rest,
     ...(time ? { time } : {}),
@@ -293,6 +389,7 @@ export const page = (kind: string, title = "", name = title): Page => ({
   links: [],
   parts: [],
   removed: false,
+  loaded: true,
 });
 // A card and its place in the story share an ID. Showing it again needs another.
 export const placement = (page: string, parent = "", id = page): Place => ({

@@ -370,67 +370,640 @@ pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
     })
 }
 
-pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value> {
-    let mut b = Book {
-        page_kinds: kinds(db).await?,
-        order: order(db, e).await?,
-        types: folder_types(db, e).await?,
-        ..Default::default()
-    };
-    let gameplay_kinds: Vec<String> = std::iter::once("Gameplay".to_string())
-        .chain(
-            b.page_kinds
-                .iter()
-                .filter(|k| k.layout == "Gameplay")
-                .map(|k| k.name.clone()),
-        )
-        .collect();
-    let keep = b
-        .within(within)?
-        .into_iter()
-        .map(String::from)
-        .collect::<HashSet<_>>();
-    let all: Vec<Json<Page>> = query_scalar(
-        "SELECT json_build_object('id',id,'kind',kind,'title',title,'subject',subject,'parts',CASE WHEN kind=ANY($2) THEN parts ELSE '[]'::jsonb END) FROM document WHERE edition=$1",
+pub fn entry_header(p: &Page) -> Value {
+    json!({
+        "id": p.id,
+        "version": p.version,
+        "kind": p.kind,
+        "title": p.title,
+        "synopsis": p.synopsis,
+        "cover": p.cover,
+        "audio": p.audio,
+        "scopes": p.scopes,
+        "removed": p.removed,
+        "profile": p.profile,
+        "fields": p.fields,
+        "time": p.time,
+        "links": p.links,
+        "stats": { "parts": p.parts.len() }
+    })
+}
+
+async fn library_headers_sql(
+    db: &mut Db,
+    scopes: Option<&[String]>,
+    ids: &[String],
+) -> Result<Vec<Value>> {
+    let rows = query_scalar::<_, Json<Value>>(
+        "SELECT (to_jsonb(d)-'key'-'edition'-'parts'-'notes') || jsonb_build_object(
+ 'cover',coalesce(d.cover,''),'audio',coalesce(d.audio,''),
+ 'links',coalesce((SELECT jsonb_agg(to_jsonb(l)-'document' ORDER BY verb,target)
+ FROM document_link l WHERE document=d.key),'[]'),
+ 'stats',jsonb_build_object('parts',jsonb_array_length(d.parts)))
+ FROM document d WHERE edition IS NULL AND
+ ($1::text[] IS NULL OR scopes && $1 OR id=ANY($2)) ORDER BY title,id",
     )
-    .bind(&e.id)
-    .bind(&gameplay_kinds)
-    .fetch_all(&mut *db)
+    .bind(scopes)
+    .bind(ids)
+    .fetch_all(db)
     .await?;
-    b.pages = all.into_iter().map(|p| p.0).collect();
-    let lookup: Vec<&str> = b
-        .pages
+    Ok(rows.into_iter().map(|x| x.0).collect())
+}
+
+async fn library_part_refs(db: &mut Db, ids: &[String]) -> Result<Vec<String>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows: Vec<String> = query_scalar(
+        "SELECT DISTINCT r FROM document d, jsonb_array_elements(d.parts) p, LATERAL (
+ SELECT jsonb_array_elements_text(coalesce(p->'refs','[]'::jsonb)) AS r
+ UNION ALL SELECT p->>'speaker'
+ UNION ALL SELECT p->>'target'
+ UNION ALL SELECT p->'time'->>'era'
+ UNION ALL SELECT b->>'speaker' FROM jsonb_array_elements(coalesce(p->'balloons','[]'::jsonb)) b
+) refs WHERE d.edition IS NULL AND d.id=ANY($1) AND r IS NOT NULL AND r<>''",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn library_headers_scoped(
+    db: &mut Db,
+    scopes: &[String],
+    seed_ids: &[String],
+) -> Result<Vec<Value>> {
+    let mut result = library_headers_sql(db, Some(scopes), seed_ids).await?;
+    let mut seen: HashSet<String> = result
         .iter()
-        .flat_map(|p| std::iter::once(p.subject.as_str()).chain(p.parts.iter().map(Part::target)))
-        .filter(|id| !id.is_empty())
+        .filter_map(|v| v["id"].as_str().map(String::from))
         .collect();
-    let subjects: Vec<Json<Page>> = query_scalar(
-        "SELECT json_build_object('id',id,'title',title) FROM document WHERE edition IS NULL AND id=ANY($1)",
-    )
-    .bind(lookup)
-    .fetch_all(&mut *db)
-    .await?;
-    b.library = subjects.into_iter().map(|p| p.0).collect();
-    let names: HashMap<&str, String> = b.pages.iter().map(|p| (p.id.as_str(), b.name(p))).collect();
-    b.order.retain(|o| keep.contains(&o.id));
-    let mut pages:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version,'synopsis',synopsis) FROM document WHERE edition=$1 AND id=ANY($2) ORDER BY title,id").bind(&e.id).bind(b.order.iter().map(|p|&p.page).collect::<Vec<_>>()).fetch_all(&mut *db).await?;
-    let plans:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version) FROM document WHERE edition=$1 AND kind=ANY($2) AND ($3 OR EXISTS(SELECT FROM jsonb_array_elements(parts) p WHERE p->>'destination'=ANY($4))) ORDER BY title,id")
- .bind(&e.id).bind(PLANS).bind(within.is_empty()).bind(keep.into_iter().collect::<Vec<_>>()).fetch_all(db).await?;
-    for p in &mut pages {
-        let id = s(p, "id").to_string();
-        p["title"] = json!(names.get(id.as_str()));
-        if let Ok(card) = b.page(&id)
-            && b.is_gameplay(card)
-        {
-            p["author_only"] = json!(true);
-            p["items"] = json!(b.gameplay_items(card));
+    let mut start = 0;
+    loop {
+        let batch_ids: Vec<String> = result[start..]
+            .iter()
+            .filter_map(|v| v["id"].as_str().map(String::from))
+            .collect();
+        let mut missing = Vec::new();
+        for v in &result[start..] {
+            if let Some(links) = v["links"].as_array() {
+                for l in links {
+                    if let Some(t) = l["target"].as_str()
+                        && !t.is_empty()
+                        && seen.insert(t.to_owned())
+                    {
+                        missing.push(t.to_owned());
+                    }
+                }
+            }
+            if let Some(era) = v["time"]["era"].as_str()
+                && !era.is_empty()
+                && seen.insert(era.to_owned())
+            {
+                missing.push(era.to_owned());
+            }
+        }
+        for r in library_part_refs(db, &batch_ids).await? {
+            if seen.insert(r.clone()) {
+                missing.push(r);
+            }
+        }
+        if missing.is_empty() {
+            break;
+        }
+        start = result.len();
+        result.extend(library_headers_sql(db, Some(&[]), &missing).await?);
+    }
+    Ok(result)
+}
+
+pub async fn library_headers_all(db: &mut Db) -> Result<Vec<Value>> {
+    library_headers_sql(db, None, &[]).await
+}
+
+fn page_stats(b: &Book, p: &Page) -> Value {
+    let mut words = 0usize;
+    let mut lines = 0usize;
+    let mut panels = 0usize;
+    let mut options = 0usize;
+    let mut goals = 0usize;
+    let mut units = 0usize;
+    let mut rules = 0usize;
+    let mut branches = false;
+    let mut speakers = Vec::<String>::new();
+    let mut spoken = std::collections::BTreeMap::<String, usize>::new();
+    let mut refs = Vec::<String>::new();
+    let mut guards = Vec::<String>::new();
+    let mut part_kinds = Vec::<String>::new();
+    let push_uniq = |list: &mut Vec<String>, s: &str| {
+        if !s.is_empty() && !list.iter().any(|x| x == s) {
+            list.push(s.to_owned());
+        }
+    };
+    for part in &p.parts {
+        let k = part.kind();
+        push_uniq(&mut part_kinds, k);
+        words += part.body.split_whitespace().count();
+        match k {
+            "line" => lines += 1,
+            "panel" => panels += 1,
+            "option" => {
+                options += 1;
+                branches = true;
+            }
+            "success" => branches = true,
+            "objective" => goals += 1,
+            "unit" => units += 1,
+            "requirement" => rules += 1,
+            _ => {}
+        }
+        if !part.speaker().is_empty() {
+            push_uniq(&mut speakers, part.speaker());
+            *spoken.entry(part.speaker().to_owned()).or_default() += 1;
+            push_uniq(&mut refs, part.speaker());
+        }
+        for bl in part.balloons() {
+            if !bl.speaker.is_empty() {
+                push_uniq(&mut speakers, &bl.speaker);
+                *spoken.entry(bl.speaker.clone()).or_default() += 1;
+                push_uniq(&mut refs, &bl.speaker);
+            }
+        }
+        if !part.target().is_empty() {
+            push_uniq(&mut refs, part.target());
+        }
+        for r in &part.refs {
+            push_uniq(&mut refs, r);
+        }
+        if let Some(t) = part.time() {
+            push_uniq(&mut refs, &t.era);
+        }
+        if !part.guard.is_empty() {
+            for term in part
+                .guard
+                .split_whitespace()
+                .filter_map(ways)
+                .flatten()
+                .map(|w| format!("{}={}", w.key, w.value))
+            {
+                push_uniq(&mut guards, &term);
+            }
         }
     }
-    let mut gaps = b.gaps();
-    gaps.retain(|id, _| b.order.iter().any(|o| o.id == *id));
-    let mut v = json!({"edition":e,"pages":pages,"plans":plans,"folder_types":b.types,"gaps":gaps});
+    let gameplay = if b.is_gameplay(p) {
+        b.gameplay_items(p)
+    } else {
+        vec![]
+    };
+    json!({
+        "parts": p.parts.len(),
+        "words": words,
+        "lines": lines,
+        "panels": panels,
+        "options": options,
+        "goals": goals,
+        "units": units,
+        "rules": rules,
+        "branches": branches,
+        "speakers": speakers,
+        "spoken": spoken,
+        "refs": refs,
+        "guards": guards,
+        "part_kinds": part_kinds,
+        "gameplay": gameplay
+    })
+}
+
+fn page_header(b: &Book, p: &Page) -> Value {
+    let display = b.name(p);
+    let mut v = json!({
+        "id": p.id,
+        "version": p.version,
+        "kind": p.kind,
+        "title": p.title,
+        "synopsis": p.synopsis,
+        "cover": p.cover,
+        "audio": p.audio,
+        "subject": p.subject,
+        "removed": p.removed,
+        "purpose": p.purpose,
+        "time": p.time,
+        "fields": p.fields,
+        "links": p.links,
+        "stats": page_stats(b, p),
+    });
+    if display != p.title && !display.is_empty() {
+        v["display"] = json!(display);
+    }
+    if b.is_gameplay(p) {
+        v["author_only"] = json!(true);
+    }
+    v
+}
+
+fn plan_header(p: &Page) -> Value {
+    let mut beats_at = Vec::<String>::new();
+    for part in &p.parts {
+        let dest = part.destination();
+        if !dest.is_empty() && !beats_at.iter().any(|x| x == dest) {
+            beats_at.push(dest.to_owned());
+        }
+    }
+    json!({
+        "id": p.id,
+        "version": p.version,
+        "kind": p.kind,
+        "title": p.title,
+        "synopsis": p.synopsis,
+        "subject": p.subject,
+        "time": p.time,
+        "links": p.links,
+        "beats_at": beats_at,
+        "stats": { "parts": p.parts.len() }
+    })
+}
+
+struct OutcomeGroup {
+    key: String,
+    title: String,
+    items: Vec<(String, String)>,
+}
+
+fn outcomes_index(b: &Book) -> Value {
+    let mut groups: Vec<OutcomeGroup> = vec![];
+    let mut add = |term: &str, title: String, label: String| {
+        let Some((key, _)) = term.split_once('=') else {
+            return;
+        };
+        if let Some(group) = groups.iter_mut().find(|g| g.key == key) {
+            if !group.items.iter().any(|(t, _)| t == term) {
+                group.items.push((term.to_owned(), label));
+            }
+        } else {
+            groups.push(OutcomeGroup {
+                key: key.to_owned(),
+                title,
+                items: vec![(term.to_owned(), label)],
+            });
+        }
+    };
+    for p in &b.pages {
+        for x in &p.parts {
+            if SETTERS.contains(&x.kind()) && !x.cue.is_empty() {
+                let title = match x.kind() {
+                    "optional" => format!("Optional goals: {}", p.title),
+                    "outcome" => format!("Results: {}", p.title),
+                    _ => p.title.clone(),
+                };
+                add(&x.cue, title, x.body.clone());
+            }
+            if matches!(x.kind(), "success" | "failure") {
+                add(
+                    "result=success",
+                    "A mission ends".into(),
+                    "Succeeded".into(),
+                );
+                add("result=failure", "A mission ends".into(), "Failed".into());
+            }
+        }
+    }
+    for guard in b.order.iter().map(|o| o.guard.as_str()).chain(
+        b.pages
+            .iter()
+            .flat_map(|p| p.parts.iter().map(|x| x.guard.as_str())),
+    ) {
+        for w in guard.split_whitespace().filter_map(ways).flatten() {
+            let term = format!("{}={}", w.key, w.value);
+            add(
+                &term,
+                format!("Set by the game: {}", w.key),
+                w.value.to_owned(),
+            );
+        }
+    }
+    json!(
+        groups
+            .into_iter()
+            .map(|g| json!({
+                "key": g.key,
+                "title": g.title,
+                "items": g.items.into_iter().map(|(term, label)| json!({"term": term, "label": label})).collect::<Vec<_>>()
+            }))
+            .collect::<Vec<_>>()
+    )
+}
+
+pub async fn read_index(db: &mut Db, a: &Value) -> Result<Value> {
+    if s(a, "edition").is_empty() && !s(a, "world").is_empty() {
+        return crate::world::read(db, a).await;
+    }
+    let e = edition(
+        db,
+        required(a, "edition").context("Supply manuscript, edition or world")?,
+    )
+    .await?;
+    let within = s(a, "within");
+    let page_kinds = kinds(db).await?;
+    let mut b = Book {
+        page_kinds,
+        order: order(db, &e).await?,
+        types: folder_types(db, &e).await?,
+        pages: documents(db, Some(&e.id), None, &[]).await?,
+        library: vec![],
+    };
+    let mut lib_headers = if e.frozen {
+        let pinned: Vec<Page> =
+            query_scalar::<_, Json<Vec<Page>>>("SELECT pinned FROM edition WHERE id=$1")
+                .bind(&e.id)
+                .fetch_one(&mut *db)
+                .await?
+                .0;
+        pinned.iter().map(entry_header).collect::<Vec<_>>()
+    } else {
+        let seed_ids: Vec<String> = b
+            .pages
+            .iter()
+            .flat_map(Page::references)
+            .map(String::from)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        library_headers_scoped(
+            db,
+            &[
+                "*".into(),
+                format!("world={}", e.world),
+                format!("product={}", e.product),
+            ],
+            &seed_ids,
+        )
+        .await?
+    };
+    // Minimal id+title stubs for Book::name and Book::gameplay_items resolution.
+    b.library = lib_headers
+        .iter()
+        .map(|v| Page {
+            id: s(v, "id").to_owned(),
+            title: s(v, "title").to_owned(),
+            kind: s(v, "kind").to_owned(),
+            ..Default::default()
+        })
+        .collect();
+    let outcomes = outcomes_index(&b);
+    if !within.is_empty() {
+        let keep: HashSet<String> = b.within(within)?.into_iter().map(String::from).collect();
+        b.order.retain(|o| keep.contains(&o.id));
+        let order_ref = &b.order;
+        b.pages.retain(|p| {
+            if p.plan() {
+                p.parts.iter().any(|x| keep.contains(x.destination()))
+            } else {
+                order_ref.iter().any(|o| o.page == p.id)
+            }
+        });
+        let used_refs: HashSet<String> = b
+            .pages
+            .iter()
+            .flat_map(Page::references)
+            .map(String::from)
+            .collect();
+        lib_headers.retain(|v| used_refs.contains(s(v, "id")));
+    }
+    let gaps = b.gaps();
+    let pages: Vec<Value> = b
+        .pages
+        .iter()
+        .filter(|p| !p.plan())
+        .map(|p| page_header(&b, p))
+        .collect();
+    let plans: Vec<Value> = b
+        .pages
+        .iter()
+        .filter(|p| p.plan())
+        .map(plan_header)
+        .collect();
+    let mut findings = crate::review::findings(db, &e).await?;
+    if !within.is_empty() {
+        let kept_ids: HashSet<&str> = b.pages.iter().map(|p| p.id.as_str()).collect();
+        findings.retain(|f| kept_ids.contains(s(f, "page")));
+    }
+    let mut v = json!({
+        "edition": e,
+        "types": b.types,
+        "gaps": gaps,
+        "outcomes": outcomes,
+        "findings": findings,
+        "pages": pages,
+        "plans": plans,
+        "library": lib_headers,
+    });
     v[crate::order_key(within)] = json!(b.order);
     Ok(v)
+}
+
+pub async fn read_pages(db: &mut Db, a: &Value) -> Result<Value> {
+    let raw_ids = strings(a, "ids")?;
+    let mut ids = Vec::new();
+    for id in raw_ids {
+        if !id.is_empty() && !ids.iter().any(|x| x == &id) {
+            ids.push(id);
+        }
+    }
+    ensure!(!ids.is_empty(), "Supply at least one ID in ids");
+    ensure!(
+        ids.len() <= 25,
+        "Request at most 25 pages at a time (requested {})",
+        ids.len()
+    );
+    let mut pages = Vec::new();
+    let mut library = Vec::new();
+    let ed_id = s(a, "edition");
+    if !ed_id.is_empty() {
+        let e = edition(db, ed_id).await?;
+        let ed_rows = query_scalar::<_, Json<Page>>(
+            "SELECT (to_jsonb(d)-'key'-'edition') || jsonb_build_object(
+ 'cover',coalesce(d.cover,''),'audio',coalesce(d.audio,''),'links',coalesce((SELECT jsonb_agg(to_jsonb(l)-'document' ORDER BY verb,target)
+ FROM document_link l WHERE document=d.key),'[]'))
+ FROM document d WHERE edition=$1 AND id=ANY($2)",
+        )
+        .bind(&e.id)
+        .bind(&ids)
+        .fetch_all(&mut *db)
+        .await?;
+        pages.extend(ed_rows.into_iter().map(|x| x.0));
+        let found_pages: HashSet<&str> = pages.iter().map(|p| p.id.as_str()).collect();
+        let rest: Vec<String> = ids
+            .iter()
+            .filter(|id| !found_pages.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if !rest.is_empty() {
+            if e.frozen {
+                let pinned: Vec<Page> =
+                    query_scalar::<_, Json<Vec<Page>>>("SELECT pinned FROM edition WHERE id=$1")
+                        .bind(&e.id)
+                        .fetch_one(&mut *db)
+                        .await?
+                        .0;
+                library.extend(pinned.into_iter().filter(|p| rest.contains(&p.id)));
+            } else {
+                library.extend(documents(db, None, Some(&[]), &rest).await?);
+            }
+        }
+    } else {
+        library.extend(documents(db, None, Some(&[]), &ids).await?);
+    }
+    let found: HashSet<&str> = pages
+        .iter()
+        .chain(&library)
+        .map(|p| p.id.as_str())
+        .collect();
+    let missing: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !found.contains(*id))
+        .collect();
+    Ok(json!({
+        "pages": pages,
+        "library": library,
+        "missing": missing,
+    }))
+}
+
+fn snippet_around(text: &str, needle: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let byte_idx = lower.find(needle)?;
+    let prefix_chars = lower[..byte_idx].chars().count();
+    let needle_chars = needle.chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let start = prefix_chars.saturating_sub(40);
+    let end = (prefix_chars + needle_chars + 80).min(chars.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < chars.len() {
+        out.push('…');
+    }
+    Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn search_page(
+    p: &Page,
+    library: bool,
+    placement: Option<&str>,
+    title: &str,
+    needle: &str,
+    hits: &mut Vec<Value>,
+) {
+    let mut header_text = vec![p.title.as_str(), p.synopsis.as_str()];
+    if let Some(prof) = &p.profile {
+        header_text.extend([
+            prof.aliases.as_str(),
+            prof.role.as_str(),
+            prof.voice.as_str(),
+            prof.era.as_str(),
+        ]);
+    }
+    header_text.extend(p.fields.values().map(String::as_str));
+    let joined = header_text.join(" ");
+    if let Some(snip) = snippet_around(&joined, needle) {
+        hits.push(json!({
+            "id": p.id,
+            "library": library,
+            "kind": p.kind,
+            "title": title,
+            "placement": placement,
+            "snippet": snip,
+        }));
+    }
+    for part in &p.parts {
+        let mut text = vec![part.body.as_str(), part.caption(), part.anchor()];
+        for bl in part.balloons() {
+            text.push(bl.body.as_str());
+        }
+        let body = text
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if let Some(snip) = snippet_around(&body, needle) {
+            hits.push(json!({
+                "id": p.id,
+                "library": library,
+                "kind": p.kind,
+                "title": title,
+                "placement": placement,
+                "part_id": part.id,
+                "speaker": (!part.speaker().is_empty()).then_some(part.speaker()),
+                "snippet": snip,
+            }));
+        }
+    }
+}
+
+pub async fn search(db: &mut Db, a: &Value) -> Result<Value> {
+    let needle = required(a, "query")?.to_lowercase();
+    let scope = s(a, "scope");
+    ensure!(
+        matches!(scope, "" | "all" | "cards" | "library"),
+        "Choose scope all, cards or library"
+    );
+    let kind = s(a, "kind");
+    let limit = a["limit"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(25)
+        .clamp(1, 50);
+    let mut hits = Vec::new();
+    let ed_id = s(a, "edition");
+    if !ed_id.is_empty() {
+        let e = edition(db, ed_id).await?;
+        let b = book(db, &e).await?;
+        if matches!(scope, "" | "all" | "cards") {
+            let mut seen_pages = HashSet::new();
+            for o in &b.order {
+                if !seen_pages.insert(o.page.as_str()) {
+                    continue;
+                }
+                if let Ok(p) = b.page(&o.page)
+                    && (kind.is_empty() || p.kind.eq_ignore_ascii_case(kind))
+                {
+                    let name = b.name(p);
+                    search_page(p, false, Some(&o.id), &name, &needle, &mut hits);
+                }
+            }
+            for p in &b.pages {
+                if p.plan() && (kind.is_empty() || p.kind.eq_ignore_ascii_case(kind)) {
+                    search_page(p, false, None, &p.title, &needle, &mut hits);
+                }
+            }
+        }
+        if matches!(scope, "" | "all" | "library") {
+            for p in &b.library {
+                if !p.removed && (kind.is_empty() || p.kind.eq_ignore_ascii_case(kind)) {
+                    search_page(p, true, None, &p.title, &needle, &mut hits);
+                }
+            }
+        }
+    } else {
+        let world_id = required(a, "world").context("Supply manuscript, edition or world")?;
+        let mut scopes = vec!["*".to_string()];
+        if world_id != "general" {
+            scopes.push(format!("world={world_id}"));
+        }
+        let lib = scoped(db, &scopes, &[]).await?;
+        for p in &lib {
+            if !p.removed && (kind.is_empty() || p.kind.eq_ignore_ascii_case(kind)) {
+                search_page(p, true, None, &p.title, &needle, &mut hits);
+            }
+        }
+    }
+    let total = hits.len();
+    hits.truncate(limit);
+    Ok(json!({ "hits": hits, "total": total }))
 }
 
 /// The next numbered name, such as comment-12.
@@ -822,7 +1395,7 @@ pub fn seen(e: &Edition, a: &Value) -> Result<i64> {
     );
     ensure!(
         rev > 0 && rev <= e.head,
-        "expected is {rev}. Use edition.head from read_storyboard."
+        "expected is {rev}. Use edition.head from read_index."
     );
     Ok(rev)
 }

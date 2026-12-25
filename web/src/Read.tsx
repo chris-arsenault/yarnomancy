@@ -12,12 +12,12 @@ import {
 import {
   api,
   type Discovery,
-  type Screen,
   type Page,
   type Passage,
+  type TocEntry,
 } from "./model";
-import { readingQuery } from "./query";
-import { store, useStudio } from "./store";
+import { client, readingQuery } from "./query";
+import { store, useHydrate, useStudio } from "./store";
 import { Art, Recording, Glyph, Item, pop, popped, shut } from "./ui";
 import { Formatted } from "./Text";
 import { go, getUi, outcomes, setUi, toneMap, useUi } from "./studio";
@@ -137,22 +137,38 @@ export function Read() {
   const { book } = state!;
   const plans = book.pages.filter((p) => p.kind === "Experience");
   const plan = plans.find((p) => p.id === u.read);
+  useHydrate(plan ? [plan.id] : []);
   const [route, setRoute] = useState<string[]>([]);
   const [at, setAt] = useState(0);
   const top = useRef<HTMLDivElement>(null);
   const edition = state!.key;
   const head = "head" in state!.selection ? state!.selection.head : 0;
   const reading = useQuery(
-    readingQuery(edition, head, plan?.id || "", route, store.flush),
+    readingQuery(edition, head, plan?.id || "", route, at, store.flush),
   );
-  const list = reading.data || [];
-  const i = Math.min(at, Math.max(0, list.length - 1));
-  const now = list[i];
+  const toc = reading.data?.toc || [];
+  const total = reading.data?.total ?? toc.length;
+  const i = Math.min(at, Math.max(0, total - 1));
+  const now = reading.data?.screens[0];
   const [found, setFound] = useState<string[]>([]);
+  useEffect(() => {
+    if (reading.data?.next !== undefined) {
+      void client.prefetchQuery(
+        readingQuery(
+          edition,
+          head,
+          plan?.id || "",
+          route,
+          reading.data.next,
+          async () => {},
+        ),
+      );
+    }
+  }, [edition, head, plan?.id, route, reading.data?.next]);
   const current = plan?.parts.find((b) => b.id === now?.screen)?.game?.level;
   const completed = [
     ...new Set(
-      list.slice(0, i).flatMap((s) => {
+      toc.slice(0, i).flatMap((s) => {
         const key = plan?.parts.find((b) => b.id === s.screen)?.game?.level;
         return key && key !== current ? [key] : [];
       }),
@@ -172,7 +188,9 @@ export function Read() {
     },
     staleTime: 0,
   });
-  const levels = (screens: Screen[]) => {
+  const levels = (
+    screens: Pick<TocEntry, "placement" | "sources" | "screen">[],
+  ) => {
     const parents = new Set(
       screens.flatMap((s) => (s.placement ? [s.placement] : (s.sources ?? []))),
     );
@@ -192,7 +210,7 @@ export function Read() {
     return parents;
   };
   const here = levels(now ? [now] : []);
-  const reached = levels(list.slice(0, i + 1));
+  const reached = levels(toc.slice(0, i + 1));
   const available = reading.isPlaceholderData ? [] : (finds.data ?? []);
   const recovered = available.filter(
     (d) =>
@@ -210,7 +228,7 @@ export function Read() {
   const pick = (cue: string) =>
     setRoute([...route.filter((t) => keyOf(t) !== keyOf(cue)), cue]);
   const step = (d: number) => {
-    if (d > 0 && (open || i >= list.length - 1)) return;
+    if (d > 0 && (open || i >= total - 1)) return;
     setAt(Math.max(0, i + d));
   };
   useEffect(() => {
@@ -228,32 +246,24 @@ export function Read() {
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   });
-  // Each entry learned so far, once even if its card is shown again.
-  const learned = new Map<string, Map<string, Passage>>();
-  for (const b of list.slice(0, i + 1).flatMap((s) => s.passages)) {
-    if (!b.about) continue;
-    if (!learned.has(b.about)) learned.set(b.about, new Map());
-    learned.get(b.about)!.set(JSON.stringify(b), b);
-  }
+  const stopPlacement =
+    now?.placement ||
+    toc
+      .slice(0, i + 1)
+      .flatMap((s) => (s.placement ? [s.placement] : (s.sources ?? [])))
+      .at(-1) ||
+    "";
   const journal = (el: Element) =>
     pop(
       el,
       "Journal",
-      <div className="card journal">
-        {!learned.size && !recovered.length && <p>Nothing learned yet.</p>}
-        {recovered.map((d) => (
-          <section key={d.placement}>
-            <h4>{d.kind}</h4>
-            <Material parts={d.passages} library={book.library} />
-          </section>
-        ))}
-        {[...learned].map(([id, passages]) => (
-          <section key={id}>
-            <h4>{book.library.find((p) => p.id === id)?.title}</h4>
-            <Material parts={[...passages.values()]} library={book.library} />
-          </section>
-        ))}
-      </div>,
+      <JournalView
+        edition={edition}
+        placement={stopPlacement}
+        route={route}
+        recovered={recovered}
+        library={book.library}
+      />,
     );
   const known = [...outcomes(book)];
   return (
@@ -384,13 +394,15 @@ export function Read() {
         )}
         <Glyph icon={ArrowLeft} tip="Back" disabled={!i} run={() => step(-1)} />
         <div className="tr">
-          {list.map((s, n) => (
+          {toc.map((s, n) => (
             <button
               key={n}
               className={n < i ? "seen" : ""}
               aria-current={n === i}
               aria-label={"Screen " + (n + 1)}
-              data-tip={n <= i ? "Screen " + (n + 1) : "Not reached yet"}
+              data-tip={
+                n <= i ? s.title || "Screen " + (n + 1) : "Not reached yet"
+              }
               onClick={() => n <= i && setAt(n)}
             />
           ))}
@@ -398,7 +410,7 @@ export function Read() {
         <Glyph
           icon={ArrowRight}
           tip={open && !reading.isPlaceholderData ? "Choose first" : "Next"}
-          disabled={open || i >= list.length - 1}
+          disabled={open || i >= total - 1}
           run={() => step(1)}
         />
         {known.length > 0 && (
@@ -421,6 +433,7 @@ export function Read() {
           tip="Comment here"
           disabled={!now}
           run={(el) =>
+            now &&
             pop(
               el,
               "Comment",
@@ -436,6 +449,68 @@ export function Read() {
     </div>
   );
 }
+function JournalView({
+  edition,
+  placement,
+  route,
+  recovered,
+  library,
+}: {
+  edition: string;
+  placement: string;
+  route: string[];
+  recovered: Discovery[];
+  library: Page[];
+}) {
+  const { data, isPending } = useQuery({
+    queryKey: ["journal", edition, placement, route],
+    enabled: !!placement,
+    queryFn: () =>
+      api<
+        { subject?: string; name?: string; kind: string; passages: Passage[] }[]
+      >("read_journal", { edition, placement, route }),
+    staleTime: 0,
+  });
+  const learned = new Map<
+    string,
+    { title: string; passages: Map<string, Passage> }
+  >();
+  for (const item of data ?? []) {
+    if (!item.subject) continue;
+    if (!learned.has(item.subject)) {
+      learned.set(item.subject, {
+        title:
+          item.name ||
+          library.find((p) => p.id === item.subject)?.title ||
+          item.subject,
+        passages: new Map(),
+      });
+    }
+    const bucket = learned.get(item.subject)!.passages;
+    for (const b of item.passages) bucket.set(JSON.stringify(b), b);
+  }
+  return (
+    <div className="card journal">
+      {isPending && placement && <p>Loading…</p>}
+      {!isPending && !learned.size && !recovered.length && (
+        <p>Nothing learned yet.</p>
+      )}
+      {recovered.map((d) => (
+        <section key={d.placement}>
+          <h4>{d.kind}</h4>
+          <Material parts={d.passages} library={library} />
+        </section>
+      ))}
+      {[...learned].map(([id, entry]) => (
+        <section key={id}>
+          <h4>{entry.title}</h4>
+          <Material parts={[...entry.passages.values()]} library={library} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export function Route({
   route,
   set,
