@@ -986,39 +986,52 @@ fn connections(book: &Book) -> (Vec<Value>, Vec<Value>) {
         .collect();
     (separate, loose)
 }
-/// Reader-visible annotations whose quoted anchor no longer appears in the target passage.
+fn page_broken_annotations(
+    page: &Page,
+    placement: &str,
+    title: String,
+    library: bool,
+    out: &mut Vec<Value>,
+) {
+    for b in page
+        .parts
+        .iter()
+        .filter(|b| b.kind() == "annotation" && !b.anchor().trim().is_empty())
+    {
+        let matched = if b.passage().is_empty() {
+            page.parts
+                .iter()
+                .any(|p| p.kind() != "annotation" && p.says(b.anchor()))
+        } else {
+            page.parts
+                .iter()
+                .find(|p| p.id == b.passage())
+                .is_some_and(|p| p.says(b.anchor()))
+        };
+        if !matched {
+            out.push(json!({
+                "placement": placement,
+                "page": page.id,
+                "title": title,
+                "part": b.id,
+                "passage": b.passage(),
+                "anchor": b.anchor(),
+                "library": library,
+            }));
+        }
+    }
+}
+/// Reader-visible annotations whose quoted anchor no longer appears in the target passage,
+/// across both placed cards and curated world library entries.
 fn broken_annotations(book: &Book) -> Vec<Value> {
     let mut out = vec![];
     for o in book.order.iter().filter(|o| o.mode != Mode::Unplaced) {
-        let Ok(page) = book.page(&o.page) else {
-            continue;
-        };
-        for b in page
-            .parts
-            .iter()
-            .filter(|b| b.kind() == "annotation" && !b.anchor().trim().is_empty())
-        {
-            let matched = if b.passage().is_empty() {
-                page.parts
-                    .iter()
-                    .any(|p| p.kind() != "annotation" && p.says(b.anchor()))
-            } else {
-                page.parts
-                    .iter()
-                    .find(|p| p.id == b.passage())
-                    .is_some_and(|p| p.says(b.anchor()))
-            };
-            if !matched {
-                out.push(json!({
-                    "placement": o.id,
-                    "page": page.id,
-                    "title": book.name(page),
-                    "part": b.id,
-                    "passage": b.passage(),
-                    "anchor": b.anchor(),
-                }));
-            }
+        if let Ok(page) = book.page(&o.page) {
+            page_broken_annotations(page, &o.id, book.name(page), false, &mut out);
         }
+    }
+    for entry in book.library.iter().filter(|e| !e.removed) {
+        page_broken_annotations(entry, "", entry.title.clone(), true, &mut out);
     }
     out
 }
@@ -1035,6 +1048,12 @@ pub fn check(book: &Book) -> Value {
                 !book.folder(p)
                     && p.fields.values().all(|v| v.is_empty())
                     && p.audio.is_empty()
+                    && (p.subject.is_empty()
+                        || book
+                            .library
+                            .iter()
+                            .find(|e| e.id == p.subject && !e.removed)
+                            .is_none_or(|e| !e.parts.iter().any(written)))
                     && !p.parts.iter().any(|b| {
                         !matches!(b.kind(), "heading" | "note" | "screen")
                             && (matches!(b.kind(), "slot" | "outcome") || written(b))
@@ -1487,5 +1506,45 @@ mod tests {
                 .iter()
                 .any(|x| x["kind"] == "annotation" && x["id"] == "a1")
         );
+
+        // Library entries also report broken annotation anchors, and a Lore card
+        // pointing via subject to a populated library entry is not flagged empty.
+        book.library.push(
+            serde_json::from_value(json!({
+                "id": "accord",
+                "kind": "Faction",
+                "title": "Flipper Accord",
+                "parts": [
+                    {"id": "lp1", "kind": "paragraph", "body": "Pressed-ice compact."},
+                    {"id": "la1", "kind": "annotation", "passage": "lp1", "anchor": "missing phrase", "body": "Needs repair."}
+                ]
+            }))
+            .unwrap(),
+        );
+        book.pages.push(
+            serde_json::from_value(json!({
+                "id": "enc-accord",
+                "kind": "Lore",
+                "title": "Flipper Accord",
+                "subject": "accord",
+                "parts": []
+            }))
+            .unwrap(),
+        );
+        book.order.push(
+            serde_json::from_value(
+                json!({"id": "enc-accord", "page": "enc-accord", "parent": "", "guard": ""}),
+            )
+            .unwrap(),
+        );
+        let r2 = check(&book);
+        let broken2 = r2["broken_annotations"].as_array().unwrap();
+        assert_eq!(broken2.len(), 2);
+        assert!(
+            broken2
+                .iter()
+                .any(|x| x["page"] == "accord" && x["library"] == true)
+        );
+        assert!(r2["empty"].as_array().unwrap().is_empty());
     }
 }

@@ -632,6 +632,7 @@ export type Report = {
     part: string;
     passage: string;
     anchor: string;
+    library?: boolean;
   }[];
   questions: {
     question: string;

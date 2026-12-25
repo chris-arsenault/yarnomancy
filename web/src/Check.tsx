@@ -258,10 +258,12 @@ export function Check() {
       >
         {(data.broken_annotations ?? []).map((a) => (
           <Row
-            key={a.placement + a.part}
+            key={(a.placement || a.page) + a.part}
             text={a.anchor}
             note={a.title}
-            run={() => jump(a.placement, a.part)}
+            run={() =>
+              a.library ? openEntry(a.page) : jump(a.placement, a.part)
+            }
           />
         ))}
       </Part>
