@@ -23,7 +23,7 @@ function measure(grid: HTMLElement): Layout {
     const at = el.getBoundingClientRect();
     const left = Math.round(at.left - box.left);
     const right = Math.round(at.right - box.left);
-    map.dots[el.dataset.dot!] = {
+    const spot: Spot = {
       left,
       right,
       x: Math.round((left + right) / 2),
@@ -31,6 +31,9 @@ function measure(grid: HTMLElement): Layout {
         Math.round(el.parentElement!.getBoundingClientRect().top - box.top) +
         DROP,
     };
+    for (const id of el.dataset.dot!.split(/\s+/).filter(Boolean)) {
+      map.dots[id] = spot;
+    }
   }
   return map;
 }
@@ -142,7 +145,13 @@ export function ThreadLines({
     ? plans.flatMap((p) =>
         p.parts.flatMap((b) =>
           b.because
-            .filter((id) => map.dots[id] && map.dots[b.id])
+            .filter((id) => {
+              const a = map.dots[id];
+              const z = map.dots[b.id];
+              return (
+                a && z && (Math.abs(a.x - z.x) > 2 || Math.abs(a.y - z.y) > 2)
+              );
+            })
             .map((id) => ({
               id: id + " " + b.id,
               on: id === beat || b.id === beat,

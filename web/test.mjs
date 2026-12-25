@@ -4810,7 +4810,7 @@ async function narrativeUi() {
   const folderBtn = p.locator(".over-btn", { hasText: "Part I" });
   await folderBtn.waitFor();
   await folderBtn.click();
-  await p.locator(".col.folded", { hasText: "1 pages" }).waitFor();
+  await p.locator(".col.folded", { hasText: "1 page" }).waitFor();
   await p.getByRole("button", { name: "Chronology" }).click();
   await p.locator(".over", { hasText: "Second Age" }).waitFor();
 

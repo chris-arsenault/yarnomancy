@@ -839,7 +839,7 @@ function Lanes() {
     groups.slice(0, n).reduce((sum, x) => sum + groupWidth(x), 2);
   const hiding = all.some((x) => position(x.b) < 0);
   const columns = groups.flatMap((g) => {
-    if (g.kind === "folder") return ["minmax(108px, auto)"];
+    if (g.kind === "folder") return ["minmax(128px, 168px)"];
     return [
       ...(g.quiet ? ["24px"] : []),
       ...(g.wide
@@ -956,10 +956,12 @@ function Lanes() {
               <button
                 key={"f-" + g.folderId}
                 className="col folded"
-                data-tip={`Expand ${folder(g.folderId)?.title} (${g.items.length} pages)`}
+                data-tip={`Expand ${folder(g.folderId)?.title} (${g.items.length} ${g.items.length === 1 ? "page" : "pages"})`}
                 onClick={() => toggleFolder(g.folderId)}
               >
-                <span>{g.items.length} pages</span>
+                <span>
+                  {g.items.length} {g.items.length === 1 ? "page" : "pages"}
+                </span>
               </button>
             ) : (
               <Fragment key={g.id}>
@@ -1170,40 +1172,88 @@ function Lanes() {
                     const echo = shows.filter((x) => idxs.has(position(x.b)));
                     const minI = g.items[0].i,
                       maxI = g.items.at(-1)!.i;
+                    const total = beats.length + joined.length + echo.length;
+                    const singleOwn =
+                      beats.length === 1 && !joined.length && !echo.length;
+                    const singleEcho =
+                      echo.length === 1 && !beats.length && !joined.length;
+                    const singleJoin =
+                      joined.length === 1 && !beats.length && !echo.length;
+                    const hasSelected =
+                      !!at &&
+                      (beats.some((b) => b.id === at.b.id) ||
+                        joined.some((x) => x.b.id === at.b.id) ||
+                        echo.some((x) => x.b.id === at.b.id));
+                    const summaryParts = [
+                      beats.length
+                        ? `${beats.length} ${beats.length === 1 ? "beat" : "beats"}`
+                        : "",
+                      joined.length ? `+${joined.length} shared` : "",
+                      echo.length
+                        ? `${echo.length} ${echo.length === 1 ? "mention" : "mentions"}`
+                        : "",
+                    ].filter(Boolean);
+                    const tipLines = [
+                      ...beats.map((b) => "• " + label(b)),
+                      ...joined.map(
+                        (x) => `• (with ${x.p.title}) ${label(x.b)}`,
+                      ),
+                      ...echo.map((x) => `• (${x.p.title}) ${label(x.b)}`),
+                      `Click to expand ${folder(g.folderId)?.title || "section"}`,
+                    ];
+                    const firstBeat = beats[0] || joined[0]?.b || echo[0]?.b;
                     return [
                       <div
                         key={"f-" + g.folderId}
                         className={
                           "cl folded" +
                           (maxI >= from && minI <= to ? " run" : "") +
-                          (beats.length || echo.length || joined.length
-                            ? ""
-                            : " none")
+                          (total ? "" : " none")
                         }
                         style={{ color: tone(p) }}
                       >
-                        {beats.map((b) => dot(p, b))}
-                        {echo.map((x) => (
+                        {singleOwn ? (
+                          dot(p, beats[0])
+                        ) : singleEcho ? (
                           <button
-                            key={x.b.id}
-                            className="bt echo"
-                            data-tip={x.p.title + ": " + label(x.b)}
-                            onClick={() => show(x.b)}
+                            className={"bt echo" + (hasSelected ? " on" : "")}
+                            data-tip={echo[0].p.title + ": " + label(echo[0].b)}
+                            onClick={() => show(echo[0].b)}
                           >
-                            <span>{x.p.title}</span>
+                            <span>{echo[0].p.title}</span>
                           </button>
-                        ))}
-                        {joined.map((x) => (
+                        ) : singleJoin ? (
                           <button
-                            key={x.b.id}
-                            className="bt join"
-                            data-tip={label(x.b)}
-                            onClick={() => show(x.b)}
+                            className={"bt join" + (hasSelected ? " on" : "")}
+                            data-tip={`with ${joined[0].p.title}: ${label(joined[0].b)}`}
+                            onClick={() => show(joined[0].b)}
                           >
-                            <span className="with">with {x.p.title}</span>
-                            <span className="said">{label(x.b)}</span>
+                            <span className="with">
+                              with {joined[0].p.title}
+                            </span>
+                            <span className="said">{label(joined[0].b)}</span>
                           </button>
-                        ))}
+                        ) : total > 0 ? (
+                          <button
+                            className={
+                              "bt cluster" +
+                              (!beats.length ? " echo" : "") +
+                              (hasSelected ? " on" : "")
+                            }
+                            data-dot={
+                              beats.length
+                                ? beats.map((b) => b.id).join(" ")
+                                : undefined
+                            }
+                            data-tip={tipLines.join("\n")}
+                            onClick={() => {
+                              if (firstBeat) show(firstBeat);
+                              toggleFolder(g.folderId);
+                            }}
+                          >
+                            <span>{summaryParts.join(" · ")}</span>
+                          </button>
+                        ) : null}
                       </div>,
                     ];
                   }
