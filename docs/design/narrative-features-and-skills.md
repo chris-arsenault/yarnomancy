@@ -153,11 +153,18 @@ story or world. Skills tell the agent to call `read_guides` and follow it where 
 | `interactive-story` | Design choices, branches and consequences | Ashwell, Short, Failbetter, Mawhorter |
 | `game-writing` | Write briefings, tutorials, radio lines and discoveries | Smith and Worch, Alexander |
 | `comic-storyboarding` | Break a scene into panels and brief the art | McCloud, Wood |
+| `character-writing` | Invent a person, their voice and how they change | General craft knowledge |
+| `story-threads` | Write beats and make threads cause each other | General craft knowledge |
+| `scene-setting` | Establish a place and let it affect the scene | General craft knowledge |
+| `dark-comedy` | Write black humour that keeps the stakes real | General craft knowledge |
+| `twists-and-reveals` | Plan, plant, time and write a reveal | General craft knowledge |
+
+The last five were written without consulting particular sources.
 
 ## Where the skills live
 
 Each skill is a `SKILL.md` in `ahara/skills`. This repository's rules keep writing advice out of its
-code, and `read_guides` returns every matching guide in full, so storing seven general methods as guides
+code, and `read_guides` returns every matching guide in full, so storing these general methods as guides
 would load all of them into every task.
 
 ## Sources
