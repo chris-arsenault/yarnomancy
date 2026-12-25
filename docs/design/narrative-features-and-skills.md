@@ -153,13 +153,14 @@ story or world. Skills tell the agent to call `read_guides` and follow it where 
 | `interactive-story` | Design choices, branches and consequences | Ashwell, Short, Failbetter, Mawhorter |
 | `game-writing` | Write briefings, tutorials, radio lines and discoveries | Smith and Worch, Alexander |
 | `comic-storyboarding` | Break a scene into panels and brief the art | McCloud, Wood |
-| `character-writing` | Invent a person, their voice and how they change | General craft knowledge |
-| `story-threads` | Write beats and make threads cause each other | General craft knowledge |
-| `scene-setting` | Establish a place and let it affect the scene | General craft knowledge |
-| `dark-comedy` | Write black humour that keeps the stakes real | General craft knowledge |
-| `twists-and-reveals` | Plan, plant, time and write a reveal | General craft knowledge |
+| `character-writing` | Invent a person, their voice and how they change | McKee, Storr, Hagen, Johnstone, McAdams, Tannen |
+| `story-threads` | Write beats and make threads cause each other | McKee, Kowal, Levitz, Darwin, television writers' rooms |
+| `scene-setting` | Establish a place and let it affect the scene | Bowen, O'Connor, Wood, Kowal, Zwaan and Radvansky, production designers |
+| `dark-comedy` | Write black humour that keeps the stakes real | Iannucci, Espenson, Kaplan, McDonagh, McGraw |
+| `twists-and-reveals` | Plan, plant, time and write a reveal | Emmott and Alexander, Tobin, Aristotle, McKee, Alexander |
 
-The last five were written without consulting particular sources.
+The last five each have a `references/sources.md`. It says how much of each source was read and which advice
+is inference. Sources for the first seven are listed below.
 
 ## Where the skills live
 
