@@ -80,6 +80,23 @@ const within = (b: Book, act: string) =>
         b.pages.find((p) => p.id === o.page),
       ),
   ).length;
+const wordsWithin = (b: Book, act: string) =>
+  children(b.order, act).reduce((sum, o) => {
+    const p = b.pages.find((x) => x.id === o.page);
+    if (!p || isFolder(b, p)) return sum;
+    if (p.loaded === false && p.stats) return sum + (p.stats.words ?? 0);
+    return (
+      sum +
+      p.parts.reduce(
+        (n, part) => n + part.body.split(/\s+/).filter(Boolean).length,
+        0,
+      )
+    );
+  }, 0);
+const shortWords = (n: number) =>
+  n >= 1000
+    ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k words"
+    : say(n, "word");
 const count = (p: Page) => {
   const st = p.loaded === false ? p.stats : undefined;
   if (isGameplay(p)) {
@@ -523,6 +540,17 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     else if (lanes.length && !lanes.at(-1)!.act) lanes.at(-1)!.cards.push(o);
     else lanes.push({ cards: [o] });
   }
+  const actIds = lanes.flatMap((l) => (l.act ? [l.act.id] : []));
+  const [foldedLanes, setFoldedLanes] = useState<string[]>(() =>
+    book.order.length > 60 && actIds.length > 2 ? actIds.slice(1) : [],
+  );
+  const toggleLane = (id: string) =>
+    setFoldedLanes((was) =>
+      was.includes(id) ? was.filter((x) => x !== id) : [...was, id],
+    );
+  const allLanesFolded =
+    actIds.length > 1 && actIds.every((id) => foldedLanes.includes(id));
+  const toggleAllLanes = () => setFoldedLanes(allLanesFolded ? [] : actIds);
   if (!lanes.length)
     return (
       <div className="blank">
@@ -808,11 +836,26 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
     );
   return (
     <>
+      {actIds.length > 2 && book.order.length > 25 && (
+        <div className="bd-tools">
+          <button className="quiet" onClick={toggleAllLanes}>
+            {allLanesFolded ? (
+              <ChevronRight aria-hidden />
+            ) : (
+              <ChevronDown aria-hidden />
+            )}
+            {allLanesFolded ? "Expand all sections" : "Collapse all sections"}
+          </button>
+        </div>
+      )}
       {lanes.map(({ act, cards }, n) => {
         const p = act && card(act);
+        const isFolded = !!act && foldedLanes.includes(act.id);
+        const pageCount = act ? within(book, act.id) : cards.length;
+        const wordCount = act ? wordsWithin(book, act.id) : 0;
         return (
           <section
-            className="lane"
+            className={"lane" + (isFolded ? " folded" : "")}
             key={act?.id || "loose" + n}
             aria-label={p?.title || "Pages"}
           >
@@ -828,23 +871,39 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
             >
               {act && p && (
                 <>
-                  <Plain
-                    single
-                    value={p.title}
-                    label="Act title"
-                    owner={"act-" + act.id}
-                    readOnly={readOnly}
-                    change={(title) =>
-                      store.patch(
-                        p.id,
-                        (x) => ({ ...x, title }),
-                        "Renamed an act",
-                        p.id + "t",
-                      )
-                    }
-                  />
+                  <div className="lane-title">
+                    <button
+                      className="twist"
+                      aria-expanded={!isFolded}
+                      aria-label={
+                        (isFolded ? "Expand " : "Collapse ") + p.title
+                      }
+                      onClick={() => toggleLane(act.id)}
+                    >
+                      {isFolded ? (
+                        <ChevronRight aria-hidden />
+                      ) : (
+                        <ChevronDown aria-hidden />
+                      )}
+                    </button>
+                    <Plain
+                      single
+                      value={p.title}
+                      label="Act title"
+                      owner={"act-" + act.id}
+                      readOnly={readOnly}
+                      change={(title) =>
+                        store.patch(
+                          p.id,
+                          (x) => ({ ...x, title }),
+                          "Renamed an act",
+                          p.id + "t",
+                        )
+                      }
+                    />
+                  </div>
                   <span className="under">
-                    <small>{say(within(book, act.id), "page")}</small>
+                    <small>{say(pageCount, "page")}</small>
                     {act.guard && (
                       <GitBranch
                         aria-hidden
@@ -865,51 +924,61 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
                 </>
               )}
             </div>
-            <div className="cards">
-              {fill(act ? contents(book, act) : cards)}
-              {!readOnly && (!act || roomy(book, act.id)) && (
-                <button
-                  className="add"
-                  aria-label={"Add to " + (p?.title || "the story")}
-                  onClick={(e) =>
-                    act && typeOf(book, act.id)
-                      ? addTo(e.currentTarget, { parent: act.id })
-                      : pop(
-                          e.currentTarget,
-                          "Add a page",
-                          <KindMenu
-                            act
-                            choose={(k) =>
-                              k === "Sequence" ||
-                              book.types.some((t) => t.name === k)
-                                ? addCard(k, {
-                                    after: act?.id || cards.at(-1)?.id,
-                                  })
-                                : addCard(
-                                    k,
-                                    act
-                                      ? { parent: act.id }
-                                      : { after: cards.at(-1)?.id },
-                                  )
-                            }
-                          />,
-                        )
-                  }
-                  onDragOver={(e) => carried && e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (carried && carried !== act?.id)
-                      arrange(
-                        carried,
-                        move(book.order, carried, act?.id || ""),
-                      );
-                    carried = "";
-                  }}
-                >
-                  <Plus aria-hidden />
-                </button>
-              )}
-            </div>
+            {isFolded && act ? (
+              <button className="lane-sum" onClick={() => toggleLane(act.id)}>
+                <span>
+                  {say(pageCount, "page")}
+                  {wordCount > 0 ? " · " + shortWords(wordCount) : ""}
+                </span>
+                <small>Click to expand</small>
+              </button>
+            ) : (
+              <div className="cards">
+                {fill(act ? contents(book, act) : cards)}
+                {!readOnly && (!act || roomy(book, act.id)) && (
+                  <button
+                    className="add"
+                    aria-label={"Add to " + (p?.title || "the story")}
+                    onClick={(e) =>
+                      act && typeOf(book, act.id)
+                        ? addTo(e.currentTarget, { parent: act.id })
+                        : pop(
+                            e.currentTarget,
+                            "Add a page",
+                            <KindMenu
+                              act
+                              choose={(k) =>
+                                k === "Sequence" ||
+                                book.types.some((t) => t.name === k)
+                                  ? addCard(k, {
+                                      after: act?.id || cards.at(-1)?.id,
+                                    })
+                                  : addCard(
+                                      k,
+                                      act
+                                        ? { parent: act.id }
+                                        : { after: cards.at(-1)?.id },
+                                    )
+                              }
+                            />,
+                          )
+                    }
+                    onDragOver={(e) => carried && e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (carried && carried !== act?.id)
+                        arrange(
+                          carried,
+                          move(book.order, carried, act?.id || ""),
+                        );
+                      carried = "";
+                    }}
+                  >
+                    <Plus aria-hidden />
+                  </button>
+                )}
+              </div>
+            )}
           </section>
         );
       })}

@@ -2524,11 +2524,17 @@ async function stages() {
       1,
     );
     assert.equal(await p.locator(".nest " + tileOf("An aside")).count(), 0);
-    const listed = await p.locator(".rail .r").allInnerTexts();
-    assert.deepEqual(
-      listed.slice(listed.indexOf("Bay one")).map((x) => x.split("\n")[0]),
-      ["Bay one", "Mission", "A tin", "Bay two", "Mission", "An aside"],
+    const listed = (await p.locator(".rail .r").allInnerTexts()).map(
+      (x) => x.split("\n")[0],
     );
+    assert.deepEqual(listed.slice(listed.indexOf("Bay one")), [
+      "Bay one",
+      "Mission",
+      "A tin",
+      "Bay two",
+      "Mission",
+      "An aside",
+    ]);
     await p.screenshot({ path: "target/stages.png" });
     // Threads heads its columns the same way.
     await p.locator("header nav button").filter({ hasText: "Threads" }).click();

@@ -9,8 +9,10 @@ import {
   CircleHelp,
   Clock,
   CornerDownRight,
+  Crosshair,
   Ellipsis,
   EyeOff,
+  Filter,
   Link2Off,
   Merge,
   MessageSquare,
@@ -70,6 +72,11 @@ const what: Record<string, string> = {
   Thread: "Thread",
   Event: "Event",
 };
+const pluralKind: Record<string, string> = {
+  Thread: "Threads",
+  Arc: "Character arcs",
+  Event: "Events",
+};
 const label = (b: Block) => b.body.replace(/[*_#>]/g, "") || "Untitled beat";
 const show = (b: Block) => setUi({ beat: b.id, comment: "", draft: undefined });
 const planned = (b: Book) =>
@@ -95,7 +102,40 @@ function Lanes() {
   const u = useUi();
   const { book, selection: edition, findings } = state!;
   const readOnly = !!edition.frozen;
-  const story = threadScenes(book);
+  const fullStory = threadScenes(book);
+  const topFolderOf = (placeId: string) => {
+    let cur = book.order.find((o) => o.id === placeId);
+    let top = "";
+    while (cur?.parent) {
+      top = cur.parent;
+      cur = book.order.find((o) => o.id === cur!.parent);
+    }
+    return top;
+  };
+  const topFolders = (() => {
+    const ids: string[] = [];
+    for (const s of fullStory) {
+      const top = topFolderOf(s.place.id);
+      if (top && !ids.includes(top)) ids.push(top);
+    }
+    return ids;
+  })();
+  const parentFolders = (() => {
+    const ids: string[] = [];
+    for (const s of fullStory) {
+      if (s.place.parent && !ids.includes(s.place.parent))
+        ids.push(s.place.parent);
+    }
+    return ids;
+  })();
+  const [scopeFolder, setScopeFolder] = useState("");
+  const [kinds, setKinds] = useState<string[]>(["Thread", "Arc", "Event"]);
+  const [focus, setFocus] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const story = scopeFolder
+    ? fullStory.filter((s) => topFolderOf(s.place.id) === scopeFolder)
+    : fullStory;
   const col = new Map(story.map((s, i) => [s.place.id, i]));
   // Linking a beat should not move the rows under the pointer, so they keep the
   // places they had when the view opened. Events come last.
@@ -106,21 +146,184 @@ function Lanes() {
     ),
   );
   const [open, setOpen] = useState<string[]>([]);
-  const [folded, setFolded] = useState<string[]>([]);
+  const [folded, setFolded] = useState<string[]>(() =>
+    fullStory.length > 20 ? parentFolders : [],
+  );
   const [mode, setMode] = useState<"reading" | "chronology">("reading");
   const seat = (p: Page) =>
     p.kind === "Event" ? Infinity : seats.indexOf(p.id) + 1 || seats.length + 1;
-  const plans = planned(book).sort((a, b) =>
+  const allPlans = planned(book).sort((a, b) =>
     seat(a) === seat(b) ? 0 : seat(a) - seat(b),
   );
   const detail = useRef<HTMLDivElement>(null);
-  const all = plans.flatMap((p) => p.parts.map((b) => ({ p, b })));
+  const all = allPlans.flatMap((p) => p.parts.map((b) => ({ p, b })));
   const at = all.find((x) => x.b.id === u.beat) || all[0];
   const atCardId = at?.b.destination
     ? book.order.find((o) => o.id === at.b.destination)?.page || ""
     : "";
   useHydrate(atCardId ? [atCardId] : []);
-  const tone = (p: Page) => tones[plans.indexOf(p) % tones.length];
+  const tone = (p: Page) => tones[allPlans.indexOf(p) % tones.length];
+  const connectedPlanIds = (() => {
+    if (!focus || !at) return null;
+    const set = new Set<string>([at.p.id]);
+    const beatOwner = new Map(all.map((x) => [x.b.id, x.p.id]));
+    for (const x of all) {
+      if (x.p.id === at.p.id) {
+        x.b.threads.forEach((t) => set.add(t));
+        x.b.because.forEach((bid) => {
+          const owner = beatOwner.get(bid);
+          if (owner) set.add(owner);
+        });
+        if (x.b.event) set.add(x.b.event);
+      } else {
+        if (x.b.threads.includes(at.p.id)) set.add(x.p.id);
+        if (x.b.event === at.p.id) set.add(x.p.id);
+        if (x.b.because.some((bid) => beatOwner.get(bid) === at.p.id))
+          set.add(x.p.id);
+      }
+    }
+    return set;
+  })();
+  const planHasBeatInScope = (p: Page) => {
+    if (p.parts.some((b) => b.destination && col.has(b.destination)))
+      return true;
+    if (
+      beatsOf(book, p).some((x) => x.b.destination && col.has(x.b.destination))
+    )
+      return true;
+    if (
+      p.kind === "Event" &&
+      all.some(
+        (x) =>
+          x.b.event === p.id && x.b.destination && col.has(x.b.destination),
+      )
+    )
+      return true;
+    return false;
+  };
+  const filteredByKindAndFocus = allPlans.filter(
+    (p) =>
+      kinds.includes(p.kind) &&
+      (!connectedPlanIds || connectedPlanIds.has(p.id)),
+  );
+  const inactiveCount = filteredByKindAndFocus.filter(
+    (p) => !planHasBeatInScope(p),
+  ).length;
+  const plans = activeOnly
+    ? filteredByKindAndFocus.filter(
+        (p) => planHasBeatInScope(p) || at?.p.id === p.id,
+      )
+    : filteredByKindAndFocus;
+  const toggleKind = (k: string) =>
+    setKinds((was) =>
+      was.includes(k)
+        ? was.length > 1
+          ? was.filter((x) => x !== k)
+          : was
+        : [...was, k],
+    );
+  const toggleGroup = (k: string) =>
+    setClosedGroups((was) =>
+      was.includes(k) ? was.filter((x) => x !== k) : [...was, k],
+    );
+  const showToolbar =
+    allPlans.length > 4 || topFolders.length > 1 || fullStory.length > 20;
+  const visibleParentFolders = (() => {
+    const ids: string[] = [];
+    for (const s of story) {
+      if (s.place.parent && !ids.includes(s.place.parent))
+        ids.push(s.place.parent);
+    }
+    return ids;
+  })();
+  const allFolded =
+    visibleParentFolders.length > 0 &&
+    visibleParentFolders.every((id) => folded.includes(id));
+  const toggleAllFolders = () =>
+    setFolded(allFolded ? [] : visibleParentFolders);
+  const kindCounts = (k: string) => allPlans.filter((p) => p.kind === k).length;
+  const toolbar = showToolbar && (
+    <div className="th-bar" role="toolbar" aria-label="Filter threads">
+      {topFolders.length > 1 && mode === "reading" && (
+        <select
+          aria-label="Filter by section"
+          value={scopeFolder}
+          onChange={(e) => {
+            const next = e.target.value;
+            setScopeFolder(next);
+            setActiveOnly(!!next);
+            setFolded(next ? [] : fullStory.length > 20 ? parentFolders : []);
+          }}
+        >
+          <option value="">All sections ({fullStory.length})</option>
+          {topFolders.map((fid) => {
+            const p = book.pages.find(
+              (x) => x.id === book.order.find((o) => o.id === fid)?.page,
+            );
+            const n = fullStory.filter(
+              (s) => topFolderOf(s.place.id) === fid,
+            ).length;
+            return (
+              <option key={fid} value={fid}>
+                {p?.title || fid} ({n})
+              </option>
+            );
+          })}
+        </select>
+      )}
+      <div className="seg" role="group" aria-label="Plan kinds">
+        {(["Thread", "Arc", "Event"] as const)
+          .filter((k) => kindCounts(k) > 0)
+          .map((k) => (
+            <button
+              key={k}
+              aria-pressed={kinds.includes(k)}
+              onClick={() => toggleKind(k)}
+            >
+              {pluralKind[k]} · {kindCounts(k)}
+            </button>
+          ))}
+      </div>
+      {at && allPlans.length > 2 && (
+        <button
+          className={"quiet mode-btn" + (focus ? " on" : "")}
+          aria-pressed={focus}
+          data-tip="Show only the selected thread and those connected to it"
+          onClick={() => setFocus((v) => !v)}
+        >
+          <Crosshair aria-hidden />
+          Focus
+        </button>
+      )}
+      {inactiveCount > 0 && mode === "reading" && (
+        <button
+          className={"quiet mode-btn" + (activeOnly ? " on" : "")}
+          aria-pressed={activeOnly}
+          data-tip="Hide threads with no beats in the visible sections"
+          onClick={() => setActiveOnly((v) => !v)}
+        >
+          <Filter aria-hidden />
+          {activeOnly
+            ? `Active only (+${inactiveCount} hidden)`
+            : `Hide ${inactiveCount} inactive`}
+        </button>
+      )}
+      {visibleParentFolders.length > 0 && mode === "reading" && (
+        <button
+          className="quiet"
+          onClick={toggleAllFolders}
+          data-tip={allFolded ? "Expand all sections" : "Collapse all sections"}
+        >
+          {allFolded ? (
+            <ChevronRight aria-hidden />
+          ) : (
+            <ChevronDown aria-hidden />
+          )}
+          {allFolded ? "Expand all" : "Collapse all"}
+        </button>
+      )}
+    </div>
+  );
   const eras = book.library
     .filter((x) => !x.removed && x.kind === "Era")
     .sort(
@@ -172,7 +375,7 @@ function Lanes() {
         </Item>
       </>,
     );
-  if (!plans.length)
+  if (!allPlans.length)
     return (
       <div className="blank">
         <h2>Follow a question through the story</h2>
@@ -379,148 +582,165 @@ function Lanes() {
     const cols = chronoSlots.map(() => "minmax(96px, 1fr)");
     return (
       <div className="th">
-        <div
-          className="tg"
-          style={{
-            gridTemplateColumns: `240px ${cols.join(" ")} ${undated ? "104px" : "40px"}`,
-          }}
-        >
-          <ThreadLines book={book} plans={plans} tone={tone} beat={at?.b.id} />
-          {chronoSlots.length > 0 && (
-            <>
-              <div className="corner" />
-              {runs(eraHeads, (x) => x).map((run, i) => (
-                <div
-                  key={i}
-                  className="over"
-                  style={{ gridColumn: "span " + run.length }}
-                >
-                  <span>{run[0]}</span>
-                </div>
-              ))}
-              <div />
-            </>
-          )}
-          <div className="corner th-head">
-            {!readOnly && (
-              <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
-                <Plus aria-hidden />
-                Thread
-              </button>
+        {toolbar}
+        <div className="th-scroll">
+          <div
+            className="tg"
+            style={{
+              gridTemplateColumns: `240px ${cols.join(" ")} ${undated ? "104px" : "40px"}`,
+            }}
+          >
+            <ThreadLines
+              book={book}
+              plans={plans}
+              tone={tone}
+              beat={at?.b.id}
+            />
+            {chronoSlots.length > 0 && (
+              <>
+                <div className="corner" />
+                {runs(eraHeads, (x) => x).map((run, i) => (
+                  <div
+                    key={i}
+                    className="over"
+                    style={{ gridColumn: "span " + run.length }}
+                  >
+                    <span>{run[0]}</span>
+                  </div>
+                ))}
+                <div />
+              </>
             )}
-            <button
-              className="quiet mode-btn on"
-              data-tip="Switch back to storyboard reading order"
-              onClick={() => setMode("reading")}
-            >
-              <Clock aria-hidden />
-              Chronology
-            </button>
-          </div>
-          {chronoSlots.map((slot) => (
-            <button
-              key={slot.key}
-              className="col"
-              data-tip={slot.eraTitle + " · " + slot.label}
-              onClick={() => slot.placeId && jump(slot.placeId)}
-            >
-              <span>{slot.label}</span>
-            </button>
-          ))}
-          <div className="col still" data-tip="Beats without structured time">
-            <Clock aria-hidden />
-            {undated && "Undated"}
-          </div>
-          {plans.map((p) => {
-            const lane = beatsOf(book, p);
-            const subj = p.subject
-              ? book.library.find((x) => x.id === p.subject)
-              : undefined;
-            const undatedBeats = p.parts.filter((b) => !chronoKeyOf(b));
-            return (
-              <Fragment key={p.id}>
-                <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
-                  <Plain
-                    single
-                    value={p.title}
-                    label={what[p.kind] + " name"}
-                    readOnly={readOnly}
-                    change={(title) =>
-                      store.patch(
-                        p.id,
-                        (x) => ({ ...x, title }),
-                        "Renamed a thread",
-                        p.id + "t",
-                      )
-                    }
-                  />
-                  {subj && (
-                    <button
-                      className="quiet th-sub"
-                      onClick={() => openEntry(subj.id)}
-                    >
-                      <Icon kind={subj.kind} />
-                      {subj.title}
-                    </button>
-                  )}
-                  <Plain
-                    className="soft"
-                    value={p.synopsis}
-                    label="The question it asks"
-                    placeholder={
-                      p.kind === "Event"
-                        ? "What happened"
-                        : "What does the audience want to know?"
-                    }
-                    readOnly={readOnly}
-                    change={(synopsis) =>
-                      store.patch(
-                        p.id,
-                        (x) => ({ ...x, synopsis }),
-                        "Typing in " + p.title,
-                        p.id + "s",
-                      )
-                    }
-                  />
-                </div>
-                {chronoSlots.map((slot) => {
-                  const beats = p.parts.filter(
-                    (b) => chronoKeyOf(b) === slot.key,
-                  );
-                  const joined = lane.filter(
-                    (x) => x.p !== p && chronoKeyOf(x.b) === slot.key,
-                  );
-                  return (
-                    <div
-                      key={slot.key}
-                      className={
-                        "cl" + (beats.length || joined.length ? "" : " none")
-                      }
-                      style={{ color: tone(p) }}
-                    >
-                      {beats.map((b) => dot(p, b))}
-                      {joined.map((x) => (
-                        <button
-                          key={x.b.id}
-                          className="bt join"
-                          data-tip={label(x.b)}
-                          onClick={() => show(x.b)}
-                        >
-                          <span className="with">with {x.p.title}</span>
-                          <span className="said">{label(x.b)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })}
-                <div
-                  className={"cl last" + (undatedBeats.length ? "" : " none")}
+            <div className="corner th-head">
+              {!readOnly && (
+                <button
+                  className="quiet"
+                  onClick={(e) => fresh(e.currentTarget)}
                 >
-                  {undatedBeats.map((b) => dot(p, b))}
-                </div>
-              </Fragment>
-            );
-          })}
+                  <Plus aria-hidden />
+                  Thread
+                </button>
+              )}
+              <button
+                className="quiet mode-btn on"
+                data-tip="Switch back to storyboard reading order"
+                onClick={() => setMode("reading")}
+              >
+                <Clock aria-hidden />
+                Chronology
+              </button>
+            </div>
+            {chronoSlots.map((slot) => (
+              <button
+                key={slot.key}
+                className="col"
+                data-tip={slot.eraTitle + " · " + slot.label}
+                onClick={() => slot.placeId && jump(slot.placeId)}
+              >
+                <span>{slot.label}</span>
+              </button>
+            ))}
+            <div className="col still" data-tip="Beats without structured time">
+              <Clock aria-hidden />
+              {undated && "Undated"}
+            </div>
+            {plans.map((p) => {
+              const lane = beatsOf(book, p);
+              const subj = p.subject
+                ? book.library.find((x) => x.id === p.subject)
+                : undefined;
+              const undatedBeats = p.parts.filter((b) => !chronoKeyOf(b));
+              return (
+                <Fragment key={p.id}>
+                  <div
+                    className="nm"
+                    data-row={p.id}
+                    style={{ color: tone(p) }}
+                  >
+                    <Plain
+                      single
+                      value={p.title}
+                      label={what[p.kind] + " name"}
+                      readOnly={readOnly}
+                      change={(title) =>
+                        store.patch(
+                          p.id,
+                          (x) => ({ ...x, title }),
+                          "Renamed a thread",
+                          p.id + "t",
+                        )
+                      }
+                    />
+                    {subj && (
+                      <button
+                        className="quiet th-sub"
+                        onClick={() => openEntry(subj.id)}
+                      >
+                        <Icon kind={subj.kind} />
+                        {subj.title}
+                      </button>
+                    )}
+                    {(!!p.synopsis.trim() || at?.p.id === p.id) && (
+                      <Plain
+                        className="soft"
+                        value={p.synopsis}
+                        label="The question it asks"
+                        placeholder={
+                          p.kind === "Event"
+                            ? "What happened"
+                            : "What does the audience want to know?"
+                        }
+                        readOnly={readOnly}
+                        change={(synopsis) =>
+                          store.patch(
+                            p.id,
+                            (x) => ({ ...x, synopsis }),
+                            "Typing in " + p.title,
+                            p.id + "s",
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                  {chronoSlots.map((slot) => {
+                    const beats = p.parts.filter(
+                      (b) => chronoKeyOf(b) === slot.key,
+                    );
+                    const joined = lane.filter(
+                      (x) => x.p !== p && chronoKeyOf(x.b) === slot.key,
+                    );
+                    return (
+                      <div
+                        key={slot.key}
+                        className={
+                          "cl" + (beats.length || joined.length ? "" : " none")
+                        }
+                        style={{ color: tone(p) }}
+                      >
+                        {beats.map((b) => dot(p, b))}
+                        {joined.map((x) => (
+                          <button
+                            key={x.b.id}
+                            className="bt join"
+                            data-tip={label(x.b)}
+                            onClick={() => show(x.b)}
+                          >
+                            <span className="with">with {x.p.title}</span>
+                            <span className="said">{label(x.b)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                  <div
+                    className={"cl last" + (undatedBeats.length ? "" : " none")}
+                  >
+                    {undatedBeats.map((b) => dot(p, b))}
+                  </div>
+                </Fragment>
+              );
+            })}
+          </div>
         </div>
         <div className="det" ref={detail}>
           {at && (
@@ -636,370 +856,430 @@ function Lanes() {
     const one = parents.every((x) => x === parents[0]) ? parents[0] : "";
     return [...(g.quiet ? [one] : []), ...(g.wide ? parents : [])];
   });
+  const groupKinds =
+    plans.length > 6 && new Set(plans.map((p) => p.kind)).size > 1;
+  const planRows: (
+    | { type: "header"; kind: string; count: number }
+    | { type: "plan"; plan: Page }
+  )[] = [];
+  if (groupKinds) {
+    for (const k of ["Thread", "Arc", "Event"]) {
+      const bucket = plans.filter((p) => p.kind === k);
+      if (!bucket.length) continue;
+      planRows.push({ type: "header", kind: k, count: bucket.length });
+      if (!closedGroups.includes(k)) {
+        for (const p of bucket) planRows.push({ type: "plan", plan: p });
+      }
+    }
+  } else {
+    for (const p of plans) planRows.push({ type: "plan", plan: p });
+  }
+  const renderedPlans = planRows
+    .filter((r): r is { type: "plan"; plan: Page } => r.type === "plan")
+    .map((r) => r.plan);
+  const totalGridCols = columns.length + 2;
   return (
     <div className="th">
-      <div
-        className="tg"
-        style={{
-          gridTemplateColumns: `240px ${columns.join(" ")} ${hiding ? "88px" : "32px"}`,
-        }}
-      >
-        <ThreadLines book={book} plans={plans} tone={tone} beat={at?.b.id} />
-        {hasFolders && (
-          <>
-            <div className="corner" />
-            {runs(heads, (id) => id).map((run, i) => {
-              const fid = run[0];
-              const isFolded = !!fid && folded.includes(fid);
-              return (
-                <div
-                  key={i}
-                  className={"over" + (isFolded ? " folded" : "")}
-                  style={{ gridColumn: "span " + run.length }}
-                >
-                  {fid ? (
-                    <button
-                      className="over-btn"
-                      aria-expanded={!isFolded}
-                      data-tip={
-                        isFolded
-                          ? "Expand " + folder(fid)?.title
-                          : "Collapse " + folder(fid)?.title
-                      }
-                      onClick={() => toggleFolder(fid)}
-                    >
-                      {isFolded ? (
-                        <ChevronRight aria-hidden />
-                      ) : (
-                        <ChevronDown aria-hidden />
-                      )}
-                      <span>{folder(fid)?.title}</span>
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                </div>
-              );
-            })}
-            <div />
-          </>
-        )}
-        <div className="corner th-head">
-          {!readOnly && (
-            <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
-              <Plus aria-hidden />
-              Thread
-            </button>
-          )}
-          {hasChronology && (
-            <button
-              className="quiet mode-btn"
-              data-tip="Order beats by in-world era and time"
-              onClick={() => setMode("chronology")}
-            >
-              <Clock aria-hidden />
-              Chronology
-            </button>
-          )}
-        </div>
-        {groups.map((g, n) =>
-          g.kind === "folder" ? (
-            <button
-              key={"f-" + g.folderId}
-              className="col folded"
-              data-tip={`Expand ${folder(g.folderId)?.title} (${g.items.length} pages)`}
-              onClick={() => toggleFolder(g.folderId)}
-            >
-              <span>{g.items.length} pages</span>
-            </button>
-          ) : (
-            <Fragment key={g.id}>
-              {g.quiet && (
-                <button
-                  className="fold"
-                  style={{
-                    gridColumn: groupColumn(n),
-                    gridRow: `${hasFolders ? 2 : 1} / span ${plans.length + 1}`,
-                  }}
-                  aria-expanded={g.wide}
-                  aria-label={
-                    (g.wide ? "Fold " : "Show ") +
-                    (g.list.length === 1
-                      ? "a page"
-                      : g.list.length + " pages") +
-                    " with no beats"
-                  }
-                  data-tip={g.wide ? "Fold these pages" : about(g.list)}
-                  onClick={() => toggle(g.list, g.wide)}
-                  onDragEnter={() =>
-                    !g.wide && carried && toggle(g.list, g.wide)
-                  }
-                >
-                  <span aria-hidden>{g.wide ? "<|>" : ">|<"}</span>
-                </button>
-              )}
-              {g.wide &&
-                g.list.map(({ place: o, card }) => (
-                  <button
-                    key={o.id}
-                    className="col"
-                    data-tip={nameOf(card)}
-                    onClick={() => jump(o.id)}
+      {toolbar}
+      <div className="th-scroll">
+        <div
+          className="tg"
+          style={{
+            gridTemplateColumns: `240px ${columns.join(" ")} ${hiding ? "88px" : "32px"}`,
+          }}
+        >
+          <ThreadLines
+            book={book}
+            plans={renderedPlans}
+            tone={tone}
+            beat={at?.b.id}
+          />
+          {hasFolders && (
+            <>
+              <div className="corner" />
+              {runs(heads, (id) => id).map((run, i) => {
+                const fid = run[0];
+                const isFolded = !!fid && folded.includes(fid);
+                return (
+                  <div
+                    key={i}
+                    className={"over" + (isFolded ? " folded" : "")}
+                    style={{ gridColumn: "span " + run.length }}
                   >
-                    <span>{staged ? shortName(card, book) : nameOf(card)}</span>
-                  </button>
-                ))}
-            </Fragment>
-          ),
-        )}
-        <div className="col still" data-tip="Beats the audience never sees">
-          <EyeOff aria-hidden />
-          {hiding && "Not shown"}
-        </div>
-        {plans.map((p) => {
-          const lane = beatsOf(book, p);
-          const spots = lane.map((x) => position(x.b)).filter((i) => i >= 0);
-          const from = Math.min(...spots),
-            to = Math.max(...spots);
-          const hidden = p.parts.filter((b) => position(b) < 0);
-          const shows =
-            p.kind === "Event"
-              ? all.filter((x) => x.b.event === p.id && x.p !== p)
-              : [];
-          const subj = p.subject
-            ? book.library.find((x) => x.id === p.subject)
-            : undefined;
-          return (
-            <Fragment key={p.id}>
-              <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
-                <Plain
-                  single
-                  value={p.title}
-                  label={what[p.kind] + " name"}
-                  readOnly={readOnly}
-                  change={(title) =>
-                    store.patch(
-                      p.id,
-                      (x) => ({ ...x, title }),
-                      "Renamed a thread",
-                      p.id + "t",
-                    )
-                  }
-                />
-                {subj && (
+                    {fid ? (
+                      <button
+                        className="over-btn"
+                        aria-expanded={!isFolded}
+                        data-tip={
+                          isFolded
+                            ? "Expand " + folder(fid)?.title
+                            : "Collapse " + folder(fid)?.title
+                        }
+                        onClick={() => toggleFolder(fid)}
+                      >
+                        {isFolded ? (
+                          <ChevronRight aria-hidden />
+                        ) : (
+                          <ChevronDown aria-hidden />
+                        )}
+                        <span>{folder(fid)?.title}</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+                );
+              })}
+              <div />
+            </>
+          )}
+          <div className="corner th-head">
+            {!readOnly && (
+              <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
+                <Plus aria-hidden />
+                Thread
+              </button>
+            )}
+            {hasChronology && (
+              <button
+                className="quiet mode-btn"
+                data-tip="Order beats by in-world era and time"
+                onClick={() => setMode("chronology")}
+              >
+                <Clock aria-hidden />
+                Chronology
+              </button>
+            )}
+          </div>
+          {groups.map((g, n) =>
+            g.kind === "folder" ? (
+              <button
+                key={"f-" + g.folderId}
+                className="col folded"
+                data-tip={`Expand ${folder(g.folderId)?.title} (${g.items.length} pages)`}
+                onClick={() => toggleFolder(g.folderId)}
+              >
+                <span>{g.items.length} pages</span>
+              </button>
+            ) : (
+              <Fragment key={g.id}>
+                {g.quiet && (
                   <button
-                    className="quiet th-sub"
-                    onClick={() => openEntry(subj.id)}
+                    className="fold"
+                    style={{
+                      gridColumn: groupColumn(n),
+                      gridRow: `${hasFolders ? 2 : 1} / span ${planRows.length + 1}`,
+                    }}
+                    aria-expanded={g.wide}
+                    aria-label={
+                      (g.wide ? "Fold " : "Show ") +
+                      (g.list.length === 1
+                        ? "a page"
+                        : g.list.length + " pages") +
+                      " with no beats"
+                    }
+                    data-tip={g.wide ? "Fold these pages" : about(g.list)}
+                    onClick={() => toggle(g.list, g.wide)}
+                    onDragEnter={() =>
+                      !g.wide && carried && toggle(g.list, g.wide)
+                    }
                   >
-                    <Icon kind={subj.kind} />
-                    {subj.title}
+                    <span aria-hidden>{g.wide ? "<|>" : ">|<"}</span>
                   </button>
                 )}
-                <Plain
-                  className="soft"
-                  value={p.synopsis}
-                  label="The question it asks"
-                  placeholder={
-                    p.kind === "Event"
-                      ? "What happened"
-                      : "What does the audience want to know?"
-                  }
-                  readOnly={readOnly}
-                  change={(synopsis) =>
-                    store.patch(
-                      p.id,
-                      (x) => ({ ...x, synopsis }),
-                      "Typing in " + p.title,
-                      p.id + "s",
-                    )
-                  }
-                />
-                {!readOnly && (
-                  <Glyph
-                    className="hov"
-                    icon={Ellipsis}
-                    tip="Thread actions"
-                    run={(el) =>
-                      pop(
-                        el,
-                        "Thread actions",
-                        <>
-                          <Item icon={Plus} run={() => addBeat(p, "")}>
-                            Add a beat nobody sees yet
-                          </Item>
-                          <Item icon={Tag} run={() => pickSubject(el, p)}>
-                            {subj ? `Subject: ${subj.title}` : "Set subject…"}
-                          </Item>
-                          <Item
-                            icon={MessageSquare}
-                            run={() => {
-                              setUi({ beat: p.parts[0]?.id || "" });
-                              startComment({ page: p.id });
-                            }}
-                          >
-                            Comment
-                          </Item>
-                          <Item
-                            icon={StickyNote}
-                            run={() =>
-                              pop(el, "Notes", <PlanNotes id={p.id} />)
-                            }
-                          >
-                            Notes…
-                          </Item>
-                          <hr />
-                          <Item
-                            icon={Trash2}
-                            bad
-                            run={() => {
-                              const linked = [
-                                ...rehome(book, [p.id]),
-                                ...book.pages
-                                  .filter((x) =>
-                                    x.parts.some((b) => b.event === p.id),
-                                  )
-                                  .map((x) => ({
-                                    ...x,
-                                    parts: x.parts.map((b) =>
-                                      b.event === p.id
-                                        ? { ...b, event: "" }
-                                        : b,
-                                    ),
-                                  })),
-                              ];
-                              store.edit("Deleted " + p.title, {
-                                drop: [p.id],
-                                pages: linked,
-                              });
-                            }}
-                          >
-                            Delete {what[p.kind].toLowerCase()}
-                          </Item>
-                        </>,
+                {g.wide &&
+                  g.list.map(({ place: o, card }) => (
+                    <button
+                      key={o.id}
+                      className="col"
+                      data-tip={nameOf(card)}
+                      onClick={() => jump(o.id)}
+                    >
+                      <span>
+                        {staged ? shortName(card, book) : nameOf(card)}
+                      </span>
+                    </button>
+                  ))}
+              </Fragment>
+            ),
+          )}
+          <div className="col still" data-tip="Beats the audience never sees">
+            <EyeOff aria-hidden />
+            {hiding && "Not shown"}
+          </div>
+          {planRows.map((entry) => {
+            if (entry.type === "header") {
+              const closed = closedGroups.includes(entry.kind);
+              return (
+                <div
+                  key={"grp-" + entry.kind}
+                  className="th-grp"
+                  style={{ gridColumn: `1 / span ${totalGridCols}` }}
+                >
+                  <button
+                    className="th-grp-btn"
+                    aria-expanded={!closed}
+                    onClick={() => toggleGroup(entry.kind)}
+                  >
+                    {closed ? (
+                      <ChevronRight aria-hidden />
+                    ) : (
+                      <ChevronDown aria-hidden />
+                    )}
+                    <span>{pluralKind[entry.kind]}</span>
+                    <b className="n">{entry.count}</b>
+                  </button>
+                </div>
+              );
+            }
+            const p = entry.plan;
+            const lane = beatsOf(book, p);
+            const spots = lane.map((x) => position(x.b)).filter((i) => i >= 0);
+            const from = Math.min(...spots),
+              to = Math.max(...spots);
+            const hidden = p.parts.filter((b) => position(b) < 0);
+            const shows =
+              p.kind === "Event"
+                ? all.filter((x) => x.b.event === p.id && x.p !== p)
+                : [];
+            const subj = p.subject
+              ? book.library.find((x) => x.id === p.subject)
+              : undefined;
+            const showSynopsis = !!p.synopsis.trim() || at?.p.id === p.id;
+            return (
+              <Fragment key={p.id}>
+                <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
+                  <Plain
+                    single
+                    value={p.title}
+                    label={what[p.kind] + " name"}
+                    readOnly={readOnly}
+                    change={(title) =>
+                      store.patch(
+                        p.id,
+                        (x) => ({ ...x, title }),
+                        "Renamed a thread",
+                        p.id + "t",
                       )
                     }
                   />
-                )}
-              </div>
-              {groups.flatMap((g) => {
-                if (g.kind === "folder") {
-                  const idxs = new Set(g.items.map((x) => x.i));
-                  const beats = p.parts.filter((b) => idxs.has(position(b)));
-                  const joined = lane.filter(
-                    (x) => x.p !== p && idxs.has(position(x.b)),
-                  );
-                  const echo = shows.filter((x) => idxs.has(position(x.b)));
-                  const minI = g.items[0].i,
-                    maxI = g.items.at(-1)!.i;
-                  return [
-                    <div
-                      key={"f-" + g.folderId}
-                      className={
-                        "cl folded" +
-                        (maxI >= from && minI <= to ? " run" : "") +
-                        (beats.length || echo.length || joined.length
-                          ? ""
-                          : " none")
-                      }
-                      style={{ color: tone(p) }}
+                  {subj && (
+                    <button
+                      className="quiet th-sub"
+                      onClick={() => openEntry(subj.id)}
                     >
-                      {beats.map((b) => dot(p, b))}
-                      {echo.map((x) => (
-                        <button
-                          key={x.b.id}
-                          className="bt echo"
-                          data-tip={x.p.title + ": " + label(x.b)}
-                          onClick={() => show(x.b)}
-                        >
-                          <span>{x.p.title}</span>
-                        </button>
-                      ))}
-                      {joined.map((x) => (
-                        <button
-                          key={x.b.id}
-                          className="bt join"
-                          data-tip={label(x.b)}
-                          onClick={() => show(x.b)}
-                        >
-                          <span className="with">with {x.p.title}</span>
-                          <span className="said">{label(x.b)}</span>
-                        </button>
-                      ))}
-                    </div>,
-                  ];
-                }
-                if (!g.wide) return [];
-                return g.list.map(({ place: o, card, i }) => {
-                  const joined = lane.filter(
-                    (x) => x.p !== p && position(x.b) === i,
-                  );
-                  const beats = p.parts.filter((b) => position(b) === i);
-                  const echo = shows.filter((x) => position(x.b) === i);
-                  return (
-                    <div
-                      key={o.id}
-                      className={
-                        "cl" +
-                        (i >= from && i <= to ? " run" : "") +
-                        (beats.length || echo.length || joined.length
-                          ? ""
-                          : " none")
+                      <Icon kind={subj.kind} />
+                      {subj.title}
+                    </button>
+                  )}
+                  {showSynopsis && (
+                    <Plain
+                      className="soft"
+                      value={p.synopsis}
+                      label="The question it asks"
+                      placeholder={
+                        p.kind === "Event"
+                          ? "What happened"
+                          : "What does the audience want to know?"
                       }
-                      style={{ color: tone(p) }}
-                      onDragOver={(e) =>
-                        carried?.p === p.id && e.preventDefault()
+                      readOnly={readOnly}
+                      change={(synopsis) =>
+                        store.patch(
+                          p.id,
+                          (x) => ({ ...x, synopsis }),
+                          "Typing in " + p.title,
+                          p.id + "s",
+                        )
                       }
-                      onDrop={() => place(p, o.id)}
-                    >
-                      {beats.map((b) => dot(p, b))}
-                      {echo.map((x) => (
-                        <button
-                          key={x.b.id}
-                          className="bt echo"
-                          data-scene={nameOf(card)}
-                          data-tip={x.p.title + ": " + label(x.b)}
-                          onClick={() => show(x.b)}
-                        >
-                          <span>{x.p.title}</span>
-                        </button>
-                      ))}
-                      {joined.map((x) => (
-                        <button
-                          key={x.b.id}
-                          className="bt join"
-                          data-scene={nameOf(card)}
-                          data-tip={label(x.b)}
-                          aria-label={`${label(x.b)}, shared with ${x.p.title}`}
-                          onClick={() => show(x.b)}
-                        >
-                          <span className="with">with {x.p.title}</span>
-                          <span className="said">{label(x.b)}</span>
-                        </button>
-                      ))}
-                      {!beats.length && !joined.length && !readOnly && (
-                        <button
-                          className="put"
-                          aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
-                          data-tip={"Add a beat in " + nameOf(card)}
-                          onClick={() => addBeat(p, o.id)}
-                        >
-                          <Plus aria-hidden />
-                        </button>
-                      )}
-                    </div>
-                  );
-                });
-              })}
-              <div
-                className={"cl last" + (hidden.length ? "" : " none")}
-                onDragOver={(e) => carried?.p === p.id && e.preventDefault()}
-                onDrop={() => place(p, "")}
-              >
-                {hidden.map((b) => dot(p, b))}
-              </div>
-            </Fragment>
-          );
-        })}
+                    />
+                  )}
+                  {!readOnly && (
+                    <Glyph
+                      className="hov"
+                      icon={Ellipsis}
+                      tip="Thread actions"
+                      run={(el) =>
+                        pop(
+                          el,
+                          "Thread actions",
+                          <>
+                            <Item icon={Plus} run={() => addBeat(p, "")}>
+                              Add a beat nobody sees yet
+                            </Item>
+                            <Item icon={Tag} run={() => pickSubject(el, p)}>
+                              {subj ? `Subject: ${subj.title}` : "Set subject…"}
+                            </Item>
+                            <Item
+                              icon={MessageSquare}
+                              run={() => {
+                                setUi({ beat: p.parts[0]?.id || "" });
+                                startComment({ page: p.id });
+                              }}
+                            >
+                              Comment
+                            </Item>
+                            <Item
+                              icon={StickyNote}
+                              run={() =>
+                                pop(el, "Notes", <PlanNotes id={p.id} />)
+                              }
+                            >
+                              Notes…
+                            </Item>
+                            <hr />
+                            <Item
+                              icon={Trash2}
+                              bad
+                              run={() => {
+                                const linked = [
+                                  ...rehome(book, [p.id]),
+                                  ...book.pages
+                                    .filter((x) =>
+                                      x.parts.some((b) => b.event === p.id),
+                                    )
+                                    .map((x) => ({
+                                      ...x,
+                                      parts: x.parts.map((b) =>
+                                        b.event === p.id
+                                          ? { ...b, event: "" }
+                                          : b,
+                                      ),
+                                    })),
+                                ];
+                                store.edit("Deleted " + p.title, {
+                                  drop: [p.id],
+                                  pages: linked,
+                                });
+                              }}
+                            >
+                              Delete {what[p.kind].toLowerCase()}
+                            </Item>
+                          </>,
+                        )
+                      }
+                    />
+                  )}
+                </div>
+                {groups.flatMap((g) => {
+                  if (g.kind === "folder") {
+                    const idxs = new Set(g.items.map((x) => x.i));
+                    const beats = p.parts.filter((b) => idxs.has(position(b)));
+                    const joined = lane.filter(
+                      (x) => x.p !== p && idxs.has(position(x.b)),
+                    );
+                    const echo = shows.filter((x) => idxs.has(position(x.b)));
+                    const minI = g.items[0].i,
+                      maxI = g.items.at(-1)!.i;
+                    return [
+                      <div
+                        key={"f-" + g.folderId}
+                        className={
+                          "cl folded" +
+                          (maxI >= from && minI <= to ? " run" : "") +
+                          (beats.length || echo.length || joined.length
+                            ? ""
+                            : " none")
+                        }
+                        style={{ color: tone(p) }}
+                      >
+                        {beats.map((b) => dot(p, b))}
+                        {echo.map((x) => (
+                          <button
+                            key={x.b.id}
+                            className="bt echo"
+                            data-tip={x.p.title + ": " + label(x.b)}
+                            onClick={() => show(x.b)}
+                          >
+                            <span>{x.p.title}</span>
+                          </button>
+                        ))}
+                        {joined.map((x) => (
+                          <button
+                            key={x.b.id}
+                            className="bt join"
+                            data-tip={label(x.b)}
+                            onClick={() => show(x.b)}
+                          >
+                            <span className="with">with {x.p.title}</span>
+                            <span className="said">{label(x.b)}</span>
+                          </button>
+                        ))}
+                      </div>,
+                    ];
+                  }
+                  if (!g.wide) return [];
+                  return g.list.map(({ place: o, card, i }) => {
+                    const joined = lane.filter(
+                      (x) => x.p !== p && position(x.b) === i,
+                    );
+                    const beats = p.parts.filter((b) => position(b) === i);
+                    const echo = shows.filter((x) => position(x.b) === i);
+                    return (
+                      <div
+                        key={o.id}
+                        className={
+                          "cl" +
+                          (i >= from && i <= to ? " run" : "") +
+                          (beats.length || echo.length || joined.length
+                            ? ""
+                            : " none")
+                        }
+                        style={{ color: tone(p) }}
+                        onDragOver={(e) =>
+                          carried?.p === p.id && e.preventDefault()
+                        }
+                        onDrop={() => place(p, o.id)}
+                      >
+                        {beats.map((b) => dot(p, b))}
+                        {echo.map((x) => (
+                          <button
+                            key={x.b.id}
+                            className="bt echo"
+                            data-scene={nameOf(card)}
+                            data-tip={x.p.title + ": " + label(x.b)}
+                            onClick={() => show(x.b)}
+                          >
+                            <span>{x.p.title}</span>
+                          </button>
+                        ))}
+                        {joined.map((x) => (
+                          <button
+                            key={x.b.id}
+                            className="bt join"
+                            data-scene={nameOf(card)}
+                            data-tip={label(x.b)}
+                            aria-label={`${label(x.b)}, shared with ${x.p.title}`}
+                            onClick={() => show(x.b)}
+                          >
+                            <span className="with">with {x.p.title}</span>
+                            <span className="said">{label(x.b)}</span>
+                          </button>
+                        ))}
+                        {!beats.length && !joined.length && !readOnly && (
+                          <button
+                            className="put"
+                            aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
+                            data-tip={"Add a beat in " + nameOf(card)}
+                            onClick={() => addBeat(p, o.id)}
+                          >
+                            <Plus aria-hidden />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  });
+                })}
+                <div
+                  className={"cl last" + (hidden.length ? "" : " none")}
+                  onDragOver={(e) => carried?.p === p.id && e.preventDefault()}
+                  onDrop={() => place(p, "")}
+                >
+                  {hidden.map((b) => dot(p, b))}
+                </div>
+              </Fragment>
+            );
+          })}
+        </div>
       </div>
       <div className="det" ref={detail}>
         {at && (

@@ -294,12 +294,47 @@ header nav button[aria-current="page"] {
 }
 .railTop {
   display: flex;
-  align-items: center;
-  min-height: 28px;
+  flex-direction: column;
   gap: var(--s1);
+  margin-bottom: var(--s1);
 }
-.railTop:not(:has(.chips, .g)) {
+.railTop:not(:has(.chips, .g, .railSearch)) {
   display: none;
+}
+.railSearch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.railSearch input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+  font-size: 12px;
+}
+.kind-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: var(--s1) var(--s2);
+  border-radius: 4px;
+}
+.kind-btn:hover {
+  background: #00000008;
+  color: var(--ink);
+}
+.kind-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.kind-btn span {
+  flex: 1;
 }
 .chips {
   display: flex;
@@ -2015,7 +2050,61 @@ div.hh[tabindex]:hover,
 /* Threads */
 .th {
   padding: var(--s2) var(--s4) var(--s4);
-  min-width: min-content;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.th-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+  margin-bottom: var(--s2);
+  border-bottom: 1px solid var(--rule);
+}
+.th-bar select {
+  height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--paper);
+  font: 500 13px var(--sans);
+  max-width: 240px;
+}
+.th-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: var(--s2);
+}
+.th-grp {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-top: 1px solid var(--rule);
+  padding: var(--s1) 0 2px;
+}
+.th-grp-btn {
+  position: sticky;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 650 11px/1.4 var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mute);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.th-grp-btn:hover {
+  color: var(--ink);
+  background: #00000008;
+}
+.th-grp-btn svg {
+  width: 13px;
+  height: 13px;
 }
 .tg {
   display: grid;
@@ -2241,14 +2330,13 @@ div.hh[tabindex]:hover,
   border-left: 1px solid var(--rule);
 }
 .det {
-  position: sticky;
-  left: var(--s4);
   display: grid;
-  grid-template-columns: 160px minmax(0, 640px);
-  gap: var(--s2);
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--s3);
   padding-top: var(--s3);
   border-top: 1px solid var(--rule);
-  width: calc(100vw - 280px);
+  max-width: 900px;
+  width: 100%;
 }
 .det .lead span {
   display: block;
@@ -3814,4 +3902,45 @@ figure.img-opener {
 .col.folded,
 .cl.folded {
   background: #00000005;
+}
+.bd-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: var(--s1);
+}
+.lane-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.lane-title .twist {
+  flex: none;
+  width: 20px;
+  height: 22px;
+  color: var(--mute);
+}
+.lane-title .twist svg {
+  width: 14px;
+  height: 14px;
+}
+.lane-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s2) var(--s3);
+  border: 1px dashed var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--soft);
+  font-size: 13px;
+  min-height: 40px;
+}
+.lane-sum:hover {
+  border-color: var(--acc);
+  color: var(--ink);
+}
+.lane-sum small {
+  color: var(--mute);
 }

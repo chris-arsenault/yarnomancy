@@ -308,15 +308,42 @@ function Rail() {
   const u = useUi();
   const { book, findings, selection: edition } = state!;
   const tones = useTones(book.library);
-  const [fold, setFold] = useState<string[]>([]);
+  const topFolders = useMemo(
+    () =>
+      book.order
+        .filter(
+          (o) =>
+            !o.parent &&
+            isFolder(
+              book,
+              book.pages.find((p) => p.id === o.page),
+            ),
+        )
+        .map((o) => o.id),
+    [book],
+  );
+  const [fold, setFold] = useState<string[]>(() => {
+    if (book.order.length <= 30 || topFolders.length <= 1) return [];
+    const activeTop = (() => {
+      let cur = book.order.find((o) => o.id === u.place);
+      while (cur?.parent) cur = book.order.find((o) => o.id === cur!.parent);
+      return cur?.id || topFolders[0];
+    })();
+    return topFolders.filter((id) => id !== activeTop);
+  });
+  const [railQuery, setRailQuery] = useState("");
   const toggle = (k: string) =>
     setFold(fold.includes(k) ? fold.filter((x) => x !== k) : [...fold, k]);
+  const q = railQuery.trim().toLowerCase();
   // Previous and next can move past what the outline shows.
   useEffect(() => {
     document
       .querySelector('.rail [aria-current="true"]')
       ?.scrollIntoView({ block: "nearest" });
   }, [u.place]);
+  useEffect(() => {
+    setRailQuery("");
+  }, [state!.key, u.view]);
   const readOnly = !!edition.frozen;
   const is = {
     open: (s: string) => s === "open",
@@ -381,6 +408,20 @@ function Rail() {
     </button>
   );
   const shelf = isShelf(u.view) && !u.filter ? u.view : undefined;
+  const shelfCount = shelf ? onShelf(book, shelf).length : 0;
+  const showSearch =
+    !u.filter && (shelf ? shelfCount > 12 : book.order.length > 16);
+  const allFoldersFolded =
+    !shelf &&
+    topFolders.length > 1 &&
+    topFolders.every((id) => fold.includes(id));
+  const toggleAllFolders = () => {
+    if (allFoldersFolded) {
+      setFold((was) => was.filter((id) => !topFolders.includes(id)));
+    } else {
+      setFold((was) => [...new Set([...was, ...topFolders])]);
+    }
+  };
   let body: ReactNode;
   if (u.filter) {
     const list = findings.filter((f) => is[u.filter as "open"](f.status));
@@ -474,18 +515,31 @@ function Rail() {
       );
     };
     body = [...levels(), "linked" as const].map((level) => {
-      const mine = onShelf(book, shelf, level);
+      const raw = onShelf(book, shelf, level);
+      const mine = q
+        ? raw.filter((p) =>
+            [p.title, p.kind, p.profile?.aliases, p.profile?.role, p.synopsis]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+          )
+        : raw;
       const name =
         level === "linked" ? "From elsewhere, used here" : levelName(level);
-      if (level === "linked" && !mine.length) return null;
-      const shutUp = fold.includes(level);
+      if ((level === "linked" || q) && !mine.length) return null;
+      const shutUp = !q && fold.includes(level);
       // Long lists of lore are easier to scan by kind.
       const headed =
         shelf === "World"
           ? mine.length > 8
           : shelf === "Cast" && mine.some(tierOf);
+      const collapsibleKinds =
+        headed && (shelf === "World" || mine.length > 15);
       const heading = (p?: Page) =>
         p && (shelf === "Cast" ? tierOf(p)?.name || "Not set" : p.kind);
+      const kindCount = (h: string) =>
+        mine.filter((x) => heading(x) === h).length;
       return (
         <section key={level} aria-label={name}>
           <div className="grp">
@@ -515,14 +569,35 @@ function Rail() {
             )}
           </div>
           {!shutUp &&
-            mine.map((p, i) => (
-              <Fragment key={p.id}>
-                {headed && heading(p) !== heading(mine[i - 1]) && (
-                  <div className="kind">{heading(p)}</div>
-                )}
-                {entry(p)}
-              </Fragment>
-            ))}
+            mine.map((p, i) => {
+              const h = heading(p) || "";
+              const first = headed && h !== heading(mine[i - 1]);
+              const kKey = `kind:${level}:${h}`;
+              const kindFolded = collapsibleKinds && !q && fold.includes(kKey);
+              return (
+                <Fragment key={p.id}>
+                  {first &&
+                    (collapsibleKinds ? (
+                      <button
+                        className="kind kind-btn"
+                        aria-expanded={!kindFolded}
+                        onClick={() => toggle(kKey)}
+                      >
+                        {kindFolded ? (
+                          <ChevronRight aria-hidden />
+                        ) : (
+                          <ChevronDown aria-hidden />
+                        )}
+                        <span>{h}</span>
+                        <b className="n">{kindCount(h)}</b>
+                      </button>
+                    ) : (
+                      <div className="kind">{h}</div>
+                    ))}
+                  {!kindFolded && entry(p)}
+                </Fragment>
+              );
+            })}
         </section>
       );
     });
@@ -543,7 +618,16 @@ function Rail() {
       const p = book.pages.find((x) => x.id === o.page);
       if (!p) return null;
       const d = depth(book.order, o);
-      if (isFolder(book, p))
+      if (isFolder(book, p)) {
+        const subCount = children(book.order, o.id)
+          .slice(1)
+          .filter(
+            (c) =>
+              !isFolder(
+                book,
+                book.pages.find((x) => x.id === c.page),
+              ),
+          ).length;
         return (
           <div
             key={o.id}
@@ -581,8 +665,10 @@ function Rail() {
             >
               {nameOf(p, book)}
             </button>
+            {subCount > 0 && <b className="n">{subCount}</b>}
           </div>
         );
+      }
       const n = open(o, p);
       return row(
         o.id,
@@ -611,10 +697,19 @@ function Rail() {
         d + inset,
       );
     };
-    body = groupReveals(
-      book,
-      outline(book).filter((o) => !hidden.has(o.id)),
-    ).map((x) => {
+    const visibleOutline = q
+      ? outline(book).filter((o) => {
+          const p = book.pages.find((x) => x.id === o.page);
+          if (!p) return false;
+          if (isFolder(book, p)) return false;
+          return [nameOf(p, book), p.title, p.kind, p.synopsis]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
+            .includes(q);
+        })
+      : outline(book).filter((o) => !hidden.has(o.id));
+    body = groupReveals(book, visibleOutline).map((x) => {
       if (!Array.isArray(x)) return line(x);
       const shown = unfolded(x, u.reveals);
       const n = x.reduce(
@@ -659,7 +754,37 @@ function Rail() {
       className={"rail" + (u.drawer ? " open" : "")}
       aria-label={listName(u.view)}
     >
-      <div className="railTop">{filter}</div>
+      <div className="railTop">
+        {filter}
+        {(showSearch || (!shelf && topFolders.length > 1 && !u.filter)) && (
+          <div className="railSearch">
+            {showSearch && (
+              <input
+                type="search"
+                aria-label="Filter list"
+                placeholder={
+                  shelf
+                    ? `Filter ${title(shelf).toLowerCase()}…`
+                    : "Filter pages…"
+                }
+                value={railQuery}
+                onChange={(e) => setRailQuery(e.target.value)}
+              />
+            )}
+            {!shelf && topFolders.length > 1 && !u.filter && !q && (
+              <Glyph
+                icon={allFoldersFolded ? ChevronRight : ChevronDown}
+                tip={
+                  allFoldersFolded
+                    ? "Expand all sections"
+                    : "Collapse all sections"
+                }
+                run={toggleAllFolders}
+              />
+            )}
+          </div>
+        )}
+      </div>
       <nav aria-label="Contents">
         {body}
         {gone.length > 0 && (
@@ -829,7 +954,7 @@ function Studio() {
   const { state } = useStudio();
   const u = useUi();
   const e = state!.selection;
-  const full = ["Read", "Compare", "Overview"].includes(u.view);
+  const full = ["Read", "Compare", "Overview", "Threads"].includes(u.view);
   // Pick up work saved by agents and other writers. Hidden tabs wait, and catch
   // up when they are next looked at.
   const { data: fresh, dataUpdatedAt } = useQuery({
