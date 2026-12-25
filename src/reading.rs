@@ -281,6 +281,7 @@ mod tests {
                 kind: "Character".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let (_, plain) = performance(&b, &json!({"experience":"plan"}), &[], &[])?;
         assert_eq!(plain["sections"][0]["story"].as_array().unwrap().len(), 1);

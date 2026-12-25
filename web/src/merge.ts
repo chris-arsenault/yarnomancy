@@ -186,8 +186,10 @@ export function clean(p: Page, folder: boolean): Page {
       body: setters.includes(b.kind)
         ? b.body.trim() || "Untitled choice"
         : b.body,
-      // A role waits until its question has been written.
-      ...(b.question.trim() ? {} : { role: "", question: "", learner: "" }),
+      // A beat's role waits until its question has been written.
+      ...(b.kind === "beat" && !b.question.trim()
+        ? { role: "", question: "", learner: "" }
+        : {}),
       balloons: b.balloons.filter((l) => l.body.trim()),
     })),
   };

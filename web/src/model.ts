@@ -39,6 +39,9 @@ export type Block = {
   framing: string;
   angle: string;
   focus: string;
+  // Mechanical unit fields on Gameplay cards.
+  target: string;
+  count: number;
 };
 export type Purpose = { wants: string; obstacle: string; change: string };
 export type Page = {
@@ -203,6 +206,8 @@ const emptyBlock: Block = {
   framing: "",
   angle: "",
   focus: "",
+  target: "",
+  count: 0,
 };
 export const block = (kind: string, body = ""): Block => ({
   ...emptyBlock,

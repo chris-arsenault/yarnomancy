@@ -48,6 +48,7 @@ import {
   foldReveals,
   go,
   groupReveals,
+  isGameplay,
   jump,
   cardKinds,
   layoutOf,
@@ -80,6 +81,17 @@ const within = (b: Book, act: string) =>
       ),
   ).length;
 const count = (p: Page) => {
+  if (isGameplay(p)) {
+    const units = p.parts.filter((b) => b.kind === "unit").length;
+    const rules = p.parts.filter((b) => b.kind === "requirement").length;
+    return units && rules
+      ? `${say(units, "unit")} · ${say(rules, "rule")}`
+      : units
+        ? say(units, "unit")
+        : rules
+          ? say(rules, "rule")
+          : "Author-only";
+  }
   const panels = p.parts.filter((b) => b.kind === "panel").length;
   const options = p.parts.filter((b) => b.kind === "option").length;
   const lines = p.parts.filter((b) => b.kind === "line").length;
@@ -98,6 +110,22 @@ const count = (p: Page) => {
           ? say(lines, "line")
           : say(words, "word");
 };
+const gameplayPreview = (b: Book, p: Page) =>
+  p.parts
+    .filter((x) => x.kind === "unit" || x.kind === "requirement")
+    .slice(0, 3)
+    .map((x) => {
+      if (x.kind === "unit") {
+        const who =
+          (x.target && b.library.find((l) => l.id === x.target)?.title) ||
+          x.body.trim();
+        const lead = x.count > 0 && who ? `${x.count}× ${who}` : who;
+        return x.role ? `${lead} (${x.role})` : lead;
+      }
+      return x.cue && x.body ? `${x.cue}: ${x.body}` : x.body || x.cue;
+    })
+    .filter(Boolean)
+    .join(" · ");
 let carried = "";
 // Dropping on the left half of a card places before it, the right half after.
 function useDrop(drop: (id: string, target: string, after: boolean) => void) {
@@ -556,7 +584,10 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
       <article
         key={o.id}
         className={
-          "k" + drop.mark(o.id) + (isFolder(book, c) ? " sub bar" : "")
+          "k" +
+          drop.mark(o.id) +
+          (isFolder(book, c) ? " sub bar" : "") +
+          (isGameplay(c) ? " gp" : "")
         }
         tabIndex={0}
         role="button"
@@ -634,7 +665,7 @@ function Story({ book, readOnly }: { book: Book; readOnly: boolean }) {
             <span>{shortName(c, book)}</span>
           )}
         </div>
-        <p>{c.synopsis}</p>
+        <p>{c.synopsis || (isGameplay(c) ? gameplayPreview(book, c) : "")}</p>
         {c.purpose?.change && (
           <p className="change" data-tip="What changes">
             <ArrowRight aria-hidden />
@@ -899,7 +930,7 @@ function Audience({
       "Add a page to this screen",
       <Pick
         label="Find a page"
-        items={scenes(book)}
+        items={scenes(book).filter((x) => !isGameplay(x.card))}
         text={(x) => nameOf(x.card)}
         row={(x) => ({ mark: <Icon kind={x.card.kind} /> })}
         choose={(x) =>

@@ -12,7 +12,10 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn passage(&self, part: &Part) -> Result<Vec<Value>> {
         if !active(&part.guard, &self.route)
-            || matches!(part.kind(), "screen" | "note" | "beat" | "outcome")
+            || matches!(
+                part.kind(),
+                "screen" | "note" | "beat" | "outcome" | "requirement" | "unit"
+            )
         {
             return Ok(vec![]);
         }
@@ -52,6 +55,9 @@ impl Reader<'_> {
         ])
     }
     fn material(&self, page: &Page, ids: &[String]) -> Result<Vec<Value>> {
+        if self.book.is_gameplay(page) {
+            return Ok(vec![]);
+        }
         let mut result = vec![];
         if ids.is_empty() || page.parts.first().is_some_and(|b| ids.contains(&b.id)) {
             for (label, text) in &page.fields {
@@ -107,6 +113,8 @@ impl Reader<'_> {
 pub fn written(part: &Part) -> bool {
     if matches!(part.kind(), "panel" | "image") {
         !(part.art().is_empty() && part.caption().trim().is_empty() && part.balloons().is_empty())
+    } else if part.kind() == "unit" {
+        !(part.target().is_empty() && part.body.trim().is_empty())
     } else {
         !part.body.trim().is_empty()
     }
@@ -290,7 +298,8 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
             .collect();
         json!({"id":x.id,"kind":x.kind(),"speaker":name(x.speaker()),"direction":x.direction(),
             "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},"framing":x.shot()[0],"angle":x.shot()[1],"focus":x.shot()[2],
-            "balloons":speech,"only_if":x.guard,"caption":if goal(x){x.caption()}else{""},"sets":if SETTERS.contains(&x.kind()){&x.cue}else{""},"shows":x.destination()})
+            "balloons":speech,"only_if":x.guard,"caption":if goal(x){x.caption()}else{""},"sets":if SETTERS.contains(&x.kind()){&x.cue}else{""},"shows":x.destination(),
+            "cue":if x.kind()=="requirement"{&x.cue}else{""},"target":x.target(),"target_name":name(x.target()),"count":x.count(),"role":x.unit_role(),"refs":x.refs})
     };
     let mut cards = book
         .order
@@ -305,7 +314,7 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
                 .map(passage)
                 .collect();
             Ok(
-                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":book.name(p),"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
+                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":book.name(p),"author_only":book.is_gameplay(p).then_some(true),"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
                 "only_if":book.conditions(o).join(" "),"passages":passages}),
             )
         })

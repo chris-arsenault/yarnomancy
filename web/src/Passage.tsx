@@ -1,5 +1,5 @@
 import { GameLink } from "./Game";
-import { nameOf, layoutOf } from "./studio";
+import { nameOf, layoutOf, isGameplay } from "./studio";
 import { memo, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -8,6 +8,7 @@ import {
   BookMarked,
   Check,
   Crop,
+  Crosshair,
   Ellipsis,
   GitBranch,
   Equal,
@@ -26,6 +27,7 @@ import {
   Scissors,
   ScrollText,
   Signpost,
+  SlidersHorizontal,
   SquareSplitVertical,
   StickyNote,
   Trash2,
@@ -55,7 +57,17 @@ import {
 } from "./model";
 import { Follow } from "./Check";
 import { catalogNow, line, store, useStudio } from "./store";
-import { Art, Ask, choosePicture, Glyph, Icon, Item, pop, Region } from "./ui";
+import {
+  Art,
+  Ask,
+  choosePicture,
+  Glyph,
+  Icon,
+  Item,
+  Pick,
+  pop,
+  Region,
+} from "./ui";
 import { focusAfter, focusOn, Plain, Rich, selection } from "./Text";
 import {
   addPart,
@@ -102,6 +114,8 @@ export const kinds: Record<string, [string, LucideIcon, string?]> = {
   slot: ["Another page", Link2],
   screen: ["New screen", SquareSplitVertical],
   note: ["Writer’s note", StickyNote, "n"],
+  requirement: ["Requirement", SlidersHorizontal, "r"],
+  unit: ["Unit", Crosshair, "u"],
 };
 const plain = [
   "line",
@@ -114,6 +128,8 @@ const plain = [
   "optional",
   "outcome",
   "screen",
+  "requirement",
+  "unit",
 ];
 function allowed(p: Page) {
   return isEntry(p)
@@ -138,6 +154,8 @@ const hints: Record<string, string> = {
   note: "Only writers see this",
   transition: "CUT TO",
   aftermath: "What it leaves behind",
+  requirement: "Mechanical outcome, rule, clock or constraint",
+  unit: "Placement, behaviour or notes (optional)",
 };
 export function fresh(kind: string, p: Page, after: string): Block {
   const i = after
@@ -163,6 +181,7 @@ export function fresh(kind: string, p: Page, after: string): Block {
   }
   if (kind === "success" || kind === "failure") b.guard = "result=" + kind;
   if (kind === "panel") Object.assign(b, { span: 3, height: 2 });
+  if (kind === "unit") b.count = 1;
   return b;
 }
 const isEntry = (p: Page) => store.book.library.some((x) => x.id === p.id);
@@ -214,7 +233,8 @@ export function addMenu(at: Element, p: Page, after = "") {
                 "Linked a page",
               ),
             "",
-            (x) => layoutOf(x.kind) !== "Mission" && x.id !== p.id,
+            (x) =>
+              layoutOf(x.kind) !== "Mission" && !isGameplay(x) && x.id !== p.id,
           );
         const page = store.page(p.id)!;
         const i = after
@@ -359,12 +379,14 @@ export function partMenu(
     at,
     "Line type and actions",
     <>
-      <Item
-        icon={GitBranch}
-        run={() => pop(at, "Game binding", <GameLink page={p} b={b} />)}
-      >
-        Game binding
-      </Item>
+      {!["requirement", "unit"].includes(b.kind) && (
+        <Item
+          icon={GitBranch}
+          run={() => pop(at, "Game binding", <GameLink page={p} b={b} />)}
+        >
+          Game binding
+        </Item>
+      )}
       {kindsToo && !["slot", "screen", "image"].includes(b.kind) && (
         <>
           <KindList
@@ -453,7 +475,8 @@ function addMenuFor(at: Element, page: Page, after: string, k: string) {
           "Linked a page",
         ),
       "",
-      (x) => layoutOf(x.kind) !== "Mission" && x.id !== page.id,
+      (x) =>
+        layoutOf(x.kind) !== "Mission" && !isGameplay(x) && x.id !== page.id,
     );
   addPart(page.id, after, fresh(k, page, after));
 }
@@ -873,7 +896,40 @@ export const Passage = memo(function Passage({
       />
     );
   const sets = setters.includes(b.kind);
-  const cue = b.cue && !sets;
+  const cue = b.cue && !sets && b.kind !== "requirement";
+  const targetEntry = b.target
+    ? library.find((x) => x.id === b.target)
+    : undefined;
+  const pickTarget = (at: Element) =>
+    pop(
+      at,
+      "Choose library entry",
+      <Pick
+        label="Find an enemy, unit or mechanic"
+        items={library.filter((x) => !x.removed && x.kind !== GUIDE)}
+        text={(x) => x.title}
+        row={(x) => ({
+          mark: <Icon kind={x.kind} />,
+          note: x.kind,
+          on: x.id === b.target,
+        })}
+        choose={(x) =>
+          store.part(p.id, b.id, { target: x.id }, "Linked a unit")
+        }
+        extra={() =>
+          b.target && (
+            <Item
+              icon={X}
+              run={() =>
+                store.part(p.id, b.id, { target: "" }, "Cleared unit link")
+              }
+            >
+              No library link
+            </Item>
+          )
+        }
+      />,
+    );
   return (
     <div
       className={"p " + b.kind + (on ? " on" : "") + (rich ? " r" : "")}
@@ -931,6 +987,81 @@ export const Passage = memo(function Passage({
             <Zap aria-hidden />
             {b.cue}
           </button>
+        )}
+        {b.kind === "requirement" && (
+          <input
+            className="gp-cue"
+            aria-label="Category"
+            placeholder="Category (Combat, Shift, Deadline…)"
+            value={b.cue}
+            readOnly={readOnly}
+            onChange={(e) =>
+              store.part(
+                p.id,
+                b.id,
+                { cue: e.target.value },
+                "Edited requirement category",
+                b.id + "cue",
+              )
+            }
+          />
+        )}
+        {b.kind === "unit" && (
+          <div className="gp-unit">
+            <input
+              type="number"
+              min={0}
+              className="gp-count"
+              aria-label="Count"
+              placeholder="#"
+              value={b.count || ""}
+              readOnly={readOnly}
+              onChange={(e) =>
+                store.part(
+                  p.id,
+                  b.id,
+                  { count: Math.max(0, Number(e.target.value) || 0) },
+                  "Changed unit count",
+                  b.id + "count",
+                )
+              }
+            />
+            <button
+              type="button"
+              className="gp-target"
+              disabled={readOnly && !targetEntry}
+              onClick={(e) =>
+                readOnly
+                  ? targetEntry && openEntry(targetEntry.id)
+                  : pickTarget(e.currentTarget)
+              }
+            >
+              {targetEntry ? (
+                <>
+                  <Icon kind={targetEntry.kind} />
+                  {targetEntry.title}
+                </>
+              ) : (
+                "Link entry…"
+              )}
+            </button>
+            <input
+              className="gp-role"
+              aria-label="Role or timing"
+              placeholder="Role or timing (Initial, Boss, Reinforcement…)"
+              value={b.role}
+              readOnly={readOnly}
+              onChange={(e) =>
+                store.part(
+                  p.id,
+                  b.id,
+                  { role: e.target.value },
+                  "Edited unit role",
+                  b.id + "role",
+                )
+              }
+            />
+          </div>
         )}
         {b.kind === "line" && b.direction && (
           <span className="delivery">{b.direction}</span>

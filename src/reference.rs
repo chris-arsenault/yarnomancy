@@ -46,7 +46,7 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
             }
         }
         appearances.push(json!({"placement":place,"title":book.name(card),"kind":card.kind,"version":card.version,"dialogue":dialogue,
-            "mentions":card.parts.iter().filter(|p|p.refs.iter().any(|r|r==id)).collect::<Vec<_>>(),
+            "mentions":card.parts.iter().filter(|p|p.refs.iter().any(|r|r==id)||p.target()==id).collect::<Vec<_>>(),
             "unlocks":(card.subject==id).then_some(&card.parts)}));
     }
     Ok(json!({"entry":entry,"connections":connections,"appearances":appearances}))

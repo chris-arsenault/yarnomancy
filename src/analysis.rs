@@ -39,7 +39,10 @@ fn says(b: &Part) -> usize {
     own + b.balloons().iter().map(|l| count(&l.body)).sum::<usize>()
 }
 fn hidden(b: &Part) -> bool {
-    matches!(b.kind(), "note" | "outcome" | "screen" | "slot" | "beat")
+    matches!(
+        b.kind(),
+        "note" | "outcome" | "screen" | "slot" | "beat" | "requirement" | "unit"
+    )
 }
 fn uses_result(book: &Book) -> bool {
     let parts = book.pages.iter().flat_map(|p| &p.parts);
@@ -215,7 +218,12 @@ fn invites(guard: &str, term: &str) -> bool {
 fn cards(book: &Book) -> Vec<&Place> {
     book.order
         .iter()
-        .filter(|o| o.mode == Mode::Ordered && book.page(&o.page).is_ok_and(|p| !book.folder(p)))
+        .filter(|o| {
+            o.mode == Mode::Ordered
+                && book
+                    .page(&o.page)
+                    .is_ok_and(|p| !book.folder(p) && !book.is_gameplay(p))
+        })
         .collect()
 }
 /// Journal reveals come between pages without lengthening the wait for a scene.
@@ -331,8 +339,8 @@ pub fn follow(book: &Book, a: &Value) -> Result<Value> {
                     });
                     (
                         later,
-                        json!({"placement":e.place.id,"title":e.page.title,"kind":match e.part { Some(p) => p.kind(), None => e.page.kind.as_str() },
-                            "part":e.part.map(|p| &p.id),"text":e.part.map(|p| if p.body.is_empty() { p.caption() } else { &p.body }),
+                        json!({"placement":e.place.id,"title":book.name(e.page),"kind":match e.part { Some(p) => p.kind(), None => e.page.kind.as_str() },
+                            "part":e.part.map(|p| &p.id),"text":e.part.map(|p| p.summary(|id| book.page(id).map_or("", |x| x.title.as_str()))),
                             "through":e.through,"cards_later":later}),
                     )
                 })
@@ -784,7 +792,7 @@ fn unreached(book: &Book, routes: &Routes) -> (Vec<Value>, Vec<Value>) {
             if !seen {
                 let mut v = at(book, n);
                 v["part"] = json!(b.id);
-                v["text"] = json!(b.body);
+                v["text"] = json!(b.summary(|id| book.page(id).map_or("", |x| x.title.as_str())));
                 v["only_if"] = json!(b.guard);
                 // A sample can miss writing that some route reaches.
                 if routes.every {
@@ -1020,7 +1028,7 @@ pub fn check(book: &Book) -> Value {
             .iter()
             .filter(|n| {
                 book.page(&book.order[**n].page)
-                    .is_ok_and(|p| !book.folder(p))
+                    .is_ok_and(|p| !book.folder(p) && !book.is_gameplay(p))
             })
             .count();
         json!({"words":w.words,"cards":n,"route":w.route})
@@ -1329,5 +1337,86 @@ mod tests {
         assert!(before(&book, 1).is_empty());
         assert_eq!(open_after(&book, "c1", &[]), [json!("Who rang?")]);
         assert!(open_after(&book, "c3", &["a=1".into()]).is_empty());
+    }
+    #[test]
+    fn gameplay_cards_are_hidden_from_audience_but_track_choices() {
+        let mut book = Book {
+            library: vec![
+                serde_json::from_value(
+                    json!({"id":"raider","kind":"Enemy","title":"Raider"}),
+                )
+                .unwrap(),
+            ],
+            pages: vec![
+                serde_json::from_value(json!({"id":"lvl","kind":"Sequence","title":"Dock"})).unwrap(),
+                serde_json::from_value(json!({
+                    "id":"gp","kind":"Gameplay","title":"Dock mechanics",
+                    "parts":[
+                        {"id":"c1","kind":"requirement","cue":"Combat","body":"First fight"},
+                        {"id":"u1","kind":"unit","target":"raider","count":2,"role":"Initial"},
+                        {"id":"e1","kind":"requirement","cue":"Effect","guard":"ally=yes","body":"Boss leaves"}
+                    ]
+                })).unwrap(),
+                serde_json::from_value(json!({
+                    "id":"s1","kind":"Scene","title":"Arrival",
+                    "parts":[option("ally=yes"), option("ally=no"), say("two words", "")]
+                })).unwrap(),
+                serde_json::from_value(json!({
+                    "id":"s2","kind":"Scene","title":"After",
+                    "parts":[say("one two three", "")]
+                })).unwrap(),
+            ],
+            order: serde_json::from_value(json!([
+                {"id":"lvl","page":"lvl"},
+                {"id":"gp","page":"gp","parent":"lvl"},
+                {"id":"s1","page":"s1","parent":"lvl"},
+                {"id":"s2","page":"s2","parent":"lvl"}
+            ]))
+            .unwrap(),
+            ..Book::default()
+        };
+        assert!(book.validate(&[]).is_ok());
+        // Neighbors skip Gameplay cards; gameplay_for finds the enclosing folder's Gameplay card.
+        assert_eq!(
+            book.gameplay_for("s1")
+                .iter()
+                .map(|o| o.id.as_str())
+                .collect::<Vec<_>>(),
+            ["gp"]
+        );
+        assert!(book.neighbors(2, false).is_empty());
+        assert_eq!(
+            book.neighbors(2, true)
+                .iter()
+                .map(|o| o.id.as_str())
+                .collect::<Vec<_>>(),
+            ["s2"]
+        );
+        // Audience reading excludes Gameplay completely.
+        let read = crate::composition::reading(&book, &json!({})).unwrap();
+        assert_eq!(
+            read.iter().map(|x| s(x, "placement")).collect::<Vec<_>>(),
+            ["s1", "s2"]
+        );
+        // check_story excludes Gameplay words & cards from audience length, yet recognizes ally=yes.
+        let r = check(&book);
+        assert_eq!(r["routes"]["shortest"]["cards"], 2);
+        assert_eq!(r["routes"]["shortest"]["words"], 7);
+        assert_eq!(r["choices"], json!([]));
+        assert_eq!(r["empty"], json!([]));
+        let path = follow(&book, &json!({"choice":"ally"})).unwrap();
+        assert_eq!(
+            path["answers"][0]["changes"][0]["text"],
+            "Effect: Boss leaves"
+        );
+        // Audience Experience slots cannot include Gameplay cards.
+        book.pages.push(
+            serde_json::from_value(json!({
+                "id":"exp","kind":"Experience","title":"Play",
+                "parts":[{"id":"sc","kind":"screen"},{"id":"sl","kind":"slot","destination":"gp"}]
+            }))
+            .unwrap(),
+        );
+        assert!(book.validate(&[]).is_err());
     }
 }

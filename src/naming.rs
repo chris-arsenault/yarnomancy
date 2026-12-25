@@ -201,7 +201,7 @@ pub fn relabel(a: &mut Value, b: &Book, library: &mut Names, cards: &mut Names) 
                 swap(l, "target", &entries);
             }
             for x in items(v, "parts") {
-                for key in ["speaker", "learner"] {
+                for key in ["speaker", "learner", "target"] {
                     swap(x, key, &entries);
                 }
                 swap_all(x, "refs", &entries);

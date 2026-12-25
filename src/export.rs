@@ -91,7 +91,10 @@ impl Project<'_> {
                 continue;
             }
             if (!ids.is_empty() && !ids.contains(&b.id))
-                || matches!(b.kind(), "note" | "outcome" | "beat")
+                || matches!(
+                    b.kind(),
+                    "note" | "outcome" | "beat" | "requirement" | "unit"
+                )
             {
                 continue;
             }
@@ -233,6 +236,9 @@ fn project(
             continue;
         }
         let page = book.page(&o.page)?;
+        if layout(kinds, &page.kind) == "Gameplay" {
+            continue;
+        }
         let game = book.game(o);
         ensure!(
             game.after.is_empty() || has(&game.after),
@@ -348,6 +354,7 @@ mod tests {
                 kind: "Character".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let (data, _) = project(&b, &[], "copy", "plan")?;
         assert_eq!(

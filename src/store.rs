@@ -250,6 +250,7 @@ async fn persist_order(db: &mut Db, edition: &str, b: &Book, types: bool) -> Res
     Ok(())
 }
 pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
+    let page_kinds = kinds(db).await?;
     let order = order(db, e).await?;
     let types = folder_types(db, e).await?;
     let pages = documents(db, Some(&e.id), None, &[]).await?;
@@ -276,31 +277,48 @@ pub async fn book(db: &mut Db, e: &Edition) -> Result<Book> {
         order,
         pages,
         library,
+        page_kinds,
     })
 }
 
 pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value> {
     let mut b = Book {
+        page_kinds: kinds(db).await?,
         order: order(db, e).await?,
         types: folder_types(db, e).await?,
         ..Default::default()
     };
+    let gameplay_kinds: Vec<String> = std::iter::once("Gameplay".to_string())
+        .chain(
+            b.page_kinds
+                .iter()
+                .filter(|k| k.layout == "Gameplay")
+                .map(|k| k.name.clone()),
+        )
+        .collect();
     let keep = b
         .within(within)?
         .into_iter()
         .map(String::from)
         .collect::<HashSet<_>>();
     let all: Vec<Json<Page>> = query_scalar(
-        "SELECT json_build_object('id',id,'kind',kind,'title',title,'subject',subject) FROM document WHERE edition=$1",
+        "SELECT json_build_object('id',id,'kind',kind,'title',title,'subject',subject,'parts',CASE WHEN kind=ANY($2) THEN parts ELSE '[]'::jsonb END) FROM document WHERE edition=$1",
     )
     .bind(&e.id)
+    .bind(&gameplay_kinds)
     .fetch_all(&mut *db)
     .await?;
     b.pages = all.into_iter().map(|p| p.0).collect();
+    let lookup: Vec<&str> = b
+        .pages
+        .iter()
+        .flat_map(|p| std::iter::once(p.subject.as_str()).chain(p.parts.iter().map(Part::target)))
+        .filter(|id| !id.is_empty())
+        .collect();
     let subjects: Vec<Json<Page>> = query_scalar(
         "SELECT json_build_object('id',id,'title',title) FROM document WHERE edition IS NULL AND id=ANY($1)",
     )
-    .bind(b.pages.iter().map(|p| &p.subject).collect::<Vec<_>>())
+    .bind(lookup)
     .fetch_all(&mut *db)
     .await?;
     b.library = subjects.into_iter().map(|p| p.0).collect();
@@ -310,7 +328,14 @@ pub async fn storyboard(db: &mut Db, e: &Edition, within: &str) -> Result<Value>
     let plans:Vec<Json<Value>>=query_scalar("SELECT json_build_object('id',id,'kind',kind,'title',title,'version',version) FROM document WHERE edition=$1 AND kind=ANY($2) AND ($3 OR EXISTS(SELECT FROM jsonb_array_elements(parts) p WHERE p->>'destination'=ANY($4))) ORDER BY title,id")
  .bind(&e.id).bind(PLANS).bind(within.is_empty()).bind(keep.into_iter().collect::<Vec<_>>()).fetch_all(db).await?;
     for p in &mut pages {
-        p["title"] = json!(names.get(s(p, "id")));
+        let id = s(p, "id").to_string();
+        p["title"] = json!(names.get(id.as_str()));
+        if let Ok(card) = b.page(&id)
+            && b.is_gameplay(card)
+        {
+            p["author_only"] = json!(true);
+            p["items"] = json!(b.gameplay_items(card));
+        }
     }
     let mut gaps = b.gaps();
     gaps.retain(|id, _| b.order.iter().any(|o| o.id == *id));
@@ -610,7 +635,7 @@ async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]
         ensure!(
             !matches!(
                 b.kind(),
-                "slot" | "screen" | "beat" | "optional" | "outcome"
+                "slot" | "screen" | "beat" | "optional" | "outcome" | "requirement" | "unit"
             ) && b.destination().is_empty()
                 && b.event().is_empty(),
             "{} has a {} passage or a story link, which only cards and plans can hold",

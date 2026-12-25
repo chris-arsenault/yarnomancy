@@ -537,6 +537,42 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                     .collect::<Result<Vec<_>>>()
             };
             let (before, after) = (nearby(false)?, nearby(true)?);
+            let folder = if b.order[n].parent.is_empty() {
+                None
+            } else {
+                b.order
+                    .iter()
+                    .find(|o| o.id == b.order[n].parent)
+                    .map(|o| {
+                        let fp = b.page(&o.page)?;
+                        Ok::<_, anyhow::Error>(json!({
+                            "placement": o.id,
+                            "page_id": fp.id,
+                            "kind": fp.kind,
+                            "title": fp.title,
+                            "synopsis": fp.synopsis,
+                            "fields": fp.fields
+                        }))
+                    })
+                    .transpose()?
+            };
+            let gameplay_places = b.gameplay_for(&b.order[n].id);
+            let gameplay: Vec<Value> = gameplay_places
+                .iter()
+                .map(|o| {
+                    Ok(json!({
+                        "placement": o.id,
+                        "only_if": b.conditions(o).join(" "),
+                        "page": b.page(&o.page)?
+                    }))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut ref_ids: std::collections::HashSet<&str> = page.references().collect();
+            for o in &gameplay_places {
+                if let Ok(gp) = b.page(&o.page) {
+                    ref_ids.extend(gp.references());
+                }
+            }
             let refs = b
                 .library
                 .iter()
@@ -545,7 +581,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                     if guide {
                         a["guides"] != false
                     } else {
-                        page.references().any(|r| r == x.id)
+                        ref_ids.contains(x.id.as_str())
                     }
                 })
                 .collect::<Vec<_>>();
@@ -563,7 +599,7 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
                         .any(|part| part.destination() == b.order[n].id)
                 })
                 .collect::<Vec<_>>();
-            json!({"edition":e,"placement":b.order[n],"page":page,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"knowledge":analysis::before(&b, n),"references":refs,"findings":comments})
+            json!({"edition":e,"placement":b.order[n],"page":page,"folder":folder,"gameplay":gameplay,"used_by":uses,"only_if":b.conditions(&b.order[n]).join(" "),"before":before,"after":after,"knowledge":analysis::before(&b, n),"references":refs,"findings":comments})
         }
         _ => {
             let view = s(a, "view");
@@ -575,7 +611,14 @@ async fn read_view(db: &mut Db, e: &Edition, name: &str, a: &Value) -> Result<Va
             let within = s(a, "within");
             narrow(&mut b, within)?;
             if view == "manuscript" {
-                b.pages.retain(|p| !p.plan());
+                let hidden: std::collections::HashSet<String> = b
+                    .pages
+                    .iter()
+                    .filter(|p| p.plan() || b.is_gameplay(p))
+                    .map(|p| p.id.clone())
+                    .collect();
+                b.pages.retain(|p| !hidden.contains(&p.id));
+                b.order.retain(|o| !hidden.contains(&o.page));
             }
             if !editorial {
                 b.forget_removed();

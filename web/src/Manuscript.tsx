@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   Ellipsis,
+  EyeOff,
   FolderPlus,
   Layers,
   GitBranch,
@@ -248,6 +249,14 @@ function SceneBody({
         </div>
       ) : layoutOf(p.kind) === "Mission" ? (
         <Mission {...{ p, row, readOnly }} />
+      ) : layoutOf(p.kind) === "Gameplay" ? (
+        <div className="gp">
+          <div className="author-only">
+            <EyeOff aria-hidden />
+            Author-only mechanical plan — hidden from readers and exports
+          </div>
+          {p.parts.map((b) => row(b))}
+        </div>
       ) : (
         runs(p.parts, (b) => b.kind === "panel").map((g) =>
           g[0].kind === "panel" ? comic(g) : g.map((b) => row(b)),
@@ -255,6 +264,33 @@ function SceneBody({
       )}
       {!readOnly && layoutOf(p.kind) !== "Mission" && (
         <div className="more">
+          {layoutOf(p.kind) === "Gameplay" && (
+            <>
+              <button
+                className="quiet plus"
+                onClick={() =>
+                  add(
+                    p.id,
+                    "",
+                    fresh("requirement", p, ""),
+                    "Added requirement",
+                  )
+                }
+              >
+                <Plus aria-hidden />
+                Requirement
+              </button>
+              <button
+                className="quiet plus"
+                onClick={() =>
+                  add(p.id, "", fresh("unit", p, ""), "Added unit")
+                }
+              >
+                <Plus aria-hidden />
+                Unit
+              </button>
+            </>
+          )}
           <Glyph
             icon={Plus}
             tip={

@@ -2508,6 +2508,7 @@ try {
   if (process.argv[2] === "browser") {
     await ui();
     await stages();
+    await gameplayUi();
     await hostedLogin();
   } else {
     await naming();
@@ -2520,6 +2521,7 @@ try {
     await agents();
     await formats();
     await flexible();
+    await gameplay();
   }
 } finally {
   if (browser) await browser.close();
@@ -3843,4 +3845,344 @@ async function flexible() {
   assert.equal(magazine.passages.at(-1).alt, "A blue circle");
   assert.doesNotMatch(JSON.stringify(magazine), /Private art brief/);
   console.log("Custom pages, discoveries and journal passed");
+}
+async function gameplay() {
+  const world = (await agent("create_world", { title: "Frontier" })).world;
+  const { edition, manuscript, head } = await agent("start_manuscript", {
+    title: "Tactics",
+    world,
+  });
+  await agent("define_kind", { name: "Enemy" });
+  const typed = await agent("define_folder_type", {
+    edition,
+    expected: head,
+    name: "Level",
+    fields: ["Location"],
+    stages: [
+      { id: "gameplay", display: "Gameplay", kinds: ["Gameplay"] },
+      { id: "opening", display: "Opening", kinds: ["Scene"] },
+      { id: "mission", display: "Mission", kinds: ["Mission"] },
+      { id: "choice", display: "Choice", kinds: ["Choice"] },
+    ],
+  });
+  // Create an Enemy, a Level with Opening + Mission + Choice (leaving Gameplay empty first),
+  // plus a second Level whose Gameplay card links to the Enemy in the same save.
+  const first = await agent("arrange_storyboard", {
+    edition,
+    expected: typed.head,
+    references: [
+      {
+        id: "e-raider",
+        kind: "Enemy",
+        title: "Raider",
+        scopes: ["product=" + manuscript],
+        parts: [{ kind: "paragraph", body: "Marks targets on hit." }],
+      },
+    ],
+    pages: [
+      {
+        id: "l1",
+        kind: "Level",
+        title: "Market dock",
+        fields: { Location: "West quay" },
+      },
+      {
+        id: "open1",
+        kind: "Scene",
+        parts: [{ kind: "action", body: "Alarm bells ring along the quay." }],
+      },
+      {
+        id: "mis1",
+        kind: "Mission",
+        parts: [
+          {
+            kind: "objective",
+            body: "Lift the gate",
+            game: { key: "gate" },
+          },
+        ],
+      },
+      {
+        id: "ch1",
+        kind: "Choice",
+        parts: [
+          { kind: "option", body: "Warn the crew", cue: "warn=yes" },
+          { kind: "option", body: "Stay silent", cue: "warn=no" },
+        ],
+      },
+      {
+        id: "l2",
+        kind: "Level",
+        title: "Bridge",
+        fields: { Location: "High span" },
+      },
+      {
+        id: "gp2",
+        kind: "Gameplay",
+        parts: [
+          { kind: "unit", target: "e-raider", count: 1, role: "Scout" },
+          {
+            kind: "requirement",
+            cue: "Effect",
+            guard: "warn=yes",
+            body: "Crew starts in cover.",
+          },
+        ],
+      },
+      {
+        id: "open2",
+        kind: "Scene",
+        parts: [{ kind: "action", body: "Fog covers the span." }],
+      },
+    ],
+    order: [
+      { id: "lvl-1", page: "l1" },
+      { id: "lvl-1-open", page: "open1", parent: "lvl-1", stage: "opening" },
+      { id: "lvl-1-mis", page: "mis1", parent: "lvl-1", stage: "mission" },
+      { id: "lvl-1-ch", page: "ch1", parent: "lvl-1", stage: "choice" },
+      { id: "lvl-2", page: "l2" },
+      { id: "lvl-2-gp", page: "gp2", parent: "lvl-2", stage: "gameplay" },
+      { id: "lvl-2-open", page: "open2", parent: "lvl-2", stage: "opening" },
+    ],
+  });
+  const l1 = first.named["lvl-1"];
+  const l1Open = first.named["lvl-1-open"];
+  const l1Mis = first.named["lvl-1-mis"];
+  const l2Open = first.named["lvl-2-open"];
+  const raider = first.named["e-raider"];
+
+  // Missing Gameplay stage is reported in gaps.
+  const sbBefore = await agent("read_storyboard", { edition });
+  assert.deepEqual(sbBefore.gaps[l1], ["gameplay"]);
+
+  // Fill Gameplay stage in level 1.
+  const gp1 = await agent("write_card", {
+    edition,
+    expected: first.head,
+    parent: l1,
+    stage: "gameplay",
+    page: {
+      synopsis: "First combat encounter.",
+      parts: [
+        {
+          kind: "requirement",
+          cue: "Combat",
+          body: "Yes — two raiders block the market dock.",
+        },
+        {
+          kind: "unit",
+          target: raider,
+          count: 2,
+          role: "Initial",
+          body: "Hold the upper crossing",
+        },
+        { kind: "requirement", cue: "Deadline", body: "7 rounds on Standard." },
+      ],
+    },
+  });
+  const gp1Id = gp1.placements[0].id;
+
+  // read_storyboard surfaces Gameplay items and author_only at a glance.
+  const sb = await agent("read_storyboard", { edition });
+  const gpMeta = sb.pages.find((p) => p.id === gp1.pages[0].id);
+  assert.equal(gpMeta.author_only, true);
+  assert(
+    gpMeta.items.some((x) => x.includes("2x Raider (Initial)")),
+    JSON.stringify(gpMeta.items),
+  );
+  assert(
+    gpMeta.items.some((x) => x.includes("Deadline: 7 rounds")),
+    JSON.stringify(gpMeta.items),
+  );
+
+  // prepare_scene on sibling Opening card automatically surfaces folder, Gameplay card and Raider dossier.
+  const ctx = await agent("prepare_scene", { edition, placement: l1Open });
+  assert.equal(ctx.folder.title, "Market dock");
+  assert.equal(ctx.folder.fields.Location, "West quay");
+  assert.equal(ctx.gameplay.length, 1);
+  assert.equal(ctx.gameplay[0].placement, gp1Id);
+  assert(
+    ctx.references.some((r) => r.id === raider),
+    "Raider enemy entry should be surfaced automatically",
+  );
+  assert(!ctx.before, "Gameplay card should not appear as a story neighbor");
+
+  // Level 2's Gameplay card linked e-raider in the same save and surfaces on l2Open.
+  const ctx2 = await agent("prepare_scene", { edition, placement: l2Open });
+  assert.equal(ctx2.gameplay.length, 1);
+  assert.equal(ctx2.gameplay[0].page.parts[0].target, raider);
+  assert(ctx2.references.some((r) => r.id === raider));
+
+  // read_world_entry on the Enemy shows both Gameplay appearances.
+  const entry = await agent("read_world_entry", { edition, id: raider });
+  assert.equal(entry.appearances.length, 2);
+  assert.equal(entry.appearances[0].mentions[0].count, 2);
+
+  // read_story marks Gameplay author_only, while read_experience, blind reading, manuscript view and .yarn exclude it.
+  const story = await agent("read_story", { edition });
+  const gpStory = story.cards.find((c) => c.placement === gp1Id);
+  assert.equal(gpStory.author_only, true);
+  assert.equal(gpStory.passages[1].target_name, "Raider");
+
+  const exp = await agent("read_experience", { edition });
+  assert(!exp.some((x) => x.placement === gp1Id));
+  assert.doesNotMatch(JSON.stringify(exp), /7 rounds|two raiders/);
+
+  const blind = await agent("start_reading", { edition });
+  const step1 = await agent("continue_reading", { reading: blind.reading });
+  assert.doesNotMatch(JSON.stringify(step1), /7 rounds|two raiders/);
+
+  const ms = await agent("read_edition", { edition, view: "manuscript" });
+  assert(!ms.book.pages.some((p) => p.kind === "Gameplay"));
+  assert(!ms.book.order.some((o) => o.id === gp1Id));
+
+  // follow_choice and check_story see choice -> Gameplay effect without flagging warn as unused.
+  const checked = await agent("check_story", { edition });
+  assert.equal(checked.choices, undefined);
+  const followed = await agent("follow_choice", { edition, choice: "warn" });
+  assert.equal(
+    followed.answers[0].changes[0].text,
+    "Effect: Crew starts in cover.",
+  );
+
+  // Experience slots refuse Gameplay cards, and .yarn export excludes them.
+  assert.match(
+    await agent(
+      "write_card",
+      {
+        edition,
+        expected: gp1.head,
+        page: {
+          kind: "Experience",
+          title: "Bad play",
+          parts: [
+            { kind: "screen", body: "S1" },
+            { kind: "slot", destination: gp1Id },
+          ],
+        },
+      },
+      true,
+    ),
+    /author-only/,
+  );
+  const goodExp = await agent("write_card", {
+    edition,
+    expected: gp1.head,
+    page: {
+      kind: "Experience",
+      title: "Playable",
+      parts: [
+        {
+          kind: "screen",
+          body: "Brief",
+          game: { stage: "briefing", level: l1 },
+        },
+        { kind: "slot", destination: l1Open },
+        {
+          kind: "screen",
+          body: "Play",
+          game: { stage: "gameplay", level: l1 },
+        },
+        { kind: "slot", destination: l1Mis },
+      ],
+    },
+  });
+  const frozen = await agent("freeze_milestone", {
+    edition,
+    expected: goodExp.head,
+    name: "M1",
+  });
+  const exported = await seed(
+    "export_campaign",
+    {
+      edition: frozen.edition,
+      experience: goodExp.pages[0].id,
+      record: 0,
+      offset: 0,
+    },
+    false,
+  );
+  const payload = JSON.parse(
+    Buffer.from(JSON.parse(exported.chunk).data, "base64").toString("utf8"),
+  );
+  assert.doesNotMatch(JSON.stringify(payload), /7 rounds|two raiders/);
+  console.log("Author-only Gameplay plans (MCP) passed");
+}
+
+async function gameplayUi() {
+  const { world } = await seed(
+    "create_world",
+    { title: "Tactical bay" },
+    false,
+  );
+  const made = await seed(
+    "start_manuscript",
+    { title: "Tactical UI", world },
+    false,
+  );
+  const { edition, manuscript } = made;
+  await seed("define_kind", { name: "Enemy" }, false);
+  await call("/api/arrange_storyboard", {
+    edition,
+    expected: made.head,
+    references: [
+      {
+        id: "scout",
+        kind: "Enemy",
+        title: "Scout",
+        scopes: ["product=" + manuscript],
+        parts: [{ kind: "paragraph", body: "Fast pursuit." }],
+      },
+    ],
+    pages: [
+      { id: "dock", kind: "Sequence", title: "Dock" },
+      {
+        id: "dock-gp",
+        kind: "Gameplay",
+        title: "Dock gameplay",
+        parts: [
+          { kind: "requirement", cue: "Combat", body: "Two scouts on deck." },
+          { kind: "unit", target: "scout", count: 2, role: "Initial" },
+        ],
+      },
+      {
+        id: "dock-open",
+        kind: "Scene",
+        title: "Arrival",
+        parts: [{ kind: "action", body: "Rain hits the deck." }],
+      },
+    ],
+    order: [
+      { id: "dock", page: "dock" },
+      { id: "dock-gp", page: "dock-gp", parent: "dock" },
+      { id: "dock-open", page: "dock-open", parent: "dock" },
+    ],
+  });
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.setDefaultTimeout(6000);
+  await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
+  await p.goto(base);
+  const saved = () =>
+    p.waitForFunction(
+      () => document.querySelector("footer .state")?.textContent === "Saved",
+    );
+  const tile = p.locator("article.k.gp").first();
+  await tile.waitFor();
+  assert.match(await tile.innerText(), /2× Scout/);
+  await tile.click();
+  await p.getByText(/Author-only mechanical plan/).waitFor();
+  const countBox = p.getByLabel("Count").first();
+  assert.equal(await countBox.inputValue(), "2");
+  await countBox.fill("3");
+  const roleBox = p.getByLabel("Role or timing").first();
+  await roleBox.fill("Boss");
+  await saved();
+  const ctx = await agent("prepare_scene", { edition, placement: "dock-open" });
+  assert.equal(ctx.gameplay[0].page.parts[1].count, 3);
+  assert.equal(ctx.gameplay[0].page.parts[1].role, "Boss");
+  assert.deepEqual(errors, []);
+  await p.close();
+  console.log("Author-only Gameplay plans (UI) passed");
 }

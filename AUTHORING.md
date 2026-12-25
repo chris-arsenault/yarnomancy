@@ -64,7 +64,7 @@ Every tool that works on a story takes a manuscript ID as `manuscript`, meaning 
 
 Call `read_storyboard`. Its ordered placements refer to cards by page ID. A placement represents a use of that writing in a particular context. The same card can appear more than once.
 
-Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Pass `guides` as false for later scenes, once you have read the guides. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
+Call `prepare_scene` with `edition` and `placement` to retrieve the current writing with its enclosing `folder`, any author-only `Gameplay` cards for that folder (alongside the enemies or mechanics they reference), every card that can come right before or after it (`only_if` gives the route), linked material, writing guides, review findings and the plans that use the scene. It includes the card's version and the edition's `head`, which is all a save needs. Pass `guides` as false for later scenes, once you have read the guides. Use `read_library` with the edition and a query for additional material. Read an image with `read_art` when the actual visual matters.
 
 ## Choose a page layout
 
@@ -73,6 +73,7 @@ Call `read_page_kinds` to list layouts. Supply the exact kind to see its fields 
 - Dialogue pairs lines with speakers and delivery directions, with action between them.
 - Interlude lays out an illustrated break with a heading, image and narrative paragraphs.
 - Mission briefing separates location, briefing, objectives, optional goals and instructions. Mission covers the play itself, including triggered dialogue, outcomes and endings.
+- Gameplay holds an author-only mechanical plan for a level or encounter: fights, counted units or bosses, reinforcements, clocks, rules and conditional gameplay effects. Readers never see it, and `read_experience`, blind readings and `.yarn` exports leave it out.
 - Comic lays out panels with art, captions, crops and balloons.
 - Choice holds the prompt, answers, consequences and hidden results.
 - Dossier and Lore reveal journal material. Interface and Tutorial hold player-facing labels and instructions.
@@ -114,6 +115,31 @@ To move an existing placement, preserve its ID and change its mode, parent or gu
 ## Plan what a scene is for
 
 A page can carry a private `purpose` with `wants` (who wants what from whom), `obstacle` (what makes it hard) and `change` (what is different at the end). The storyboard card shows the change. Readers never see any of it, and `read_experience` and the manuscript view leave it out.
+
+## Record gameplay outcomes
+
+Use a `Gameplay` card to keep mechanical descriptions separate from story prose. A manuscript can include a `Gameplay` stage in its Level folder type, or place a `Gameplay` card directly inside any folder. Readers never see a `Gameplay` card: `read_experience`, blind readings, `read_edition` with `view=manuscript` and `export_campaign` exclude it, and audience screens cannot include it as a slot.
+
+Two passage kinds record the mechanics alongside headings, paragraphs, notes and board images:
+
+- `requirement` records a rule, constraint, clock, shift, boss mechanic or gameplay outcome. Put a short category in `cue` (such as `Combat`, `Map`, `Shift`, `Deadline`, `Hold` or `Teaches`), the mechanical statement in `body`, and optional `refs` or `guard`.
+- `unit` records a counted enemy, boss, reinforcement, tower or other element. Put a library entry ID in `target` (for example an `Enemy` created with `define_kind` and `write_reference`), the number in `count`, a role or timing in `role` (such as `Initial`, `Boss`, `Reinforcement (round 5)` or `Wave 3`), and optional notes in `body` or `guard`.
+
+```json
+{
+  "kind": "Gameplay",
+  "synopsis": "First combat encounter on the market dock.",
+  "parts": [
+    {"kind": "requirement", "cue": "Combat", "body": "Yes — first fight; explain who the crew are fighting and why."},
+    {"kind": "unit", "target": "retrieval-officer", "count": 2, "role": "Initial"},
+    {"kind": "requirement", "cue": "Shift", "body": "Crossings shift at round 2."},
+    {"kind": "requirement", "cue": "Deadline", "body": "7 rounds on Standard."},
+    {"kind": "requirement", "cue": "Effect", "guard": "guard=yes", "body": "Field coordinator steps out of the fight."}
+  ]
+}
+```
+
+When you call `prepare_scene` on any card inside a folder, the studio automatically returns that folder, its `Gameplay` cards and every library entry those cards target or reference. `read_storyboard` lists each `Gameplay` card's mechanical items so levels with or without combat stand out at a glance. A `guard` on a `requirement` or `unit` works with `follow_choice` and `check_story`, and `read_world_entry` lists every level where a targeted unit appears. Put game-wide combat rules and narrative constraints in a `Writing guide`.
 
 ## Write a complete scene
 

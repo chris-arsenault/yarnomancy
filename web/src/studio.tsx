@@ -479,6 +479,7 @@ export function uses(p: Page, entry: string) {
     p.parts.some(
       (b) =>
         b.speaker === entry ||
+        b.target === entry ||
         b.refs.includes(entry) ||
         b.balloons.some((l) => l.speaker === entry),
     )
@@ -520,6 +521,8 @@ export const fieldsOf = (kind: string) =>
 // Cards that add an entry to the audience's journal.
 export const isReveal = (p?: Page) =>
   !!p && ["Dossier", "Lore"].includes(layoutOf(p.kind));
+// Author-only mechanical plans, hidden from readers and exports.
+export const isGameplay = (p?: Page) => !!p && layoutOf(p.kind) === "Gameplay";
 // Neighbouring reveals become one group, so they do not bury the scenes.
 export function groupReveals(b: Book, list: Place[]): (Place | Place[])[] {
   const out: Place[][] = [];
@@ -578,7 +581,9 @@ export function threadScenes(b: Book) {
       p.parts.map((x) => x.kind === "beat" && x.destination),
     ),
   );
-  return scenes(b).filter((s) => !isReveal(s.card) || used.has(s.place.id));
+  return scenes(b).filter(
+    (s) => (!isReveal(s.card) && !isGameplay(s.card)) || used.has(s.place.id),
+  );
 }
 export const sectionWord = (o: { parent: string }) =>
   o.parent ? "section" : "act";
@@ -632,6 +637,8 @@ export function starter(kind: string): Block[] {
         ending("success"),
         ending("failure"),
       ];
+    case "Gameplay":
+      return [block("requirement"), { ...block("unit"), count: 1 }];
     case "Choice":
       return [option(1), option(2)];
     case "Tutorial":

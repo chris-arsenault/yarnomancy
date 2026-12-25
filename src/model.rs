@@ -105,10 +105,17 @@ impl Names {
     // Words that stay in a rewritten card keep their ID, so links to them hold.
     pub fn part(&self, page: &str, p: &Part, here: &HashSet<String>) -> String {
         let speech = p.balloons().first().map_or("", |l| &l.body);
-        let words = [&p.body, p.caption(), speech]
-            .into_iter()
-            .find(|x| !x.trim().is_empty())
-            .unwrap_or_default();
+        let words = [
+            &p.body,
+            p.caption(),
+            speech,
+            p.target(),
+            &p.cue,
+            p.unit_role(),
+        ]
+        .into_iter()
+        .find(|x| !x.trim().is_empty())
+        .unwrap_or_default();
         let otherwise = if p.destination().is_empty() {
             p.kind()
         } else {
@@ -306,6 +313,20 @@ pub enum Content {
     Outcome {},
     Transition {},
     Note {},
+    /// A mechanical requirement, rule, clock or constraint for play. Author-only.
+    Requirement {},
+    /// A counted unit, enemy, boss, hazard or other gameplay element. Author-only.
+    Unit {
+        /// Library entry ID for this unit (for example an Enemy), if there is one.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        target: String,
+        /// How many appear. Leave out or 0 when count does not apply.
+        #[serde(default)]
+        count: i32,
+        /// Role, tier or timing, such as Initial, Boss, Reinforcement or Wave 3.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        role: String,
+    },
 }
 impl Part {
     /// Whether the audience can read these words here.
@@ -350,6 +371,73 @@ impl Part {
             Content::Outcome { .. } => "outcome",
             Content::Transition { .. } => "transition",
             Content::Note { .. } => "note",
+            Content::Requirement { .. } => "requirement",
+            Content::Unit { .. } => "unit",
+        }
+    }
+    pub fn target(&self) -> &str {
+        match &self.content {
+            Content::Unit { target, .. } => target,
+            _ => "",
+        }
+    }
+    pub fn count(&self) -> i32 {
+        match &self.content {
+            Content::Unit { count, .. } => *count,
+            _ => 0,
+        }
+    }
+    pub fn unit_role(&self) -> &str {
+        match &self.content {
+            Content::Unit { role, .. } => role,
+            _ => "",
+        }
+    }
+    /// Short human-readable line for a mechanical part.
+    pub fn summary<'a>(&self, name: impl Fn(&str) -> &'a str) -> String {
+        match &self.content {
+            Content::Unit {
+                target,
+                count,
+                role,
+            } => {
+                let who = if target.is_empty() {
+                    self.body.trim()
+                } else {
+                    let named = name(target);
+                    if named.is_empty() { target } else { named }
+                };
+                let mut out = if *count > 0 && !who.is_empty() {
+                    format!("{count}x {who}")
+                } else if *count > 0 {
+                    format!("{count}")
+                } else {
+                    who.to_string()
+                };
+                if !role.trim().is_empty() {
+                    if out.is_empty() {
+                        out = role.trim().to_string();
+                    } else {
+                        out.push_str(&format!(" ({})", role.trim()));
+                    }
+                }
+                if !target.is_empty() && !self.body.trim().is_empty() {
+                    out.push_str(&format!(" — {}", self.body.trim()));
+                }
+                out
+            }
+            Content::Requirement {} => match (self.cue.trim(), self.body.trim()) {
+                ("", b) => b.to_string(),
+                (c, "") => c.to_string(),
+                (c, b) => format!("{c}: {b}"),
+            },
+            _ => {
+                if self.body.is_empty() {
+                    self.caption().to_string()
+                } else {
+                    self.body.clone()
+                }
+            }
         }
     }
     pub fn speaker(&self) -> &str {
@@ -567,6 +655,8 @@ pub struct Book {
     pub pages: Vec<Page>,
     pub order: Vec<Place>,
     pub library: Vec<Page>,
+    #[serde(skip)]
+    pub page_kinds: Vec<PageKind>,
 }
 pub const PLANS: &[&str] = &["Arc", "Thread", "Event", "Experience"];
 #[derive(Serialize)]
@@ -722,6 +812,18 @@ pub const FORMATS: &[Format] = &[
         &["heading", "paragraph", "note"],
     ),
     format(
+        "Gameplay",
+        "Author-only mechanical plan: fights, units, bosses, rules and clocks (hidden from readers)",
+        &[
+            "requirement",
+            "unit",
+            "heading",
+            "paragraph",
+            "image",
+            "note",
+        ],
+    ),
+    format(
         "Dossier",
         "Character journal reveal, with subject set to a character ID",
         &["heading", "paragraph", "image", "line", "action", "note"],
@@ -733,7 +835,7 @@ pub const FORMATS: &[Format] = &[
     ),
     format("Sequence", "Section containing nested placements", &[]),
 ];
-#[derive(Clone, sqlx::FromRow, Serialize)]
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct PageKind {
     pub name: String,
     pub layout: String,
@@ -785,8 +887,8 @@ pub fn page_kinds(kinds: &[PageKind], kind: &str) -> Result<serde_json::Value> {
             .is_some_and(|s| form.parts.contains(&s))
     });
     Ok(
-        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject, purpose. purpose is private and holds wants, obstacle and change. Put audience text in fields keyed by the declared labels. title is a name of the card's own. Inside a level or section leave it out unless there is one, and the card is known by its section and kind. Put instructions a player reads during a level in its Mission briefing or Mission. Keep id and version on edits.",
- "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue.",
+        json!({"format":detail,"page_fields":"kind, title, synopsis, notes, cover, audio, links, parts, subject, purpose. purpose is private and holds wants, obstacle and change. Put audience text in fields keyed by the declared labels. title is a name of the card's own. Inside a level or section leave it out unless there is one, and the card is known by its section and kind. Put instructions a player reads during a level in its Mission briefing or Mission. Gameplay cards are author-only (never shown to readers) and surface automatically in prepare_scene for every card in the same folder. Keep id and version on edits.",
+ "passage_fields":"Each part can also have id, body, guard, refs and cue. For line use a character ID in speaker. For images body is the brief. Options, optional goals and outcomes require body and a key=value cue. In Gameplay cards, requirement uses cue for a short label (such as Combat, Shift, Deadline or Teaches) and body for the mechanical rule, and unit uses target (optional library entry ID such as an Enemy), count, role (such as Initial, Boss or Reinforcement) and body for notes. Either can take guard for choice-driven gameplay changes.",
  "variants":schema}),
     )
 }
@@ -992,6 +1094,7 @@ impl Page {
                 p.crop()
             );
             check_guard(&p.guard, &at)?;
+            ensure!(p.count() >= 0, "{at} needs a count of 0 or more");
             ensure!(
                 (0..=6).contains(&p.dimensions().0) && (0..=4).contains(&p.dimensions().1),
                 "{at} needs a span from 1 to 6 and a height from 1 to 4"
@@ -1048,7 +1151,7 @@ impl Page {
         ];
         text.extend(self.links.iter().map(|l| l.detail.as_str()));
         for p in &self.parts {
-            text.extend([p.body.as_str(), p.caption()]);
+            text.extend([p.body.as_str(), p.caption(), p.cue.as_str(), p.unit_role()]);
         }
         let held = words(&text.join(" "));
         self.id == query.trim() || words(query).iter().all(|w| held.contains(w))
@@ -1060,6 +1163,7 @@ impl Page {
         }
         let part = self.parts.iter().position(|p| {
             p.speaker() == id
+                || p.target() == id
                 || p.clue().is_some_and(|c| c.2 == id)
                 || p.refs.iter().any(|r| r == id)
                 || p.balloons().iter().any(|l| l.speaker == id)
@@ -1090,6 +1194,7 @@ impl Page {
                             .map(|l| l.speaker.as_str()),
                     )
                     .chain((!p.speaker().is_empty()).then_some(p.speaker()))
+                    .chain((!p.target().is_empty()).then_some(p.target()))
                     .chain(p.clue().map(|c| c.2).filter(|id| !id.is_empty()))
             }))
     }
@@ -1705,6 +1810,10 @@ impl Book {
             );
             let source = self.page(&place.page)?;
             ensure!(
+                layout(kinds, &source.kind) != "Gameplay",
+                "Gameplay cards are author-only and cannot be included in audience screens"
+            );
+            ensure!(
                 base != "Mission" || layout(kinds, &source.kind) != "Mission",
                 "A mission can include scenes and passages from other cards"
             );
@@ -1770,6 +1879,60 @@ impl Book {
         }
         terms
     }
+    /// Whether a page holds an author-only mechanical plan, hidden from readers.
+    pub fn is_gameplay(&self, p: &Page) -> bool {
+        layout(&self.page_kinds, &p.kind) == "Gameplay"
+    }
+    /// Author-only Gameplay placements that govern this placement, nearest enclosing
+    /// folder first. If this placement is a folder, its own Gameplay cards come first.
+    pub fn gameplay_for(&self, placement: &str) -> Vec<&Place> {
+        let Some(start) = self.order.iter().find(|o| o.id == placement) else {
+            return vec![];
+        };
+        let mut folders = vec![];
+        if self.page(&start.page).is_ok_and(|p| self.folder(p)) {
+            folders.push(start.id.as_str());
+        }
+        let mut parent = start.parent.as_str();
+        while !parent.is_empty() {
+            folders.push(parent);
+            parent = self
+                .order
+                .iter()
+                .find(|o| o.id == parent)
+                .map_or("", |o| o.parent.as_str());
+        }
+        let mut out = vec![];
+        for folder in folders {
+            for o in &self.order {
+                if o.mode == Mode::Ordered
+                    && o.parent == folder
+                    && o.id != placement
+                    && self.page(&o.page).is_ok_and(|p| self.is_gameplay(p))
+                {
+                    out.push(o);
+                }
+            }
+        }
+        out
+    }
+    /// Short list of mechanical items on a Gameplay card, for storyboard scanning.
+    pub fn gameplay_items(&self, p: &Page) -> Vec<String> {
+        let name = |id: &str| self.page(id).map_or("", |x| x.title.as_str());
+        p.parts
+            .iter()
+            .filter(|b| matches!(b.kind(), "requirement" | "unit"))
+            .map(|b| {
+                let text = b.summary(name);
+                if b.guard.is_empty() || text.is_empty() {
+                    text
+                } else {
+                    format!("{text} [{}]", b.guard)
+                }
+            })
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
     /// The cards that can come right before or after this one on some route.
     pub fn neighbors(&self, n: usize, forward: bool) -> Vec<&Place> {
         if self.order[n].mode != Mode::Ordered {
@@ -1783,7 +1946,11 @@ impl Book {
         };
         let mut found = vec![];
         for place in rest {
-            if place.mode != Mode::Ordered || self.page(&place.page).is_ok_and(|p| self.folder(p)) {
+            if place.mode != Mode::Ordered
+                || self
+                    .page(&place.page)
+                    .is_ok_and(|p| self.folder(p) || self.is_gameplay(p))
+            {
                 continue;
             }
             let theirs = self.conditions(place);
