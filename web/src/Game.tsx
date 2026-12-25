@@ -128,3 +128,49 @@ export function ExportButton({
     </>
   );
 }
+
+export function ManuscriptExportButton({
+  edition,
+  filename,
+}: {
+  edition: string;
+  filename: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function download() {
+    setBusy(true);
+    setError("");
+    try {
+      const chunks: string[] = [];
+      let next: Cursor | undefined;
+      do {
+        const part: Chunk = await api("export_manuscript", {
+          edition,
+          ...next,
+        });
+        chunks.push(part.chunk);
+        next = part.next;
+      } while (next);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob(chunks, { type: "application/x-ndjson" }),
+      );
+      a.download = `${filename || "manuscript"}.manuscript.ndjson`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button disabled={busy} onClick={download}>
+        {busy ? "Packaging…" : "Export manuscript"}
+      </button>
+      {error && <span role="alert">{error}</span>}
+    </>
+  );
+}

@@ -340,6 +340,14 @@ Pass an Experience ID to `start_reading` as experience to use screen stops. Each
 
 Use `freeze_milestone` and pass the frozen edition ID and the Experience ID to `export_campaign`. Append each chunk verbatim and send back record and offset from next until next is absent. Save the result with the .yarn extension.
 
+## Export a manuscript for print layout
+
+Call `export_manuscript` with `manuscript` (working edition) or `edition` (any working edition or frozen milestone). Like `export_campaign`, it streams content-addressed NDJSON records with SHA-256 digests (`record` 0 is the `manuscript` JSON; records `1..N` are the referenced image and audio assets). Pass include_assets as false to fetch only the manuscript JSON record when a downstream tool already caches assets by ID or digest.
+
+The `manuscript` JSON preserves every stable placement ID, `page_id`, `version`, passage `id`, and asset ID across folders, prose paragraphs, reader-visible `annotation` parts, illustrations (with semantic `treatment`: `inline`, `plate`, or `opener`), ordered `eras`, and curated `library` entries, while stripping private studio material (`note`, `purpose`, `Gameplay` cards, `Writing guide` entries, plans, unplaced drafts, and review comments).
+
+For round-trip copy-fitting from a print layout app, bind laid-out blocks to (`page_id`, `id`) and use sync.edition and sync.expected (the edition head) to push text tweaks back via `revise_passage` on a working edition, then re-export with include_assets set to false to refresh layout without losing formatting overrides.
+
 ## Name a version
 
 Autosave updates the open draft in place. The numbers in `head` and `version` guard against conflicting edits. Keep the latest ones for the next save.

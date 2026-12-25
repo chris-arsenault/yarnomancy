@@ -77,6 +77,9 @@ async fn run(app: &App, name: &str, a: &Value, client: &str, actor: Actor) -> Re
     if name == "export_campaign" {
         return export::chunk(app, a).await;
     }
+    if name == "export_manuscript" {
+        return export::manuscript_chunk(app, a).await;
+    }
     if name == "read_manual" {
         return tools::manual(s(a, "topic"));
     }

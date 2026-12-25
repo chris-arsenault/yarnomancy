@@ -1,4 +1,4 @@
-import { ExportButton, GameLink } from "./Game";
+import { ExportButton, GameLink, ManuscriptExportButton } from "./Game";
 import { Fragment, useState, type DragEvent, type KeyboardEvent } from "react";
 import {
   ArrowDown,
@@ -260,6 +260,12 @@ export function Board() {
             ))}
           {shown && edition.frozen && (
             <ExportButton edition={state!.key} experience={shown.id} />
+          )}
+          {!shown && !shelf && book.order.length > 0 && (
+            <ManuscriptExportButton
+              edition={state!.key}
+              filename={edition.product || "manuscript"}
+            />
           )}
           {plans.map((p) => (
             <button

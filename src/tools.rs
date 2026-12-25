@@ -396,10 +396,24 @@ struct ExportCampaign {
     record: Option<usize>,
     offset: Option<usize>,
 }
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportManuscript {
+    manuscript: Option<String>,
+    edition: Option<String>,
+    include_assets: Option<bool>,
+    record: Option<usize>,
+    offset: Option<usize>,
+}
 const TOOLS: &[Tool] = &[
     Tool::new::<ExportCampaign>(
         "export_campaign",
         "Download a frozen .yarn file. Concatenate chunk strings verbatim, passing next with the same edition and experience until next is absent.",
+        true,
+    ),
+    Tool::new::<ExportManuscript>(
+        "export_manuscript",
+        "Download a structured manuscript package (NDJSON records with SHA-256) for print layout or book publishing. Works on both frozen milestones and working editions; preserves stable placement_id, page_id, part id and asset IDs for round-trip sync via revise_passage. Set include_assets false to fetch only the manuscript JSON record.",
         true,
     ),
     Tool::new::<Studio>(

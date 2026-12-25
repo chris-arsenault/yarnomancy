@@ -60,7 +60,11 @@ async function agent(name, args = {}, error = false) {
     name + " " + v.content[0].text?.slice(0, 220),
   );
   // Agents only ever see readable IDs. An export holds file hashes.
-  if (name !== "read_art" && name !== "export_campaign")
+  if (
+    name !== "read_art" &&
+    name !== "export_campaign" &&
+    name !== "export_manuscript"
+  )
     assert.doesNotMatch(v.content[0].text, /[0-9a-f]{32}/, name);
   return error ? v.content[0].text : JSON.parse(v.content[0].text);
 }
@@ -4352,7 +4356,90 @@ async function narrativeExtensions() {
     brokenCheck.broken_annotations[0].anchor,
     "Seven subsequent renegotiations",
   );
-  console.log("Narrative extensions (MCP) passed");
+
+  // Phase 3: export_manuscript with asset streaming + round-trip copy-fit sync via revise_passage.
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const { id: artId } = await agent("upload_art", { base64: png });
+  const beforeArt = await agent("prepare_scene", {
+    edition,
+    placement: chPlace,
+  });
+  const imgPart = beforeArt.page.parts.find((x) => x.kind === "image");
+  const withArt = await agent("revise_passage", {
+    edition,
+    expected,
+    page_id: chPage,
+    part: { ...imgPart, art: artId },
+  });
+  expected = withArt.head;
+
+  // Stream full manuscript package (record 0 JSON + record 1 PNG asset).
+  let chunks = "";
+  let cursor;
+  do {
+    const part = await agent("export_manuscript", { manuscript, ...cursor });
+    chunks += part.chunk;
+    cursor = part.next;
+  } while (cursor);
+  const records = chunks
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(records.length, 2);
+  assert.equal(records[0].id, "manuscript");
+  assert.equal(records[1].id, artId);
+  assert.equal(records[1].mime, "image/png");
+  const pkg = JSON.parse(Buffer.from(records[0].data, "base64").toString());
+  assert.equal(pkg.format, 1);
+  assert.equal(pkg.head, expected);
+  assert.equal(pkg.frozen, false);
+  assert.equal(pkg.sync.writable, true);
+  assert.equal(pkg.sync.write_tool, "revise_passage");
+  assert.equal(pkg.eras[0].id, thawId);
+  const chNode = pkg.nodes.find((n) => n.page_id === chPage);
+  const para = chNode.parts.find((x) => x.kind === "paragraph");
+  assert.equal(para.id, p1.id);
+
+  // Round-trip copy-fit edit back into Yarnomancy using exported sync metadata,
+  // then fast re-export with include_assets: false.
+  const copyFit = await agent("revise_passage", {
+    edition: pkg.sync.edition,
+    expected: pkg.sync.expected,
+    page_id: chNode.page_id,
+    part: { ...para, body: "Seven subsequent renegotiations cost lives." },
+  });
+  expected = copyFit.head;
+  const fast = await agent("export_manuscript", {
+    edition,
+    include_assets: false,
+  });
+  assert.equal(fast.next, undefined);
+  const fastPkg = JSON.parse(
+    Buffer.from(JSON.parse(fast.chunk).data, "base64").toString(),
+  );
+  assert.equal(fastPkg.head, expected);
+  const updatedPara = fastPkg.nodes
+    .find((n) => n.page_id === chPage)
+    .parts.find((x) => x.id === para.id);
+  assert.equal(updatedPara.body, "Seven subsequent renegotiations cost lives.");
+
+  // Frozen milestone export reports frozen: true and sync.writable: false.
+  const frozen = await agent("freeze_milestone", {
+    edition,
+    expected,
+    name: "Print Proof 1",
+  });
+  const frozenExp = await agent("export_manuscript", {
+    edition: frozen.edition,
+    include_assets: false,
+  });
+  const frozenPkg = JSON.parse(
+    Buffer.from(JSON.parse(frozenExp.chunk).data, "base64").toString(),
+  );
+  assert.equal(frozenPkg.frozen, true);
+  assert.equal(frozenPkg.sync.writable, false);
+  console.log("Narrative extensions & manuscript export (MCP) passed");
 }
 
 async function importance() {
@@ -4575,6 +4662,9 @@ async function narrativeUi() {
   p.setDefaultTimeout(6000);
   await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
   await p.goto(base);
+
+  // Storyboard shows Export manuscript button on Story order.
+  await p.getByRole("button", { name: "Export manuscript" }).waitFor();
 
   // Open the Prose card and switch into Long-form mode.
   await p.getByText("Opening Chronicle").first().click();
