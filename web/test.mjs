@@ -1098,6 +1098,43 @@ async function ui() {
     await $(".pop input").fill("Pier");
     await p.keyboard.press("Enter");
     await saved();
+    // The catalog can arrive before the selected world's index. Until both
+    // arrive, a fresh tab must not offer to create a first world.
+    const opening = await browser.newPage();
+    opening.setDefaultTimeout(6000);
+    let releaseIndex;
+    const heldIndex = new Promise((resolve) => {
+      releaseIndex = resolve;
+    });
+    await opening.route("**/api/read_index", async (route) => {
+      await heldIndex;
+      await route.continue();
+    });
+    const indexRequest = opening.waitForRequest("**/api/read_index");
+    await opening.goto(base);
+    await indexRequest;
+    await opening
+      .getByRole("status")
+      .filter({ hasText: "Opening your studio…" })
+      .waitFor();
+    assert.equal(
+      await opening.getByRole("textbox", { name: "World" }).count(),
+      0,
+    );
+    releaseIndex();
+    await opening.locator(".ov h1").filter({ hasText: "Solo" }).waitFor();
+    await opening.unroute("**/api/read_index");
+    await opening.route("**/api/read_index", (route) => route.abort());
+    await opening.reload();
+    await opening.getByRole("button", { name: "Try again" }).waitFor();
+    assert.equal(
+      await opening.getByRole("textbox", { name: "World" }).count(),
+      0,
+    );
+    await opening.unroute("**/api/read_index");
+    await opening.getByRole("button", { name: "Try again" }).click();
+    await opening.locator(".ov h1").filter({ hasText: "Solo" }).waitFor();
+    await opening.close();
     const dropSolo = async () => {
       await $(".where .world").click();
       await choose("Delete Solo");

@@ -14,6 +14,7 @@ import {
   Landmark,
   LayoutGrid,
   ListChecks,
+  LoaderCircle,
   LogOut,
   Menu,
   MessageSquare,
@@ -1012,6 +1013,21 @@ function App() {
     <>
       {state ? (
         <Studio key={e} />
+      ) : loading ? (
+        <div className="welcome opening" role="status">
+          <h1>Yarnomancy</h1>
+          <p>
+            <LoaderCircle aria-hidden />
+            Opening your studio…
+          </p>
+        </div>
+      ) : error ? (
+        <div className="welcome">
+          <p role="alert">{error}</p>
+          <button className="go" onClick={() => void start()}>
+            Try again
+          </button>
+        </div>
       ) : cat ? (
         <div className="welcome">
           <h1>Yarnomancy</h1>
@@ -1021,22 +1037,8 @@ function App() {
           </p>
           <Begin />
           <GoneWorlds />
-          {error && <p role="alert">{error}</p>}
         </div>
-      ) : (
-        <div className="welcome">
-          {loading ? (
-            <p>Opening your worlds…</p>
-          ) : (
-            <>
-              <p role="alert">{error}</p>
-              <button className="go" onClick={() => void start()}>
-                Try again
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      ) : null}
       {!state && (
         <footer>
           <Credits />

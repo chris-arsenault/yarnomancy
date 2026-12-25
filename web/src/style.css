@@ -2743,6 +2743,17 @@ main .blank h2,
   gap: var(--s4);
   justify-items: start;
 }
+.opening p {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--mute);
+}
+.opening svg {
+  color: var(--acc);
+  width: 20px;
+  height: 20px;
+}
 .welcome .card {
   padding: 0;
   width: 100%;
@@ -3186,7 +3197,8 @@ legend {
   .pop {
     animation: in 0.09s ease-out;
   }
-  .reload.busy svg {
+  .reload.busy svg,
+  .opening svg {
     animation: turn 0.8s linear infinite;
   }
   @keyframes turn {
