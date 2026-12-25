@@ -61,6 +61,7 @@ import {
   live,
   onShelf,
   shelfOf,
+  tierOf,
   openEntry,
   openFinding,
   openPages,
@@ -258,6 +259,7 @@ const find = () =>
 
 function Rail() {
   const { state } = useStudio();
+  useCatalog();
   const u = useUi();
   const { book, findings, selection: edition } = state!;
   const tones = useTones(book.library);
@@ -433,7 +435,12 @@ function Rail() {
       if (level === "linked" && !mine.length) return null;
       const shutUp = fold.includes(level);
       // Long lists of lore are easier to scan by kind.
-      const kinds = shelf === "World" && mine.length > 8;
+      const headed =
+        shelf === "World"
+          ? mine.length > 8
+          : shelf === "Cast" && mine.some(tierOf);
+      const heading = (p?: Page) =>
+        p && (shelf === "Cast" ? tierOf(p)?.name || "Not set" : p.kind);
       return (
         <section key={level} aria-label={name}>
           <div className="grp">
@@ -465,8 +472,8 @@ function Rail() {
           {!shutUp &&
             mine.map((p, i) => (
               <Fragment key={p.id}>
-                {kinds && p.kind !== mine[i - 1]?.kind && (
-                  <div className="kind">{p.kind}</div>
+                {headed && heading(p) !== heading(mine[i - 1]) && (
+                  <div className="kind">{heading(p)}</div>
                 )}
                 {entry(p)}
               </Fragment>

@@ -273,6 +273,15 @@ struct DefineRelationship {
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DefineImportance {
+    id: Option<String>,
+    name: Option<String>,
+    rank: Option<i32>,
+    description: Option<String>,
+    removed: Option<bool>,
+}
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct WriteReference {
     page: Option<Object>,
     pages: Option<Vec<Object>>,
@@ -395,7 +404,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<Studio>(
         "studio",
-        "Start here. Lists worlds, manuscripts with IDs and open comment counts, editions, and the kinds and relationships in use. Call read_page_kinds for layouts and authoring fields.",
+        "Start here. Lists worlds, manuscripts with IDs and open comment counts, editions, and the kinds, relationships and importance tiers in use. Call read_page_kinds for layouts and authoring fields.",
         true,
     ),
     Tool::new::<ReadPageKinds>(
@@ -556,6 +565,11 @@ const TOOLS: &[Tool] = &[
     Tool::new::<DefineRelationship>(
         "define_relationship",
         "Add a relationship verb, optionally limited to a source and a target library kind.",
+        false,
+    ),
+    Tool::new::<DefineImportance>(
+        "define_importance",
+        "Add a tier of character importance with a name, a rank and an optional description. Lower ranks come first in the cast. Supply id to change parts of a tier, or with removed true to delete one no character uses. Tiers apply to the whole studio, and studio lists them. Set a character's tier ID in profile.importance.",
         false,
     ),
     Tool::new::<WriteReference>(

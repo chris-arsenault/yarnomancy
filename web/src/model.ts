@@ -77,6 +77,8 @@ export type Page = {
     role?: string;
     voice?: string;
     era?: string;
+    // The ID of a tier in the catalog.
+    importance?: string;
   } | null;
 };
 export const ordered = (o: Place) => !o.mode || o.mode === "ordered";
@@ -118,6 +120,12 @@ export type Edition = {
   removed: boolean;
 };
 export type World = { id: string; title: string; removed: boolean };
+export type Tier = {
+  id: string;
+  name: string;
+  rank: number;
+  description: string;
+};
 export type Catalog = {
   worlds: World[];
   editions: Edition[];
@@ -130,6 +138,8 @@ export type Catalog = {
   }[];
   kinds: string[];
   kind_fields?: Record<string, string[]>;
+  // Most important first.
+  importance: Tier[];
   relations: { name: string; source: string | null; target: string | null }[];
 };
 export type Book = {

@@ -2510,6 +2510,7 @@ try {
     await stages();
     await gameplayUi();
     await narrativeUi();
+    await importanceUi();
     await hostedLogin();
   } else {
     await naming();
@@ -2524,6 +2525,7 @@ try {
     await flexible();
     await gameplay();
     await narrativeExtensions();
+    await importance();
   }
 } finally {
   if (browser) await browser.close();
@@ -4351,6 +4353,146 @@ async function narrativeExtensions() {
     "Seven subsequent renegotiations",
   );
   console.log("Narrative extensions (MCP) passed");
+}
+
+async function importance() {
+  const tiers = async () => (await agent("studio")).importance;
+  assert.deepEqual(
+    (await tiers()).map((t) => t.id),
+    ["lead", "major", "minor", "incidental"],
+  );
+  const { world } = await agent("create_world", { title: "Tier Bay" });
+  const scopes = ["world=" + world];
+  const define = "define_importance";
+  // A new tier fits between two others, and renaming keeps its ID.
+  const made = await agent(define, { name: "Recurring", rank: 25 });
+  assert.equal(made.id, "recurring");
+  assert.deepEqual(
+    (await tiers()).map((t) => t.id),
+    ["lead", "major", "recurring", "minor", "incidental"],
+  );
+  const refuse = async (name, a, reason) =>
+    assert.match(await agent(name, a, true), reason);
+  await refuse(define, { name: "LEAD", rank: 5 }, /already an importance/);
+  await refuse(define, { name: "Rankless" }, /whole number/);
+  await refuse(define, { id: "nobody", rank: 5 }, /no importance tier nobody/);
+
+  const page = (more) => ({
+    kind: "Character",
+    title: "Wren",
+    scopes,
+    ...more,
+  });
+  await refuse(
+    "write_reference",
+    { page: page({ profile: { importance: "star" } }) },
+    /unknown importance star\. Use one of: lead, major, recurring/,
+  );
+  await refuse(
+    "write_reference",
+    { page: page({ kind: "Place", profile: { importance: "lead" } }) },
+    /belongs to characters/,
+  );
+  const wren = await agent("write_reference", {
+    page: page({ profile: { importance: "recurring" } }),
+  });
+  await agent(define, { id: "recurring", name: "Returning", rank: 5 });
+  assert.equal((await tiers())[0].name, "Returning");
+  const { library } = await agent("read_world", { world, brief: true });
+  const brief = library.find((x) => x.id === wren.id);
+  assert.equal(brief.importance, "recurring");
+
+  // A tier stays while someone has it. Deleting it clears deleted characters.
+  await refuse(define, { id: "recurring", removed: true }, /first: Wren/);
+  const gone = await agent("write_reference", {
+    page: page({
+      id: wren.id,
+      version: wren.version,
+      profile: { importance: "recurring" },
+      removed: true,
+    }),
+  });
+  await agent(define, { id: "recurring", removed: true });
+  assert.equal((await tiers())[0].id, "lead");
+  await agent("write_reference", {
+    page: page({ id: wren.id, version: gone.version, removed: false }),
+  });
+  console.log("Importance tiers (MCP) passed");
+}
+
+async function importanceUi() {
+  const { world } = await seed("create_world", { title: "Tier UI" }, false);
+  const { edition, manuscript } = await seed(
+    "start_manuscript",
+    { title: "Tiered", world },
+    false,
+  );
+  const person = (title, importance) => ({
+    kind: "Character",
+    title,
+    scopes: ["product=" + manuscript],
+    ...(importance && { profile: { importance } }),
+  });
+  await seed(
+    "write_reference",
+    {
+      pages: [
+        person("Abel"),
+        person("Bo", "minor"),
+        person("Cy", "lead"),
+        person("Di", "minor"),
+      ],
+    },
+    false,
+  );
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.setDefaultTimeout(6000);
+  await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
+  await p.goto(base);
+  await p.getByRole("button", { name: "Cast", exact: true }).click();
+  const section = p.locator('.rail section[aria-label="Tiered"]');
+  // Headings and names in the order they appear.
+  const shows = (want) =>
+    p.waitForFunction(
+      (want) =>
+        [
+          ...document.querySelectorAll(
+            '.rail section[aria-label="Tiered"] :is(.kind, .r:not([aria-expanded]) span:not([aria-hidden]))',
+          ),
+        ]
+          .map((x) => x.textContent)
+          .filter((x) => x.length > 1)
+          .join() === want,
+      want,
+    );
+  await shows("Lead,Cy,Minor,Bo,Di,Not set,Abel");
+  await section.getByText("Abel").click();
+  const open = (name) => p.getByRole("button", { name, exact: true }).click();
+  const menu = (name) =>
+    p.locator(".pop").getByRole("button", { name }).click();
+  await open("Importance: Not set");
+  await menu("Major");
+  await shows("Lead,Cy,Major,Abel,Minor,Bo,Di");
+  // Reranking moves everyone in the tier.
+  await open("Importance: Major");
+  await menu("Edit tiers…");
+  await menu(/^Minor/);
+  await p.getByLabel("Name", { exact: true }).last().fill("Small part");
+  await p.getByLabel("Rank").fill("5");
+  await menu("Save");
+  await shows("Small part,Bo,Di,Lead,Cy,Major,Abel");
+  // A tier in use says who has it.
+  await open("Importance: Major");
+  await menu("Edit tiers…");
+  await menu(/^Major/);
+  await menu("Delete tier");
+  await p.getByText(/another importance first: Abel/).waitFor();
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  assert.deepEqual(errors, []);
+  await p.close();
+  console.log("Importance tiers (UI) passed");
 }
 
 async function narrativeUi() {

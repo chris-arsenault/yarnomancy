@@ -649,6 +649,8 @@ pub struct Profile {
     pub role: String,
     pub voice: String,
     pub era: String,
+    /// For a character, the ID of an importance tier listed by studio.
+    pub importance: String,
 }
 /// What a scene is for. Only writers see it.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]

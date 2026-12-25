@@ -119,6 +119,89 @@ pub async fn define_page_kind(db: &mut Db, a: &Value) -> Result<Value> {
     ensure!(!folder, "{name} is already a folder type in a manuscript");
     Ok(json!({"kind":name,"layout":base,"fields":fields}))
 }
+/// The tiers a character's importance can name, most important first.
+async fn importance(db: &mut Db) -> Result<Vec<Value>> {
+    list(
+        db,
+        "SELECT to_jsonb(i) FROM importance i WHERE $1='' OR id=$1 ORDER BY rank,name",
+        "",
+    )
+    .await
+}
+/// Add a tier, or change or remove the one with this ID. Characters hold the ID,
+/// so a new name or rank applies to them without an edit.
+pub async fn define_importance(db: &mut Db, a: &Value) -> Result<Value> {
+    let tiers = importance(db).await?;
+    let id = s(a, "id");
+    let old = tiers.iter().find(|t| s(t, "id") == id);
+    ensure!(
+        id.is_empty() || old.is_some(),
+        "There is no importance tier {id}. Leave out id to add one."
+    );
+    if a["removed"] == true {
+        required(a, "id")?;
+        let used: Vec<String> = query_scalar("SELECT title FROM document WHERE edition IS NULL AND NOT removed AND profile->>'importance'=$1 ORDER BY title")
+            .bind(id)
+            .fetch_all(&mut *db)
+            .await?;
+        ensure!(
+            used.is_empty(),
+            "Give these characters another importance first: {}",
+            used.join(", ")
+        );
+        // A deleted character can still be restored, without the tier.
+        query("UPDATE document SET profile=profile-'importance' WHERE edition IS NULL AND profile->>'importance'=$1")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+        query("DELETE FROM importance WHERE id=$1")
+            .bind(id)
+            .execute(&mut *db)
+            .await?;
+        return Ok(json!({"id":id,"removed":true}));
+    }
+    let kept = |key: &str| {
+        if a[key].is_null() {
+            old.map(|t| &t[key])
+        } else {
+            Some(&a[key])
+        }
+    };
+    let name = kept("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    ensure!(!name.is_empty(), "Give the tier a name");
+    let rank = kept("rank")
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+        .context("Give the tier a whole number as its rank. Lower ranks come first.")?;
+    let description = kept("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    ensure!(
+        !tiers
+            .iter()
+            .any(|t| s(t, "id") != id && s(t, "name").to_lowercase() == name.to_lowercase()),
+        "{name} is already an importance tier"
+    );
+    let id = if id.is_empty() {
+        free(&slug(name, 12, "tier"), |x| {
+            tiers.iter().any(|t| s(t, "id") == x)
+        })
+    } else {
+        id.to_string()
+    };
+    query("INSERT INTO importance VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,rank=excluded.rank,description=excluded.description")
+        .bind(&id)
+        .bind(name)
+        .bind(rank)
+        .bind(description)
+        .execute(&mut *db)
+        .await?;
+    Ok(json!({"id":id,"name":name,"rank":rank,"description":description}))
+}
 pub async fn catalog(db: &mut Db) -> Result<Value> {
     let formats = page_kinds(&kinds(db).await?, "")?;
     let editions:Vec<Edition>=query_as("SELECT e.id,e.product,e.name,e.frozen,e.head,e.order_version,p.title,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
@@ -139,7 +222,7 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
         .fetch_all(&mut *db)
         .await?;
     Ok(
-        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"kind_fields":kind_fields,"relations":relations,"formats":formats,"plans":PLANS}),
+        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"kind_fields":kind_fields,"relations":relations,"importance":importance(db).await?,"formats":formats,"plans":PLANS}),
     )
 }
 
@@ -620,6 +703,21 @@ async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]
             p.kind == "Character" || (profile.role.is_empty() && profile.voice.is_empty()),
             "Role and voice belong to characters"
         );
+        if !profile.importance.is_empty() {
+            ensure!(p.kind == "Character", "Importance belongs to characters");
+            let tiers = importance(db).await?;
+            ensure!(
+                tiers.iter().any(|t| s(t, "id") == profile.importance),
+                "{} has the unknown importance {}. Use one of: {}. define_importance adds one.",
+                p.title,
+                profile.importance,
+                tiers
+                    .iter()
+                    .map(|t| s(t, "id"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
     }
     ensure!(
         p.version == old.map_or(0, |x| x.version),

@@ -338,6 +338,14 @@ async fn main() -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
         }
+        if !query_scalar::<_, bool>("SELECT to_regclass('importance') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/012_importance.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         pool
     };
@@ -482,6 +490,7 @@ async fn dispatch(db: &mut Db, name: &str, a: &Value, author: &str) -> Result<Va
         "read_review_findings" => json!(review::search(db, a).await?),
         "continue_reading" => reading::proceed(db, a, author).await?,
         "define_kind" | "define_relationship" => define(db, a, name).await?,
+        "define_importance" => define_importance(db, a).await?,
         _ => {
             let e = edition(
                 db,

@@ -15,7 +15,7 @@ import { same } from "./merge";
 import { editionQuery } from "./query";
 import { store, useCatalog, useStudio } from "./store";
 import { Art, Recording, cardName, Glyph, Icon, Item, pop } from "./ui";
-import { getUi, go, toneMap, useUi } from "./studio";
+import { getUi, go, tierOf, toneMap, useUi } from "./studio";
 import { kinds } from "./Passage";
 
 type Bit = { t: string; op: -1 | 0 | 1 };
@@ -305,6 +305,7 @@ function Changed({
       </div>
       {field("Synopsis", was?.synopsis, now?.synopsis)}
       {field("Role", was?.profile?.role, now?.profile?.role)}
+      {field("Importance", was && tierOf(was)?.name, now && tierOf(now)?.name)}
       {field("Voice", was?.profile?.voice, now?.profile?.voice)}
       {field("Notes", was?.notes, now?.notes)}
       {[

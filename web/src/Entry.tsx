@@ -50,6 +50,7 @@ import {
 import { manuscripts } from "./Where";
 import { Passage, startComment } from "./Passage";
 import { Compose, StateIcon, Thread } from "./Comments";
+import { Importance } from "./Importance";
 
 export function addEntry(
   at: Element,
@@ -815,6 +816,7 @@ export function Entry({ person }: { person: boolean }) {
             />
           </div>
           <Scope p={p} readOnly={readOnly} />
+          {person && <Importance p={p} readOnly={readOnly} />}
           <Plain
             single
             value={(person ? p.profile?.role : p.profile?.era) || ""}

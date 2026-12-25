@@ -257,6 +257,8 @@ Create named objects with `write_reference`. A character’s page ID survives ch
 
 Call `read_character` with `edition` and `id` to read that character’s exchanges in order. Use the returned head, placement’s page ID and a complete dialogue part with `revise_passage`. For a world entry, use `read_world_entry` to inspect its links in both directions and where the manuscript uses it. World entries accept `profile.era` and `profile.aliases`. Link a Lore article to its subject with the relationship `about`. Use `define_kind` and `define_relationship` for setting-specific vocabulary.
 
+`profile.importance` says how much story a character carries. It holds the ID of a tier listed under `importance` in `studio`, and the cast is ordered by the tier's rank, lowest first. Leave it out when it has not been decided. `define_importance` adds a tier, or changes the one whose `id` you supply. The whole studio shares the tiers, so ask before changing one. A tier can be deleted with `removed` once no character uses it.
+
 For a reader-facing entry use `write_card` with kind `Dossier` and the character ID in `subject`, or kind `Lore` with a world entry ID in `subject`. Place the card at the reveal. Use `read_journal` with the same edition, route and stopping placement as `read_experience` to check what the reader knows. A reference comment uses `page_id` and `reference_version` with `comment_on_story`.
 
 To upload a hosted image above 550 KB, call `stage_art` with the size in bytes. PUT the exact bytes to the returned URL within five minutes using only the signed URL. Pass the returned stage ID to `upload_art` as `stage` to validate and store the image. A hosted `read_art` can return a smaller JPEG for review.

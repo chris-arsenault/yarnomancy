@@ -267,6 +267,14 @@ export function levelName(level: Level) {
     general: "Everywhere",
   }[level];
 }
+export const tierOf = (p: Page) =>
+  catalogNow().importance.find((t) => t.id === p.profile?.importance);
+// Characters without a tier come after those with one.
+const byTier = (a: Page, c: Page) => {
+  const [x, y] = [tierOf(a), tierOf(c)];
+  if (!x || !y) return Number(!x) - Number(!y);
+  return x.rank - y.rank || x.name.localeCompare(y.name);
+};
 const near = ["manuscript", "world", "general", "linked"];
 export const onShelf = (b: Book, shelf: Shelf, level?: Level | "linked") =>
   b.library
@@ -278,6 +286,7 @@ export const onShelf = (b: Book, shelf: Shelf, level?: Level | "linked") =>
       (a, c) =>
         near.indexOf(levelOf(a)) - near.indexOf(levelOf(c)) ||
         (shelf === "World" ? a.kind.localeCompare(c.kind) : 0) ||
+        (shelf === "Cast" ? byTier(a, c) : 0) ||
         a.title.localeCompare(c.title),
     );
 // Cast belongs to the manuscript and the rest to its world, unless someone

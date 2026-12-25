@@ -118,7 +118,8 @@ pub fn entries(library: &[Page], a: &Value) -> Value {
         .filter(|p| p.matches(query))
         .map(|p| {
             if a["brief"] == true {
-                json!({"id":p.id,"version":p.version,"kind":p.kind,"title":p.title,"synopsis":p.synopsis,"scopes":p.scopes})
+                json!({"id":p.id,"version":p.version,"kind":p.kind,"title":p.title,"synopsis":p.synopsis,"scopes":p.scopes,
+                    "importance":p.profile.as_ref().map(|x| &x.importance).filter(|x| !x.is_empty())})
             } else {
                 json!(p)
             }

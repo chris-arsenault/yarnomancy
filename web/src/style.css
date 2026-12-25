@@ -3612,7 +3612,7 @@ audio {
   width: auto;
   min-height: 0;
 }
-.kind-form.folder-type .quiet {
+.kind-form .quiet {
   justify-self: start;
   background: none;
   color: var(--mute);

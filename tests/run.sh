@@ -19,6 +19,9 @@ ROLLBACK;
 BEGIN;
 $(cat db/migrations/00[1-9]_*.sql tests/folders.sql)
 ROLLBACK;
+BEGIN;
+$(cat db/migrations/00[1-9]_*.sql db/migrations/01[01]_*.sql tests/importance.sql)
+ROLLBACK;
 SQL
 export PG_TEST_PORT=$(docker port "$db" 5432 | cut -d: -f2)
 docker exec "$db" createdb -h 127.0.0.1 -U postgres browser
