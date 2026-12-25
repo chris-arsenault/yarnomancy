@@ -4,7 +4,10 @@ import {
   ArrowUp,
   BookOpen,
   Calendar,
+  ChevronDown,
+  ChevronRight,
   CircleHelp,
+  Clock,
   CornerDownRight,
   Ellipsis,
   EyeOff,
@@ -14,6 +17,7 @@ import {
   Plus,
   Spline,
   StickyNote,
+  Tag,
   Text as Lines,
   Trash2,
   Waypoints,
@@ -22,11 +26,13 @@ import {
   beatsOf,
   block,
   consequences,
+  GUIDE,
   neighbours,
   page,
   storyKinds as tale,
   type Block,
   type Book,
+  type Chronology,
   type Page,
 } from "./model";
 import { rehome } from "./merge";
@@ -39,6 +45,7 @@ import {
   shortName,
   jump,
   live,
+  openEntry,
   people,
   pickScene,
   threadScenes,
@@ -94,6 +101,8 @@ function Lanes() {
     ),
   );
   const [open, setOpen] = useState<string[]>([]);
+  const [folded, setFolded] = useState<string[]>([]);
+  const [mode, setMode] = useState<"reading" | "chronology">("reading");
   const seat = (p: Page) =>
     p.kind === "Event" ? Infinity : seats.indexOf(p.id) + 1 || seats.length + 1;
   const plans = planned(book).sort((a, b) =>
@@ -103,6 +112,27 @@ function Lanes() {
   const all = plans.flatMap((p) => p.parts.map((b) => ({ p, b })));
   const at = all.find((x) => x.b.id === u.beat) || all[0];
   const tone = (p: Page) => tones[plans.indexOf(p) % tones.length];
+  const eras = book.library
+    .filter((x) => !x.removed && x.kind === "Era")
+    .sort(
+      (a, b) =>
+        (a.time?.order ?? Number.MAX_SAFE_INTEGER) -
+          (b.time?.order ?? Number.MAX_SAFE_INTEGER) ||
+        a.title.localeCompare(b.title),
+    );
+  const eraRank = new Map(eras.map((er, idx) => [er.id, idx]));
+  const effectiveTime = (b: Block): Chronology | undefined => {
+    if (b.time && (b.time.era || b.time.order !== undefined)) return b.time;
+    const i = b.destination ? (col.get(b.destination) ?? -1) : -1;
+    const cardTime = i >= 0 ? story[i]?.card.time : undefined;
+    return cardTime && (cardTime.era || cardTime.order !== undefined)
+      ? cardTime
+      : undefined;
+  };
+  const hasChronology =
+    eras.length > 0 ||
+    all.some((x) => !!effectiveTime(x.b)) ||
+    story.some((s) => !!(s.card.time?.era || s.card.time?.order !== undefined));
   const create = (at: Element, kind: string) =>
     pop(
       at,
@@ -203,19 +233,348 @@ function Lanes() {
     carried = undefined;
     store.part(p.id, b, { destination, passages: [] }, "Moved a beat");
   };
-  // With stages, columns are headed by folder and each goes by its stage.
+  // With folders (typed or plain), columns are headed by their folder and can collapse.
   const staged = story.some((s) => s.place.stage);
+  const hasFolders = story.some((s) => !!s.place.parent);
   const folder = (id: string) =>
     book.pages.find((p) => p.id === book.order.find((o) => o.id === id)?.page);
-  // Cards where no beat happens fold into one narrow strip until it is opened.
-  const strips = runs(
-    story.map((s, i) => ({ ...s, i })),
-    (s) => used.has(s.i),
-  ).map((list) => {
-    const quiet = !!used.size && !used.has(list[0].i);
-    const wide = !quiet || list.some((s) => open.includes(s.place.id));
-    return { list, quiet, wide, id: list[0].place.id };
-  });
+  const toggleFolder = (id: string) =>
+    setFolded((was) =>
+      was.includes(id) ? was.filter((x) => x !== id) : [...was, id],
+    );
+  const pickSubject = (el: Element, p: Page) =>
+    pop(
+      el,
+      "Subject",
+      <Pick
+        label="What this thread, arc or event is about"
+        items={book.library.filter((x) => !x.removed && x.kind !== GUIDE)}
+        text={(x) => x.title}
+        row={(x) => ({
+          mark: <Icon kind={x.kind} />,
+          note: x.kind,
+          on: x.id === p.subject,
+        })}
+        choose={(x) =>
+          store.patch(
+            p.id,
+            (y) => ({ ...y, subject: x.id }),
+            "Linked subject to " + p.title,
+          )
+        }
+        extra={() =>
+          p.subject && (
+            <Item
+              icon={Link2Off}
+              run={() =>
+                store.patch(
+                  p.id,
+                  (y) => ({ ...y, subject: "" }),
+                  "Cleared subject",
+                )
+              }
+            >
+              No subject
+            </Item>
+          )
+        }
+      />,
+    );
+
+  // Chronology view groups beats into era + time slots instead of storyboard order.
+  const chronoSlots = (() => {
+    if (mode !== "chronology") return [];
+    type Slot = {
+      key: string;
+      era: string;
+      eraTitle: string;
+      eraOrder: number;
+      order: number;
+      label: string;
+      placeId?: string;
+    };
+    const byKey = new Map<string, Slot>();
+    for (const s of story) {
+      const t = s.card.time;
+      if (!t || (!t.era && t.order === undefined)) continue;
+      const er = t.era || "";
+      const ord = t.order ?? Number.MAX_SAFE_INTEGER;
+      const key = `${er}|${ord}|card:${s.place.id}`;
+      byKey.set(key, {
+        key,
+        era: er,
+        eraTitle: eras.find((e) => e.id === er)?.title || "Timeline",
+        eraOrder: er ? (eraRank.get(er) ?? 9999) : 9998,
+        order: ord,
+        label:
+          (t.order !== undefined
+            ? `${t.order}${t.end !== undefined && t.end !== t.order ? `–${t.end}` : ""} · `
+            : "") + shortName(s.card, book),
+        placeId: s.place.id,
+      });
+    }
+    for (const { b } of all) {
+      const t = effectiveTime(b);
+      if (!t) continue;
+      const er = t.era || "";
+      const ord = t.order ?? Number.MAX_SAFE_INTEGER;
+      const cardSlot =
+        b.destination &&
+        [...byKey.values()].find(
+          (slot) =>
+            slot.placeId === b.destination &&
+            slot.era === er &&
+            slot.order === ord,
+        );
+      if (cardSlot) continue;
+      const key = `${er}|${ord}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key,
+          era: er,
+          eraTitle: eras.find((e) => e.id === er)?.title || "Timeline",
+          eraOrder: er ? (eraRank.get(er) ?? 9999) : 9998,
+          order: ord,
+          label:
+            t.order !== undefined
+              ? `${t.order}${t.end !== undefined && t.end !== t.order ? `–${t.end}` : ""}`
+              : eras.find((e) => e.id === er)?.title || "Dated",
+        });
+      }
+    }
+    return [...byKey.values()].sort(
+      (a, b) =>
+        a.eraOrder - b.eraOrder ||
+        a.order - b.order ||
+        a.label.localeCompare(b.label),
+    );
+  })();
+  const chronoKeyOf = (b: Block) => {
+    const t = effectiveTime(b);
+    if (!t) return "";
+    const er = t.era || "";
+    const ord = t.order ?? Number.MAX_SAFE_INTEGER;
+    const cardMatch =
+      b.destination &&
+      chronoSlots.find(
+        (s) => s.placeId === b.destination && s.era === er && s.order === ord,
+      );
+    if (cardMatch) return cardMatch.key;
+    const exact = chronoSlots.find((s) => s.key === `${er}|${ord}`);
+    return exact?.key || "";
+  };
+
+  if (mode === "chronology") {
+    const undated = all.some((x) => !chronoKeyOf(x.b));
+    const eraHeads = chronoSlots.map((s) => s.eraTitle);
+    const cols = chronoSlots.map(() => "minmax(96px, 1fr)");
+    return (
+      <div className="th">
+        <div
+          className="tg"
+          style={{
+            gridTemplateColumns: `240px ${cols.join(" ")} ${undated ? "104px" : "40px"}`,
+          }}
+        >
+          <ThreadLines book={book} plans={plans} tone={tone} beat={at?.b.id} />
+          {chronoSlots.length > 0 && (
+            <>
+              <div className="corner" />
+              {runs(eraHeads, (x) => x).map((run, i) => (
+                <div
+                  key={i}
+                  className="over"
+                  style={{ gridColumn: "span " + run.length }}
+                >
+                  <span>{run[0]}</span>
+                </div>
+              ))}
+              <div />
+            </>
+          )}
+          <div className="corner th-head">
+            {!readOnly && (
+              <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
+                <Plus aria-hidden />
+                Thread
+              </button>
+            )}
+            <button
+              className="quiet mode-btn on"
+              data-tip="Switch back to storyboard reading order"
+              onClick={() => setMode("reading")}
+            >
+              <Clock aria-hidden />
+              Chronology
+            </button>
+          </div>
+          {chronoSlots.map((slot) => (
+            <button
+              key={slot.key}
+              className="col"
+              data-tip={slot.eraTitle + " · " + slot.label}
+              onClick={() => slot.placeId && jump(slot.placeId)}
+            >
+              <span>{slot.label}</span>
+            </button>
+          ))}
+          <div className="col still" data-tip="Beats without structured time">
+            <Clock aria-hidden />
+            {undated && "Undated"}
+          </div>
+          {plans.map((p) => {
+            const lane = beatsOf(book, p);
+            const subj = p.subject
+              ? book.library.find((x) => x.id === p.subject)
+              : undefined;
+            const undatedBeats = p.parts.filter((b) => !chronoKeyOf(b));
+            return (
+              <Fragment key={p.id}>
+                <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
+                  <Plain
+                    single
+                    value={p.title}
+                    label={what[p.kind] + " name"}
+                    readOnly={readOnly}
+                    change={(title) =>
+                      store.patch(
+                        p.id,
+                        (x) => ({ ...x, title }),
+                        "Renamed a thread",
+                        p.id + "t",
+                      )
+                    }
+                  />
+                  {subj && (
+                    <button
+                      className="quiet th-sub"
+                      onClick={() => openEntry(subj.id)}
+                    >
+                      <Icon kind={subj.kind} />
+                      {subj.title}
+                    </button>
+                  )}
+                  <Plain
+                    className="soft"
+                    value={p.synopsis}
+                    label="The question it asks"
+                    placeholder={
+                      p.kind === "Event"
+                        ? "What happened"
+                        : "What does the audience want to know?"
+                    }
+                    readOnly={readOnly}
+                    change={(synopsis) =>
+                      store.patch(
+                        p.id,
+                        (x) => ({ ...x, synopsis }),
+                        "Typing in " + p.title,
+                        p.id + "s",
+                      )
+                    }
+                  />
+                </div>
+                {chronoSlots.map((slot) => {
+                  const beats = p.parts.filter(
+                    (b) => chronoKeyOf(b) === slot.key,
+                  );
+                  const joined = lane.filter(
+                    (x) => x.p !== p && chronoKeyOf(x.b) === slot.key,
+                  );
+                  return (
+                    <div
+                      key={slot.key}
+                      className={
+                        "cl" + (beats.length || joined.length ? "" : " none")
+                      }
+                      style={{ color: tone(p) }}
+                    >
+                      {beats.map((b) => dot(p, b))}
+                      {joined.map((x) => (
+                        <button
+                          key={x.b.id}
+                          className="bt join"
+                          data-tip={label(x.b)}
+                          onClick={() => show(x.b)}
+                        >
+                          <span className="with">with {x.p.title}</span>
+                          <span className="said">{label(x.b)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })}
+                <div
+                  className={"cl last" + (undatedBeats.length ? "" : " none")}
+                >
+                  {undatedBeats.map((b) => dot(p, b))}
+                </div>
+              </Fragment>
+            );
+          })}
+        </div>
+        <div className="det" ref={detail}>
+          {at && (
+            <Beat
+              key={at.b.id}
+              p={at.p}
+              b={at.b}
+              tone={tone(at.p)}
+              readOnly={readOnly}
+              position={position}
+            />
+          )}
+          {at && (
+            <div className="inline">
+              {findings
+                .filter(
+                  (f) =>
+                    f.page === at.p.id &&
+                    (!f.part || f.part === at.b.id) &&
+                    (live(f) || f.id === u.comment),
+                )
+                .map((f) => (
+                  <Thread key={f.id} f={f} on={f.id === u.comment} />
+                ))}
+              {u.draft?.page === at.p.id && <Compose p={at.p} />}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Build visible reading-order columns, collapsing folded top-level folders into one column.
+  type Group =
+    | {
+        kind: "folder";
+        folderId: string;
+        items: ((typeof story)[number] & { i: number })[];
+      }
+    | {
+        kind: "strip";
+        id: string;
+        quiet: boolean;
+        wide: boolean;
+        list: ((typeof story)[number] & { i: number })[];
+      };
+  const indexed = story.map((s, i) => ({ ...s, i }));
+  const groups: Group[] = [];
+  for (const run of runs(indexed, (s) => {
+    const f = s.place.parent;
+    return f && folded.includes(f) ? "fold:" + f : "open";
+  })) {
+    const f = run[0].place.parent;
+    if (f && folded.includes(f)) {
+      groups.push({ kind: "folder", folderId: f, items: run });
+    } else {
+      for (const list of runs(run, (s) => used.has(s.i))) {
+        const quiet = !!used.size && !used.has(list[0].i);
+        const wide = !quiet || list.some((s) => open.includes(s.place.id));
+        groups.push({ kind: "strip", id: list[0].place.id, quiet, wide, list });
+      }
+    }
+  }
   const about = (list: typeof story) => {
     const names = runs(list, (s) => s.place.parent).map((run) => {
       const title = staged && folder(run[0].place.parent)?.title;
@@ -231,7 +590,7 @@ function Lanes() {
       ...(more > 0 ? [`and ${more} more`] : []),
     ].join("\n");
   };
-  const toggle = ({ list, wide }: (typeof strips)[number]) => {
+  const toggle = (list: typeof story, wide: boolean) => {
     const ids = list.map((s) => s.place.id);
     setOpen((was) =>
       wide ? was.filter((id) => !ids.includes(id)) : [...was, ...ids],
@@ -245,26 +604,28 @@ function Lanes() {
         return here.filter((x) => x.p === p || x.b.event === p.id).length;
       }),
     );
-  // Cells flow around the strips, which run the whole height in a set column.
-  const width = (x: (typeof strips)[number]) =>
-    +x.quiet + (x.wide ? x.list.length : 0);
-  const column = (n: number) =>
-    strips.slice(0, n).reduce((sum, x) => sum + width(x), 2);
+  const groupWidth = (g: Group) =>
+    g.kind === "folder" ? 1 : +g.quiet + (g.wide ? g.list.length : 0);
+  const groupColumn = (n: number) =>
+    groups.slice(0, n).reduce((sum, x) => sum + groupWidth(x), 2);
   const hiding = all.some((x) => position(x.b) < 0);
-  const columns = strips.flatMap(({ list, quiet, wide }) => [
-    ...(quiet ? ["24px"] : []),
-    ...(wide
-      ? list.map((s) => {
-          const n = crowd(s.place.id);
-          return `minmax(${n * 72}px, ${n}fr)`;
-        })
-      : []),
-  ]);
-  // What each column sits under. A strip that spans folders belongs to none.
-  const heads = strips.flatMap(({ list, quiet, wide }) => {
-    const parents = list.map((s) => s.place.parent);
+  const columns = groups.flatMap((g) => {
+    if (g.kind === "folder") return ["minmax(108px, auto)"];
+    return [
+      ...(g.quiet ? ["24px"] : []),
+      ...(g.wide
+        ? g.list.map((s) => {
+            const n = crowd(s.place.id);
+            return `minmax(${n * 72}px, ${n}fr)`;
+          })
+        : []),
+    ];
+  });
+  const heads = groups.flatMap((g) => {
+    if (g.kind === "folder") return [g.folderId];
+    const parents = g.list.map((s) => s.place.parent);
     const one = parents.every((x) => x === parents[0]) ? parents[0] : "";
-    return [...(quiet ? [one] : []), ...(wide ? parents : [])];
+    return [...(g.quiet ? [one] : []), ...(g.wide ? parents : [])];
   });
   return (
     <div className="th">
@@ -275,66 +636,113 @@ function Lanes() {
         }}
       >
         <ThreadLines book={book} plans={plans} tone={tone} beat={at?.b.id} />
-        {staged && (
+        {hasFolders && (
           <>
             <div className="corner" />
-            {runs(heads, (id) => id).map((run, i) => (
-              <div
-                key={i}
-                className="over"
-                style={{ gridColumn: "span " + run.length }}
-              >
-                <span>{folder(run[0])?.title}</span>
-              </div>
-            ))}
+            {runs(heads, (id) => id).map((run, i) => {
+              const fid = run[0];
+              const isFolded = !!fid && folded.includes(fid);
+              return (
+                <div
+                  key={i}
+                  className={"over" + (isFolded ? " folded" : "")}
+                  style={{ gridColumn: "span " + run.length }}
+                >
+                  {fid ? (
+                    <button
+                      className="over-btn"
+                      aria-expanded={!isFolded}
+                      data-tip={
+                        isFolded
+                          ? "Expand " + folder(fid)?.title
+                          : "Collapse " + folder(fid)?.title
+                      }
+                      onClick={() => toggleFolder(fid)}
+                    >
+                      {isFolded ? (
+                        <ChevronRight aria-hidden />
+                      ) : (
+                        <ChevronDown aria-hidden />
+                      )}
+                      <span>{folder(fid)?.title}</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+              );
+            })}
             <div />
           </>
         )}
-        <div className="corner">
+        <div className="corner th-head">
           {!readOnly && (
             <button className="quiet" onClick={(e) => fresh(e.currentTarget)}>
               <Plus aria-hidden />
               Thread
             </button>
           )}
+          {hasChronology && (
+            <button
+              className="quiet mode-btn"
+              data-tip="Order beats by in-world era and time"
+              onClick={() => setMode("chronology")}
+            >
+              <Clock aria-hidden />
+              Chronology
+            </button>
+          )}
         </div>
-        {strips.map((strip, n) => (
-          <Fragment key={strip.id}>
-            {strip.quiet && (
-              <button
-                className="fold"
-                style={{
-                  gridColumn: column(n),
-                  gridRow: `${staged ? 2 : 1} / span ${plans.length + 1}`,
-                }}
-                aria-expanded={strip.wide}
-                aria-label={
-                  (strip.wide ? "Fold " : "Show ") +
-                  (strip.list.length === 1
-                    ? "a page"
-                    : strip.list.length + " pages") +
-                  " with no beats"
-                }
-                data-tip={strip.wide ? "Fold these pages" : about(strip.list)}
-                onClick={() => toggle(strip)}
-                onDragEnter={() => !strip.wide && carried && toggle(strip)}
-              >
-                <span aria-hidden>{strip.wide ? "<|>" : ">|<"}</span>
-              </button>
-            )}
-            {strip.wide &&
-              strip.list.map(({ place: o, card }) => (
+        {groups.map((g, n) =>
+          g.kind === "folder" ? (
+            <button
+              key={"f-" + g.folderId}
+              className="col folded"
+              data-tip={`Expand ${folder(g.folderId)?.title} (${g.items.length} pages)`}
+              onClick={() => toggleFolder(g.folderId)}
+            >
+              <span>{g.items.length} pages</span>
+            </button>
+          ) : (
+            <Fragment key={g.id}>
+              {g.quiet && (
                 <button
-                  key={o.id}
-                  className="col"
-                  data-tip={nameOf(card)}
-                  onClick={() => jump(o.id)}
+                  className="fold"
+                  style={{
+                    gridColumn: groupColumn(n),
+                    gridRow: `${hasFolders ? 2 : 1} / span ${plans.length + 1}`,
+                  }}
+                  aria-expanded={g.wide}
+                  aria-label={
+                    (g.wide ? "Fold " : "Show ") +
+                    (g.list.length === 1
+                      ? "a page"
+                      : g.list.length + " pages") +
+                    " with no beats"
+                  }
+                  data-tip={g.wide ? "Fold these pages" : about(g.list)}
+                  onClick={() => toggle(g.list, g.wide)}
+                  onDragEnter={() =>
+                    !g.wide && carried && toggle(g.list, g.wide)
+                  }
                 >
-                  <span>{staged ? shortName(card, book) : nameOf(card)}</span>
+                  <span aria-hidden>{g.wide ? "<|>" : ">|<"}</span>
                 </button>
-              ))}
-          </Fragment>
-        ))}
+              )}
+              {g.wide &&
+                g.list.map(({ place: o, card }) => (
+                  <button
+                    key={o.id}
+                    className="col"
+                    data-tip={nameOf(card)}
+                    onClick={() => jump(o.id)}
+                  >
+                    <span>{staged ? shortName(card, book) : nameOf(card)}</span>
+                  </button>
+                ))}
+            </Fragment>
+          ),
+        )}
         <div className="col still" data-tip="Beats the audience never sees">
           <EyeOff aria-hidden />
           {hiding && "Not shown"}
@@ -349,6 +757,9 @@ function Lanes() {
             p.kind === "Event"
               ? all.filter((x) => x.b.event === p.id && x.p !== p)
               : [];
+          const subj = p.subject
+            ? book.library.find((x) => x.id === p.subject)
+            : undefined;
           return (
             <Fragment key={p.id}>
               <div className="nm" data-row={p.id} style={{ color: tone(p) }}>
@@ -366,6 +777,15 @@ function Lanes() {
                     )
                   }
                 />
+                {subj && (
+                  <button
+                    className="quiet th-sub"
+                    onClick={() => openEntry(subj.id)}
+                  >
+                    <Icon kind={subj.kind} />
+                    {subj.title}
+                  </button>
+                )}
                 <Plain
                   className="soft"
                   value={p.synopsis}
@@ -397,6 +817,9 @@ function Lanes() {
                         <>
                           <Item icon={Plus} run={() => addBeat(p, "")}>
                             Add a beat nobody sees yet
+                          </Item>
+                          <Item icon={Tag} run={() => pickSubject(el, p)}>
+                            {subj ? `Subject: ${subj.title}` : "Set subject…"}
                           </Item>
                           <Item
                             icon={MessageSquare}
@@ -449,67 +872,114 @@ function Lanes() {
                   />
                 )}
               </div>
-              {story.map(({ place: o, card }, i) => {
-                const strip = strips.find((x) => x.list.some((s) => s.i === i));
-                if (!strip?.wide) return null;
-                const joined = lane.filter(
-                  (x) => x.p !== p && position(x.b) === i,
-                );
-                const beats = p.parts.filter((b) => position(b) === i);
-                const echo = shows.filter((x) => position(x.b) === i);
-                return (
-                  <div
-                    key={o.id}
-                    className={
-                      "cl" +
-                      (i >= from && i <= to ? " run" : "") +
-                      (beats.length || echo.length || joined.length
-                        ? ""
-                        : " none")
-                    }
-                    style={{ color: tone(p) }}
-                    onDragOver={(e) =>
-                      carried?.p === p.id && e.preventDefault()
-                    }
-                    onDrop={() => place(p, o.id)}
-                  >
-                    {beats.map((b) => dot(p, b))}
-                    {echo.map((x) => (
-                      <button
-                        key={x.b.id}
-                        className="bt echo"
-                        data-scene={nameOf(card)}
-                        data-tip={x.p.title + ": " + label(x.b)}
-                        onClick={() => show(x.b)}
-                      >
-                        <span>{x.p.title}</span>
-                      </button>
-                    ))}
-                    {joined.map((x) => (
-                      <button
-                        key={x.b.id}
-                        className="bt join"
-                        data-scene={nameOf(card)}
-                        data-tip={label(x.b)}
-                        aria-label={`${label(x.b)}, shared with ${x.p.title}`}
-                        onClick={() => show(x.b)}
-                      >
-                        <span className="with">with {x.p.title}</span>
-                        <span className="said">{label(x.b)}</span>
-                      </button>
-                    ))}
-                    {!beats.length && !joined.length && !readOnly && (
-                      <button
-                        className="put"
-                        aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
-                        data-tip={"Add a beat in " + nameOf(card)}
-                        onClick={() => addBeat(p, o.id)}
-                      >
-                        <Plus aria-hidden />
-                      </button>
-                    )}
-                  </div>
-                );
+              {groups.flatMap((g) => {
+                if (g.kind === "folder") {
+                  const idxs = new Set(g.items.map((x) => x.i));
+                  const beats = p.parts.filter((b) => idxs.has(position(b)));
+                  const joined = lane.filter(
+                    (x) => x.p !== p && idxs.has(position(x.b)),
+                  );
+                  const echo = shows.filter((x) => idxs.has(position(x.b)));
+                  const minI = g.items[0].i,
+                    maxI = g.items.at(-1)!.i;
+                  return [
+                    <div
+                      key={"f-" + g.folderId}
+                      className={
+                        "cl folded" +
+                        (maxI >= from && minI <= to ? " run" : "") +
+                        (beats.length || echo.length || joined.length
+                          ? ""
+                          : " none")
+                      }
+                      style={{ color: tone(p) }}
+                    >
+                      {beats.map((b) => dot(p, b))}
+                      {echo.map((x) => (
+                        <button
+                          key={x.b.id}
+                          className="bt echo"
+                          data-tip={x.p.title + ": " + label(x.b)}
+                          onClick={() => show(x.b)}
+                        >
+                          <span>{x.p.title}</span>
+                        </button>
+                      ))}
+                      {joined.map((x) => (
+                        <button
+                          key={x.b.id}
+                          className="bt join"
+                          data-tip={label(x.b)}
+                          onClick={() => show(x.b)}
+                        >
+                          <span className="with">with {x.p.title}</span>
+                          <span className="said">{label(x.b)}</span>
+                        </button>
+                      ))}
+                    </div>,
+                  ];
+                }
+                if (!g.wide) return [];
+                return g.list.map(({ place: o, card, i }) => {
+                  const joined = lane.filter(
+                    (x) => x.p !== p && position(x.b) === i,
+                  );
+                  const beats = p.parts.filter((b) => position(b) === i);
+                  const echo = shows.filter((x) => position(x.b) === i);
+                  return (
+                    <div
+                      key={o.id}
+                      className={
+                        "cl" +
+                        (i >= from && i <= to ? " run" : "") +
+                        (beats.length || echo.length || joined.length
+                          ? ""
+                          : " none")
+                      }
+                      style={{ color: tone(p) }}
+                      onDragOver={(e) =>
+                        carried?.p === p.id && e.preventDefault()
+                      }
+                      onDrop={() => place(p, o.id)}
+                    >
+                      {beats.map((b) => dot(p, b))}
+                      {echo.map((x) => (
+                        <button
+                          key={x.b.id}
+                          className="bt echo"
+                          data-scene={nameOf(card)}
+                          data-tip={x.p.title + ": " + label(x.b)}
+                          onClick={() => show(x.b)}
+                        >
+                          <span>{x.p.title}</span>
+                        </button>
+                      ))}
+                      {joined.map((x) => (
+                        <button
+                          key={x.b.id}
+                          className="bt join"
+                          data-scene={nameOf(card)}
+                          data-tip={label(x.b)}
+                          aria-label={`${label(x.b)}, shared with ${x.p.title}`}
+                          onClick={() => show(x.b)}
+                        >
+                          <span className="with">with {x.p.title}</span>
+                          <span className="said">{label(x.b)}</span>
+                        </button>
+                      ))}
+                      {!beats.length && !joined.length && !readOnly && (
+                        <button
+                          className="put"
+                          aria-label={`Add a beat to ${p.title} in ${nameOf(card)}`}
+                          data-tip={"Add a beat in " + nameOf(card)}
+                          onClick={() => addBeat(p, o.id)}
+                        >
+                          <Plus aria-hidden />
+                        </button>
+                      )}
+                    </div>
+                  );
+                });
               })}
               <div
                 className={"cl last" + (hidden.length ? "" : " none")}
@@ -640,6 +1110,76 @@ function BeatQuestion({ p, part }: { p: string; part: string }) {
           </label>
         </>
       )}
+    </div>
+  );
+}
+function BeatTime({ p, part }: { p: string; part: string }) {
+  const { book } = useStudio().state!;
+  const b = store.page(p)?.parts.find((x) => x.id === part);
+  if (!b) return null;
+  const eras = book.library
+    .filter((x) => !x.removed && x.kind === "Era")
+    .sort((a, z) => (a.time?.order ?? 0) - (z.time?.order ?? 0));
+  const cur = b.time || {};
+  const set = (next: Chronology) => {
+    const clean: Chronology = {};
+    if (next.era) clean.era = next.era;
+    if (next.order !== undefined) clean.order = next.order;
+    if (next.end !== undefined) clean.end = next.end;
+    store.part(
+      p,
+      part,
+      { time: Object.keys(clean).length ? clean : null },
+      "Changed beat chronology",
+      part + "time",
+    );
+  };
+  return (
+    <div className="card beat-question">
+      {eras.length > 0 && (
+        <label>
+          Era
+          <select
+            value={cur.era || ""}
+            onChange={(e) => set({ ...cur, era: e.target.value })}
+          >
+            <option value="">None</option>
+            {eras.map((er) => (
+              <option key={er.id} value={er.id}>
+                {er.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Time (year / tick)
+        <input
+          type="number"
+          value={cur.order ?? ""}
+          placeholder="0"
+          onChange={(e) =>
+            set({
+              ...cur,
+              order: e.target.value === "" ? undefined : Number(e.target.value),
+            })
+          }
+        />
+      </label>
+      <label>
+        End (optional)
+        <input
+          type="number"
+          value={cur.end ?? ""}
+          placeholder="Optional"
+          onChange={(e) =>
+            set({
+              ...cur,
+              end: e.target.value === "" ? undefined : Number(e.target.value),
+            })
+          }
+        />
+      </label>
     </div>
   );
 }
@@ -933,6 +1473,31 @@ function Beat({
               {b.role
                 ? roles[b.role] + ": " + (b.question || "…")
                 : "Question…"}
+            </button>
+          )}
+          {(b.time || !readOnly) && (
+            <button
+              className="quiet"
+              disabled={readOnly}
+              onClick={(e) =>
+                pop(
+                  e.currentTarget,
+                  "Chronology",
+                  <BeatTime p={p.id} part={b.id} />,
+                )
+              }
+            >
+              <Clock aria-hidden />
+              {b.time?.era || b.time?.order !== undefined
+                ? [
+                    book.library.find((x) => x.id === b.time?.era)?.title,
+                    b.time?.order !== undefined
+                      ? `${b.time.order}${b.time.end !== undefined && b.time.end !== b.time.order ? `–${b.time.end}` : ""}`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "Time…"}
             </button>
           )}
           {!readOnly && (

@@ -79,6 +79,7 @@ type Ui = {
   reveals: string[];
   // An empty field that was asked for, such as a caption. Others stay out of sight.
   filling: string;
+  longForm: boolean;
   back: View;
 };
 export const useUi = create<Ui>()(() => ({
@@ -97,6 +98,7 @@ export const useUi = create<Ui>()(() => ({
   drawer: false,
   reveals: [],
   filling: "",
+  longForm: false,
   back: "Storyboard",
 }));
 export const getUi = useUi.getState;

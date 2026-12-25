@@ -203,6 +203,35 @@ impl Binding {
         Ok(())
     }
 }
+/// Structured in-world time for ordering eras, cards and beats chronologically.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Chronology {
+    /// Library entry ID for the era or period (for example an Era entry).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub era: String,
+    /// Numeric position within the era or timeline, for sorting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i64>,
+    /// Optional end position when this spans a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<i64>,
+}
+impl Chronology {
+    pub fn is_empty(&self) -> bool {
+        self.era.is_empty() && self.order.is_none() && self.end.is_none()
+    }
+    fn validate(&self, at: &str) -> Result<()> {
+        if let (Some(start), Some(end)) = (self.order, self.end) {
+            ensure!(
+                end >= start,
+                "{at} has an end time ({end}) before its start ({start})"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Part {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -262,6 +291,9 @@ pub enum Content {
         crop: Vec<i32>,
         #[serde(default)]
         caption: String,
+        /// Semantic presentation intent: inline, plate or opener.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        treatment: String,
     },
     Option {
         #[serde(default)]
@@ -298,6 +330,9 @@ pub enum Content {
         /// The IDs of the earlier beats that led to this one, in any plan.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         because: Vec<String>,
+        /// Optional structured chronology for ordering beats independently of reading order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<Chronology>,
     },
     Screen {},
     Success {},
@@ -313,6 +348,21 @@ pub enum Content {
     Outcome {},
     Transition {},
     Note {},
+    /// A reader-visible footnote, marginalia or in-world annotation.
+    Annotation {
+        /// Passage ID on the same page this note attaches to, or empty for the whole page.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        passage: String,
+        /// Quoted words in the target passage, checked when the passage is edited.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        anchor: String,
+        /// Semantic category, such as commentary, skepticism, correction or tangent.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        category: String,
+        /// Reader display hint: inline, margin or popout.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        display: String,
+    },
     /// A mechanical requirement, rule, clock or constraint for play. Author-only.
     Requirement {},
     /// A counted unit, enemy, boss, hazard or other gameplay element. Author-only.
@@ -330,7 +380,7 @@ pub enum Content {
 }
 impl Part {
     /// Whether the audience can read these words here.
-    fn says(&self, words: &str) -> bool {
+    pub fn says(&self, words: &str) -> bool {
         let plain = |x: &str| {
             x.split_whitespace()
                 .collect::<Vec<_>>()
@@ -371,6 +421,7 @@ impl Part {
             Content::Outcome { .. } => "outcome",
             Content::Transition { .. } => "transition",
             Content::Note { .. } => "note",
+            Content::Annotation { .. } => "annotation",
             Content::Requirement { .. } => "requirement",
             Content::Unit { .. } => "unit",
         }
@@ -465,6 +516,42 @@ impl Part {
         match &self.content {
             Content::Image { alt, .. } => alt,
             _ => "",
+        }
+    }
+    pub fn treatment(&self) -> &str {
+        match &self.content {
+            Content::Image { treatment, .. } => treatment,
+            _ => "",
+        }
+    }
+    pub fn passage(&self) -> &str {
+        match &self.content {
+            Content::Annotation { passage, .. } => passage,
+            _ => "",
+        }
+    }
+    pub fn anchor(&self) -> &str {
+        match &self.content {
+            Content::Annotation { anchor, .. } => anchor,
+            _ => "",
+        }
+    }
+    pub fn category(&self) -> &str {
+        match &self.content {
+            Content::Annotation { category, .. } => category,
+            _ => "",
+        }
+    }
+    pub fn display(&self) -> &str {
+        match &self.content {
+            Content::Annotation { display, .. } => display,
+            _ => "",
+        }
+    }
+    pub fn time(&self) -> Option<&Chronology> {
+        match &self.content {
+            Content::Beat { time, .. } => time.as_ref().filter(|t| !t.is_empty()),
+            _ => None,
         }
     }
     pub fn art(&self) -> &str {
@@ -590,6 +677,8 @@ pub struct Page {
     pub removed: bool,
     pub profile: Option<Profile>,
     pub purpose: Option<Purpose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Chronology>,
     pub scopes: Vec<String>,
     pub parts: Vec<Part>,
     pub links: Vec<Link>,
@@ -687,6 +776,7 @@ pub const FORMATS: &[Format] = &[
             "line",
             "action",
             "transition",
+            "annotation",
             "note",
             "instruction",
             "interface",
@@ -732,6 +822,7 @@ pub const FORMATS: &[Format] = &[
             "line",
             "transition",
             "outcome",
+            "annotation",
             "note",
         ],
     ),
@@ -782,7 +873,15 @@ pub const FORMATS: &[Format] = &[
     format(
         "Prose",
         "Formatted prose with illustrations",
-        &["paragraph", "heading", "line", "action", "image", "note"],
+        &[
+            "paragraph",
+            "heading",
+            "line",
+            "action",
+            "image",
+            "annotation",
+            "note",
+        ],
     ),
     format(
         "Tutorial",
@@ -804,12 +903,12 @@ pub const FORMATS: &[Format] = &[
     format(
         "Illustration",
         "Picture with an art brief and audience caption",
-        &["image", "heading", "paragraph", "note"],
+        &["image", "heading", "paragraph", "annotation", "note"],
     ),
     format(
         "Outline",
         "Section headings and planning text",
-        &["heading", "paragraph", "note"],
+        &["heading", "paragraph", "annotation", "note"],
     ),
     format(
         "Gameplay",
@@ -826,12 +925,28 @@ pub const FORMATS: &[Format] = &[
     format(
         "Dossier",
         "Character journal reveal, with subject set to a character ID",
-        &["heading", "paragraph", "image", "line", "action", "note"],
+        &[
+            "heading",
+            "paragraph",
+            "image",
+            "line",
+            "action",
+            "annotation",
+            "note",
+        ],
     ),
     format(
         "Lore",
         "World journal reveal, with subject set to a library ID",
-        &["heading", "paragraph", "image", "line", "action", "note"],
+        &[
+            "heading",
+            "paragraph",
+            "image",
+            "line",
+            "action",
+            "annotation",
+            "note",
+        ],
     ),
     format("Sequence", "Section containing nested placements", &[]),
 ];
@@ -1133,6 +1248,36 @@ impl Page {
                     "{at} needs a speaker, the ID of a character"
                 );
             }
+            if let Some(t) = p.time() {
+                t.validate(&at)?;
+            }
+            ensure!(
+                matches!(p.treatment(), "" | "inline" | "plate" | "opener"),
+                "{at} has treatment \"{}\". Use inline, plate or opener.",
+                p.treatment()
+            );
+            ensure!(
+                matches!(p.display(), "" | "inline" | "margin" | "popout"),
+                "{at} has display \"{}\". Use inline, margin or popout.",
+                p.display()
+            );
+        }
+        if let Some(t) = &self.time {
+            t.validate(self.label())?;
+        }
+        for (i, p) in self.parts.iter().enumerate() {
+            if !p.passage().is_empty() {
+                ensure!(
+                    p.passage() != p.id
+                        && self
+                            .parts
+                            .iter()
+                            .any(|x| x.id == p.passage() && x.kind() != "annotation"),
+                    "Passage {} (annotation) in {title} targets \"{}\", which is not another passage on this page",
+                    i + 1,
+                    p.passage()
+                );
+            }
         }
         Ok(())
     }
@@ -1149,9 +1294,17 @@ impl Page {
             &profile.voice,
             &profile.era,
         ];
+        text.extend(self.fields.values().map(String::as_str));
         text.extend(self.links.iter().map(|l| l.detail.as_str()));
         for p in &self.parts {
-            text.extend([p.body.as_str(), p.caption(), p.cue.as_str(), p.unit_role()]);
+            text.extend([
+                p.body.as_str(),
+                p.caption(),
+                p.cue.as_str(),
+                p.unit_role(),
+                p.anchor(),
+                p.category(),
+            ]);
         }
         let held = words(&text.join(" "));
         self.id == query.trim() || words(query).iter().all(|w| held.contains(w))
@@ -1164,6 +1317,7 @@ impl Page {
         let part = self.parts.iter().position(|p| {
             p.speaker() == id
                 || p.target() == id
+                || p.time().is_some_and(|t| t.era == id)
                 || p.clue().is_some_and(|c| c.2 == id)
                 || p.refs.iter().any(|r| r == id)
                 || p.balloons().iter().any(|l| l.speaker == id)
@@ -1175,6 +1329,9 @@ impl Page {
                 self.parts[i].kind(),
                 self.title
             ),
+            None if self.time.as_ref().is_some_and(|t| t.era == id) => {
+                format!("the era of {}", self.title)
+            }
             None => format!("the subject of {}", self.title),
         }
     }
@@ -1183,6 +1340,12 @@ impl Page {
             .iter()
             .map(|l| l.target.as_str())
             .chain((!self.subject.is_empty()).then_some(self.subject.as_str()))
+            .chain(
+                self.time
+                    .as_ref()
+                    .map(|t| t.era.as_str())
+                    .filter(|id| !id.is_empty()),
+            )
             .chain(self.parts.iter().flat_map(|p| {
                 p.refs
                     .iter()
@@ -1195,6 +1358,7 @@ impl Page {
                     )
                     .chain((!p.speaker().is_empty()).then_some(p.speaker()))
                     .chain((!p.target().is_empty()).then_some(p.target()))
+                    .chain(p.time().map(|t| t.era.as_str()).filter(|id| !id.is_empty()))
                     .chain(p.clue().map(|c| c.2).filter(|id| !id.is_empty()))
             }))
     }
@@ -1710,7 +1874,7 @@ impl Book {
             if !p.subject.is_empty() {
                 let is_person = lib[p.subject.as_str()].kind == "Character";
                 ensure!(
-                    !p.plan()
+                    p.kind != "Experience"
                         && match base {
                             "Dossier" => is_person,
                             "Lore" => !is_person,
@@ -2204,5 +2368,99 @@ mod tests {
             ..actor.clone()
         };
         assert!(script("@Twin: Wait.", &[actor, other]).is_err());
+    }
+    #[test]
+    fn annotations_and_chronology_validate_cleanly() {
+        let mut names = Names::default();
+        let mut p: Page = serde_json::from_value(serde_json::json!({
+            "id": "chronicle-one",
+            "kind": "Prose",
+            "title": "Chronicle One",
+            "time": {"era": "first-age", "order": 10, "end": 25},
+            "parts": [
+                {"id": "p1", "kind": "paragraph", "body": "The seven drafts sat beneath the ice."},
+                {"id": "n1", "kind": "annotation", "passage": "p1", "anchor": "seven drafts", "category": "skepticism", "display": "margin", "body": "Actually eleven."},
+                {"id": "img1", "kind": "image", "art": "", "caption": "Ice core", "treatment": "plate"}
+            ]
+        }))
+        .unwrap();
+        assert!(p.prepare(&mut names).is_ok());
+        assert!(p.references().any(|r| r == "first-age"));
+
+        // Invalid annotation target is rejected.
+        let mut bad_target: Page = serde_json::from_value(serde_json::json!({
+            "id": "bad",
+            "kind": "Prose",
+            "title": "Bad",
+            "parts": [{"id": "n1", "kind": "annotation", "passage": "missing", "body": "Oops"}]
+        }))
+        .unwrap();
+        assert!(bad_target.prepare(&mut names).is_err());
+
+        // Invalid display and treatment are rejected.
+        let mut bad_display: Page = serde_json::from_value(serde_json::json!({
+            "id": "bad2",
+            "kind": "Prose",
+            "title": "Bad2",
+            "parts": [{"id": "n1", "kind": "annotation", "display": "sidebar", "body": "Oops"}]
+        }))
+        .unwrap();
+        assert!(bad_display.prepare(&mut names).is_err());
+
+        let mut bad_treatment: Page = serde_json::from_value(serde_json::json!({
+            "id": "bad3",
+            "kind": "Prose",
+            "title": "Bad3",
+            "parts": [{"id": "i1", "kind": "image", "treatment": "poster"}]
+        }))
+        .unwrap();
+        assert!(bad_treatment.prepare(&mut names).is_err());
+
+        // Reversed chronology range is rejected.
+        let mut bad_time: Page = serde_json::from_value(serde_json::json!({
+            "id": "bad4",
+            "kind": "Prose",
+            "title": "Bad4",
+            "time": {"era": "first-age", "order": 30, "end": 10}
+        }))
+        .unwrap();
+        assert!(bad_time.prepare(&mut names).is_err());
+    }
+    #[test]
+    fn story_plans_can_hold_subjects_and_beat_chronology() {
+        let mut b = Book::default();
+        b.library.push(
+            serde_json::from_value(
+                serde_json::json!({"id":"accord","kind":"Faction","title":"Flipper Accord"}),
+            )
+            .unwrap(),
+        );
+        b.library.push(
+            serde_json::from_value(serde_json::json!({"id":"thaw","kind":"Era","title":"The Great Thaw","time":{"order":1}})).unwrap(),
+        );
+        b.pages.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "accord-thread",
+                "kind": "Thread",
+                "title": "The Accord",
+                "subject": "accord",
+                "parts": [{"id": "b1", "kind": "beat", "body": "Signed on pressed ice.", "time": {"era": "thaw", "order": 12}}]
+            }))
+            .unwrap(),
+        );
+        assert!(b.validate(&[]).is_ok());
+
+        // Experience plans still cannot take a subject.
+        b.pages.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "exp",
+                "kind": "Experience",
+                "title": "Play",
+                "subject": "accord",
+                "parts": []
+            }))
+            .unwrap(),
+        );
+        assert!(b.validate(&[]).is_err());
     }
 }

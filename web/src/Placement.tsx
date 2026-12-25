@@ -253,15 +253,15 @@ function journalMenu(at: Spot, p: Page) {
 export function pageExtras(at: Spot, p: Page, place: Place) {
   const custom = !!catalogNow().formats.find((f) => f.kind === p.kind)?.fields
     .length;
-  if (
-    !custom &&
-    ordered(place) &&
-    !["Generic", "Dossier", "Lore"].includes(layoutOf(p.kind))
-  )
-    return null;
+  const eras = store.book.library.filter((x) => !x.removed && x.kind === "Era");
+  const showExtras =
+    custom ||
+    !ordered(place) ||
+    ["Generic", "Dossier", "Lore"].includes(layoutOf(p.kind));
+  if (!showExtras && !eras.length && !p.time) return null;
   return (
     <>
-      {!p.subject && !isReveal(p) && (
+      {showExtras && !p.subject && !isReveal(p) && (
         <Item
           icon={NotebookText}
           tip="Reading this page adds it to a character or lore entry in the journal"
@@ -270,9 +270,28 @@ export function pageExtras(at: Spot, p: Page, place: Place) {
           Add to the journal…
         </Item>
       )}
-      <Item icon={AudioLines} run={() => chooseRecording(p)}>
-        {p.audio ? "Replace recording…" : "Attach recording…"}
-      </Item>
+      {showExtras && (
+        <Item icon={AudioLines} run={() => chooseRecording(p)}>
+          {p.audio ? "Replace recording…" : "Attach recording…"}
+        </Item>
+      )}
+      {(eras.length > 0 || p.time) && (
+        <Item
+          icon={NotebookText}
+          run={() =>
+            store.patch(
+              p.id,
+              (x) => ({
+                ...x,
+                time: x.time ? null : { era: eras[0]?.id || "" },
+              }),
+              p.time ? "Cleared chronology" : "Added chronology",
+            )
+          }
+        >
+          {p.time ? "Remove chronology" : "Set chronology"}
+        </Item>
+      )}
     </>
   );
 }
@@ -291,7 +310,10 @@ export function PageDetails({
   const purpose = written(p) || (!readOnly && opening);
   const about = store.book.library.find((x) => x.id === p.subject)?.title;
   const reveal = isReveal(p);
-  const extra = fields.length > 0 || p.audio || p.subject || reveal;
+  const eras = store.book.library
+    .filter((x) => !x.removed && x.kind === "Era")
+    .sort((a, b) => (a.time?.order ?? 0) - (b.time?.order ?? 0));
+  const extra = fields.length > 0 || p.audio || p.subject || reveal || !!p.time;
   if (!where && !purpose && !extra) return null;
   return (
     <div className="page-details">
@@ -344,6 +366,88 @@ export function PageDetails({
                   />
                 </label>
               ))}
+            </div>
+          )}
+          {p.time && (
+            <div className="page-fields">
+              {eras.length > 0 && (
+                <label>
+                  Era
+                  <select
+                    disabled={readOnly}
+                    value={p.time.era || ""}
+                    onChange={(e) =>
+                      store.patch(
+                        p.id,
+                        (x) => ({
+                          ...x,
+                          time: { ...x.time, era: e.target.value },
+                        }),
+                        "Changed era",
+                      )
+                    }
+                  >
+                    <option value="">None</option>
+                    {eras.map((er) => (
+                      <option key={er.id} value={er.id}>
+                        {er.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Time
+                <input
+                  type="number"
+                  readOnly={readOnly}
+                  value={p.time.order ?? ""}
+                  placeholder="Year / tick"
+                  onChange={(e) =>
+                    store.patch(
+                      p.id,
+                      (x) => ({
+                        ...x,
+                        time: {
+                          ...x.time,
+                          order:
+                            e.target.value === ""
+                              ? undefined
+                              : Number(e.target.value),
+                        },
+                      }),
+                      "Changed time",
+                      p.id + "timeo",
+                    )
+                  }
+                />
+              </label>
+              <label>
+                End
+                <input
+                  type="number"
+                  readOnly={readOnly}
+                  value={p.time.end ?? ""}
+                  placeholder="Optional"
+                  onChange={(e) =>
+                    store.patch(
+                      p.id,
+                      (x) => ({
+                        ...x,
+                        time: {
+                          ...x.time,
+                          end:
+                            e.target.value === ""
+                              ? undefined
+                              : Number(e.target.value),
+                        },
+                      }),
+                      "Changed end time",
+                      p.id + "timee",
+                    )
+                  }
+                />
+              </label>
             </div>
           )}
           {p.audio && (

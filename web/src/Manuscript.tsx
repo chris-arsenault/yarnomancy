@@ -75,6 +75,7 @@ import {
   when,
 } from "./studio";
 import { addMenu, fresh, Passage, startComment } from "./Passage";
+import { ProseEditor } from "./ProseEditor";
 import { Comic } from "./Comic";
 import {
   lacksPurpose,
@@ -114,12 +115,14 @@ function SceneBody({
   called,
   short,
   fixed,
+  longForm,
 }: Shared & {
   // What the page is known by, in full and inside its folder, and whether its stage
   // decides that.
   called: string;
   short: string;
   fixed: boolean;
+  longForm: boolean;
   place: Place;
   p: Page;
   book: Book;
@@ -219,6 +222,21 @@ function SceneBody({
             </button>
           ))}
         </span>
+        {layoutOf(p.kind) === "Prose" && (
+          <button
+            className={"quiet mode-btn" + (longForm ? " on" : "")}
+            aria-pressed={longForm}
+            data-tip={
+              longForm
+                ? "Switch to block editor"
+                : "Edit paragraphs continuously in long-form prose view"
+            }
+            onClick={() => setUi({ longForm: !longForm })}
+          >
+            <BookOpen aria-hidden />
+            {longForm ? "Blocks" : "Long-form"}
+          </button>
+        )}
         <Glyph
           icon={Ellipsis}
           tip="Page actions"
@@ -226,7 +244,21 @@ function SceneBody({
         />
       </div>
       <PageDetails p={p} place={place} readOnly={readOnly} />
-      {layoutOf(p.kind) === "Mission briefing" ? (
+      {layoutOf(p.kind) === "Prose" && longForm ? (
+        <ProseEditor
+          {...{
+            p,
+            place,
+            book,
+            library,
+            tones,
+            readOnly,
+            marks,
+            lit,
+            conflicts,
+          }}
+        />
+      ) : layoutOf(p.kind) === "Mission briefing" ? (
         <div className="mi">
           {runs(p.parts, (b) => b.kind).map((group) => (
             <div className="stg" key={group[0].id}>
@@ -262,48 +294,52 @@ function SceneBody({
           g[0].kind === "panel" ? comic(g) : g.map((b) => row(b)),
         )
       )}
-      {!readOnly && layoutOf(p.kind) !== "Mission" && (
-        <div className="more">
-          {layoutOf(p.kind) === "Gameplay" && (
-            <>
-              <button
-                className="quiet plus"
-                onClick={() =>
-                  add(
-                    p.id,
-                    "",
-                    fresh("requirement", p, ""),
-                    "Added requirement",
-                  )
-                }
-              >
-                <Plus aria-hidden />
-                Requirement
-              </button>
-              <button
-                className="quiet plus"
-                onClick={() =>
-                  add(p.id, "", fresh("unit", p, ""), "Added unit")
-                }
-              >
-                <Plus aria-hidden />
-                Unit
-              </button>
-            </>
-          )}
-          <Glyph
-            icon={Plus}
-            tip={
-              layoutOf(p.kind) === "Comic" ? "Add a panel" : "Add to this page"
-            }
-            run={(el) =>
-              layoutOf(p.kind) === "Comic"
-                ? add(p.id, "", fresh("panel", p, ""), "Added a panel")
-                : addMenu(el, p)
-            }
-          />
-        </div>
-      )}
+      {!readOnly &&
+        layoutOf(p.kind) !== "Mission" &&
+        !(layoutOf(p.kind) === "Prose" && longForm) && (
+          <div className="more">
+            {layoutOf(p.kind) === "Gameplay" && (
+              <>
+                <button
+                  className="quiet plus"
+                  onClick={() =>
+                    add(
+                      p.id,
+                      "",
+                      fresh("requirement", p, ""),
+                      "Added requirement",
+                    )
+                  }
+                >
+                  <Plus aria-hidden />
+                  Requirement
+                </button>
+                <button
+                  className="quiet plus"
+                  onClick={() =>
+                    add(p.id, "", fresh("unit", p, ""), "Added unit")
+                  }
+                >
+                  <Plus aria-hidden />
+                  Unit
+                </button>
+              </>
+            )}
+            <Glyph
+              icon={Plus}
+              tip={
+                layoutOf(p.kind) === "Comic"
+                  ? "Add a panel"
+                  : "Add to this page"
+              }
+              run={(el) =>
+                layoutOf(p.kind) === "Comic"
+                  ? add(p.id, "", fresh("panel", p, ""), "Added a panel")
+                  : addMenu(el, p)
+              }
+            />
+          </div>
+        )}
     </section>
   );
 }
@@ -773,7 +809,7 @@ function repeat(place: string) {
 }
 export function Manuscript() {
   const { state, conflicts } = useStudio();
-  const { comment, draft, filter, open, place } = useUi();
+  const { comment, draft, filter, longForm, open, place } = useUi();
   const { book, findings, selection: edition } = state!;
   const { library, order, pages } = book;
   const tones = useTones(library);
@@ -838,6 +874,7 @@ export function Manuscript() {
         called={nameOf(p, book)}
         short={shortName(p, book)}
         fixed={locked(book, p)}
+        longForm={longForm}
         place={o}
         {...{ p, book, library, tones, conflicts }}
         findings={mine}

@@ -986,6 +986,42 @@ fn connections(book: &Book) -> (Vec<Value>, Vec<Value>) {
         .collect();
     (separate, loose)
 }
+/// Reader-visible annotations whose quoted anchor no longer appears in the target passage.
+fn broken_annotations(book: &Book) -> Vec<Value> {
+    let mut out = vec![];
+    for o in book.order.iter().filter(|o| o.mode != Mode::Unplaced) {
+        let Ok(page) = book.page(&o.page) else {
+            continue;
+        };
+        for b in page
+            .parts
+            .iter()
+            .filter(|b| b.kind() == "annotation" && !b.anchor().trim().is_empty())
+        {
+            let matched = if b.passage().is_empty() {
+                page.parts
+                    .iter()
+                    .any(|p| p.kind() != "annotation" && p.says(b.anchor()))
+            } else {
+                page.parts
+                    .iter()
+                    .find(|p| p.id == b.passage())
+                    .is_some_and(|p| p.says(b.anchor()))
+            };
+            if !matched {
+                out.push(json!({
+                    "placement": o.id,
+                    "page": page.id,
+                    "title": book.name(page),
+                    "part": b.id,
+                    "passage": b.passage(),
+                    "anchor": b.anchor(),
+                }));
+            }
+        }
+    }
+    out
+}
 /// A factual report on the whole edition.
 pub fn check(book: &Book) -> Value {
     let routes = routes(book);
@@ -1039,6 +1075,7 @@ pub fn check(book: &Book) -> Value {
         "choices":loose_choices(book),"never_reached":never,"rarely_reached":rarely,"empty":empty,
         "beats_without_a_scene":unwritten,
         "separate_threads":separate,"loose_beats":loose,
+        "broken_annotations":broken_annotations(book),
         "integration":integration(book,&routes),"questions":question_report(book, &routes),"characters":people(book)})
 }
 /// The route with the most writing, for a reading that names none.
@@ -1418,5 +1455,37 @@ mod tests {
             .unwrap(),
         );
         assert!(book.validate(&[]).is_err());
+    }
+    #[test]
+    fn broken_annotation_anchors_are_reported() {
+        let mut book = Book::default();
+        let page: Page = serde_json::from_value(json!({
+            "id": "ch1",
+            "kind": "Prose",
+            "title": "Chapter 1",
+            "parts": [
+                {"id": "p1", "kind": "paragraph", "body": "The ice remembers every fracture."},
+                {"id": "a1", "kind": "annotation", "passage": "p1", "anchor": "every fracture", "category": "commentary", "display": "margin", "body": "Literally true."},
+                {"id": "a2", "kind": "annotation", "passage": "p1", "anchor": "deleted words", "category": "correction", "display": "popout", "body": "No longer matches."}
+            ]
+        }))
+        .unwrap();
+        book.pages.push(page);
+        book.order.push(
+            serde_json::from_value(json!({"id": "ch1", "page": "ch1", "parent": "", "guard": ""}))
+                .unwrap(),
+        );
+        let r = check(&book);
+        let broken = r["broken_annotations"].as_array().unwrap();
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0]["part"], "a2");
+        assert_eq!(broken[0]["anchor"], "deleted words");
+        // Reader view preserves annotations.
+        let shown = crate::composition::audience(&book, &book.pages[0], &[]).unwrap();
+        assert!(
+            shown
+                .iter()
+                .any(|x| x["kind"] == "annotation" && x["id"] == "a1")
+        );
     }
 }

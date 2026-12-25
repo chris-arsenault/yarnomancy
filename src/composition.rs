@@ -44,11 +44,13 @@ impl Reader<'_> {
             .map(|l| Ok(json!({"speaker":name(&l.speaker)?,"text":l.body,"x":l.x,"y":l.y})))
             .collect::<Result<Vec<_>>>()?;
         Ok(vec![
-            json!({"kind":part.kind(),"speaker":name(part.speaker())?,
+            json!({"id":part.id,"kind":part.kind(),"speaker":name(part.speaker())?,
                 "text":if image{part.caption()}else{&part.body},
                 "caption":if goal(part){part.caption()}else{""},
                 "direction":if part.kind()=="line"{part.direction()}else{""},
-                "alt":part.alt(),"art":if image{part.art()}else{""},"crop":part.crop(),"span":part.dimensions().0,"height":part.dimensions().1,"balloons":speech,
+                "alt":part.alt(),"art":if image{part.art()}else{""},"crop":part.crop(),"treatment":part.treatment(),
+                "passage":part.passage(),"anchor":part.anchor(),"category":part.category(),"display":part.display(),
+                "span":part.dimensions().0,"height":part.dimensions().1,"balloons":speech,
                 "sets":goal(part).then_some(&part.cue),
                 "chosen":goal(part).then(||self.route.contains(&part.cue))
             }),
@@ -297,7 +299,9 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
             .map(|l| json!({"speaker":name(&l.speaker),"text":l.body}))
             .collect();
         json!({"id":x.id,"kind":x.kind(),"speaker":name(x.speaker()),"direction":x.direction(),
-            "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},"framing":x.shot()[0],"angle":x.shot()[1],"focus":x.shot()[2],
+            "text":if image{x.caption()}else{&x.body},"alt":x.alt(),"brief":if image{&x.body}else{""},"treatment":x.treatment(),
+            "passage":x.passage(),"anchor":x.anchor(),"category":x.category(),"display":x.display(),
+            "framing":x.shot()[0],"angle":x.shot()[1],"focus":x.shot()[2],
             "balloons":speech,"only_if":x.guard,"caption":if goal(x){x.caption()}else{""},"sets":if SETTERS.contains(&x.kind()){&x.cue}else{""},"shows":x.destination(),
             "cue":if x.kind()=="requirement"{&x.cue}else{""},"target":x.target(),"target_name":name(x.target()),"count":x.count(),"role":x.unit_role(),"refs":x.refs})
     };
@@ -314,7 +318,7 @@ pub fn text(book: &Book, e: &Edition, within: &str) -> Result<Value> {
                 .map(passage)
                 .collect();
             Ok(
-                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":book.name(p),"author_only":book.is_gameplay(p).then_some(true),"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,
+                json!({"placement":o.id,"page_id":p.id,"kind":p.kind,"title":book.name(p),"author_only":book.is_gameplay(p).then_some(true),"mode":o.mode,"parent":o.parent,"fields":p.fields,"audio":p.audio,"time":p.time,
                 "only_if":book.conditions(o).join(" "),"passages":passages}),
             )
         })
@@ -377,7 +381,7 @@ pub fn story(book: &Book, a: &Value) -> Result<Value> {
             let source = at.map(|i| book.page(&order[i].page)).transpose()?;
             steps.push(json!({"step":step,"shared_from":(home.id!=page.id).then_some(&home.id),"because":linked(book,|b|step.because().contains(&b.id)),"led_to":linked(book,|b|b.because().contains(&step.id)),"source":source.map(|p|book.name(p)),"writing":source.map(|p|p.parts.iter().filter(|b|step.passages().is_empty()||step.passages().contains(&b.id)).collect::<Vec<_>>()),"active":active(&step.guard,&route)&&(step.destination().is_empty()||at.is_some()),"position":at.map(|i|i+1),"intervening_cards":gap,"intersections":intersections}));
         }
-        result.push(json!({"title":page.title,"id":page.id,"kind":page.kind,"version":page.version,"synopsis":page.synopsis,"steps":steps}));
+        result.push(json!({"title":page.title,"id":page.id,"kind":page.kind,"version":page.version,"synopsis":page.synopsis,"subject":page.subject,"time":page.time,"steps":steps}));
     }
     Ok(json!(result))
 }

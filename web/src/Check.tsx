@@ -252,6 +252,19 @@ export function Check() {
           ))}
         </Some>
       </Part>
+      <Part
+        title="Annotations whose anchor no longer matches"
+        n={data.broken_annotations?.length ?? 0}
+      >
+        {(data.broken_annotations ?? []).map((a) => (
+          <Row
+            key={a.placement + a.part}
+            text={a.anchor}
+            note={a.title}
+            run={() => jump(a.placement, a.part)}
+          />
+        ))}
+      </Part>
       <Part title="Questions" n={questions.length || undefined}>
         {!questions.length && (
           <p className="none">

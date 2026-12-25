@@ -49,7 +49,17 @@ pub fn inspect(book: &Book, id: &str, character: bool) -> Result<Value> {
             "mentions":card.parts.iter().filter(|p|p.refs.iter().any(|r|r==id)||p.target()==id).collect::<Vec<_>>(),
             "unlocks":(card.subject==id).then_some(&card.parts)}));
     }
-    Ok(json!({"entry":entry,"connections":connections,"appearances":appearances}))
+    let plans: Vec<_> = book
+        .pages
+        .iter()
+        .filter(|p| {
+            p.plan()
+                && p.kind != "Experience"
+                && (p.subject == id || p.references().any(|r| r == id))
+        })
+        .map(|p| json!({"id":p.id,"kind":p.kind,"title":p.title,"subject":p.subject == id}))
+        .collect();
+    Ok(json!({"entry":entry,"connections":connections,"appearances":appearances,"plans":plans}))
 }
 
 // Accumulate authored reader entries through a specific point. Never serialize a

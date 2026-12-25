@@ -77,7 +77,10 @@ export function Material({
               </div>
             ) : b.kind === "option" || b.kind === "optional" ? null : b.kind ===
               "image" ? (
-              <figure key={k}>
+              <figure
+                key={k}
+                className={b.treatment ? "img-" + b.treatment : undefined}
+              >
                 {b.art && (
                   <div className="shot">
                     <Art
@@ -90,6 +93,31 @@ export function Material({
                 )}
                 {b.text && <figcaption>{b.text}</figcaption>}
               </figure>
+            ) : b.kind === "annotation" ? (
+              b.display === "popout" ? (
+                <details className="say-annotation popout" key={k}>
+                  <summary>
+                    {b.category && <b>{b.category}</b>}
+                    {b.anchor ? `“${b.anchor}”` : "Note"}
+                  </summary>
+                  <Formatted text={b.text} />
+                </details>
+              ) : (
+                <aside
+                  className={
+                    "say-annotation" + (b.display ? " " + b.display : "")
+                  }
+                  key={k}
+                >
+                  {(b.category || b.anchor) && (
+                    <div className="ann-head">
+                      {b.category && <b>{b.category}</b>}
+                      {b.anchor && <em>“{b.anchor}”</em>}
+                    </div>
+                  )}
+                  <Formatted text={b.text} />
+                </aside>
+              )
             ) : (
               <div className={"say-" + b.kind} key={k}>
                 {b.speaker && <b>{b.speaker}</b>}

@@ -122,9 +122,15 @@ pub async fn define_page_kind(db: &mut Db, a: &Value) -> Result<Value> {
 pub async fn catalog(db: &mut Db) -> Result<Value> {
     let formats = page_kinds(&kinds(db).await?, "")?;
     let editions:Vec<Edition>=query_as("SELECT e.id,e.product,e.name,e.frozen,e.head,e.order_version,p.title,p.world,w.title AS world_title,p.removed FROM edition e JOIN product p ON e.product=p.id JOIN world w ON p.world=w.id ORDER BY p.title,e.frozen,e.name").fetch_all(&mut *db).await?;
-    let kinds: Vec<String> = query_scalar("SELECT name FROM kind ORDER BY name")
-        .fetch_all(&mut *db)
-        .await?;
+    let kind_rows: Vec<(String, Vec<String>)> =
+        query_as("SELECT name,fields FROM kind ORDER BY name")
+            .fetch_all(&mut *db)
+            .await?;
+    let kinds: Vec<String> = kind_rows.iter().map(|(n, _)| n.clone()).collect();
+    let kind_fields: std::collections::BTreeMap<String, Vec<String>> = kind_rows
+        .into_iter()
+        .filter(|(_, f)| !f.is_empty())
+        .collect();
     let relations: Vec<Json<Value>> =
         query_scalar("SELECT to_json(r) FROM relation r ORDER BY name")
             .fetch_all(&mut *db)
@@ -133,7 +139,7 @@ pub async fn catalog(db: &mut Db) -> Result<Value> {
         .fetch_all(&mut *db)
         .await?;
     Ok(
-        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"relations":relations,"formats":formats,"plans":PLANS}),
+        json!({"worlds":crate::world::list(db).await?,"manuscripts":manuscripts,"editions":editions,"kinds":kinds,"kind_fields":kind_fields,"relations":relations,"formats":formats,"plans":PLANS}),
     )
 }
 
@@ -430,12 +436,12 @@ async fn persist(db: &mut Db, owner: Option<&str>, pages: &[Page]) -> Result<()>
         anyhow::bail!("{id} is already used by a card or library entry")
     }
     let data = Json(pages);
-    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,purpose,parts,fields,audio)
- SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,purpose,parts,fields,nullif(audio,'')
+    query("INSERT INTO document(edition,id,version,kind,title,synopsis,notes,cover,subject,removed,scopes,profile,purpose,time,parts,fields,audio)
+ SELECT $1,id,version,kind,title,synopsis,notes,nullif(cover,''),subject,removed,scopes,profile,purpose,time,parts,fields,nullif(audio,'')
  FROM jsonb_populate_recordset(null::document,$2)
  ON CONFLICT (edition,id) DO UPDATE SET version=excluded.version,kind=excluded.kind,title=excluded.title,
  synopsis=excluded.synopsis,notes=excluded.notes,cover=excluded.cover,subject=excluded.subject,
- removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,purpose=excluded.purpose,parts=excluded.parts,fields=excluded.fields,audio=excluded.audio")
+ removed=excluded.removed,scopes=excluded.scopes,profile=excluded.profile,purpose=excluded.purpose,time=excluded.time,parts=excluded.parts,fields=excluded.fields,audio=excluded.audio")
  .bind(owner).bind(data).execute(&mut *db).await?;
     query("DELETE FROM document_link USING document d WHERE document=d.key AND d.edition IS NOT DISTINCT FROM $1 AND d.id=ANY($2)").bind(owner).bind(ids).execute(&mut *db).await?;
     if pages.iter().all(|p| p.links.is_empty()) {
@@ -587,19 +593,28 @@ fn astray(p: &Page, lib: &[Page], homes: &HashMap<String, String>) -> Vec<String
         .collect()
 }
 async fn check_reference(db: &mut Db, p: &Page, old: Option<&Page>, lib: &[Page]) -> Result<()> {
+    let kind_fields: Option<Vec<String>> = query_scalar("SELECT fields FROM kind WHERE name=$1")
+        .bind(&p.kind)
+        .fetch_optional(&mut *db)
+        .await?;
+    let Some(allowed_fields) = kind_fields else {
+        anyhow::bail!(
+            "{} is not a library kind, so {} cannot use it. The studio tool lists kinds, and define_kind adds one.",
+            p.kind,
+            p.title
+        );
+    };
     ensure!(
-        query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM kind WHERE name=$1)")
-            .bind(&p.kind)
-            .fetch_one(&mut *db)
-            .await?,
-        "{} is not a library kind, so {} cannot use it. The studio tool lists kinds, and define_kind adds one.",
-        p.kind,
-        p.title
-    );
-    ensure!(
-        p.subject.is_empty() && p.fields.is_empty() && p.audio.is_empty() && p.purpose.is_none(),
+        p.subject.is_empty() && p.audio.is_empty() && p.purpose.is_none(),
         "Link reader entries from the storyboard"
     );
+    for key in p.fields.keys() {
+        ensure!(
+            allowed_fields.contains(key),
+            "{} has no field {key}. Declare library fields with define_kind.",
+            p.kind
+        );
+    }
     if let Some(profile) = &p.profile {
         ensure!(
             p.kind == "Character" || (profile.role.is_empty() && profile.voice.is_empty()),

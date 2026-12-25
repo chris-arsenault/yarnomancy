@@ -114,6 +114,7 @@ export const kinds: Record<string, [string, LucideIcon, string?]> = {
   slot: ["Another page", Link2],
   screen: ["New screen", SquareSplitVertical],
   note: ["Writer’s note", StickyNote, "n"],
+  annotation: ["Annotation", BookMarked],
   requirement: ["Requirement", SlidersHorizontal, "r"],
   unit: ["Unit", Crosshair, "u"],
 };
@@ -133,7 +134,7 @@ const plain = [
 ];
 function allowed(p: Page) {
   return isEntry(p)
-    ? ["paragraph", "line", "action", "heading", "image", "note"]
+    ? ["paragraph", "line", "action", "heading", "image", "annotation", "note"]
     : (catalogNow().formats.find((f) => f.kind === p.kind)?.parts ?? []);
 }
 const hints: Record<string, string> = {
@@ -152,6 +153,7 @@ const hints: Record<string, string> = {
   interface: "Label or message on screen",
   screen: "Name this screen, for writers only",
   note: "Only writers see this",
+  annotation: "Reader-visible footnote, marginalia or historian note",
   transition: "CUT TO",
   aftermath: "What it leaves behind",
   requirement: "Mechanical outcome, rule, clock or constraint",
@@ -1066,6 +1068,9 @@ export const Passage = memo(function Passage({
         {b.kind === "line" && b.direction && (
           <span className="delivery">{b.direction}</span>
         )}
+        {b.kind === "annotation" && (
+          <AnnotationBar p={p} b={b} readOnly={readOnly} />
+        )}
         {content}
         {(b.kind === "option" || b.kind === "optional") && captionShown && (
           <Plain
@@ -1185,6 +1190,44 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
           Describe for screen readers
         </Item>
       )}
+      {b.kind === "image" && (
+        <Item
+          icon={SlidersHorizontal}
+          run={() =>
+            pop(
+              at,
+              "Image treatment",
+              <>
+                {(
+                  [
+                    ["", "Default"],
+                    ["inline", "Inline illustration"],
+                    ["plate", "Full-page plate"],
+                    ["opener", "Chapter opener"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Item
+                    key={value || "default"}
+                    icon={b.treatment === value ? Check : ImagePlus}
+                    run={() =>
+                      store.part(
+                        p,
+                        b.id,
+                        { treatment: value },
+                        "Changed image treatment",
+                      )
+                    }
+                  >
+                    {label}
+                  </Item>
+                ))}
+              </>,
+            )
+          }
+        >
+          Treatment{b.treatment ? `: ${b.treatment}` : "…"}
+        </Item>
+      )}
       {b.art && (
         <>
           <Item
@@ -1240,7 +1283,7 @@ export function pictureItems(at: Element, p: string, b: Block, place?: Place) {
     </>
   );
 }
-function pictureMenu(at: Element, p: string, b: Block, place?: Place) {
+export function pictureMenu(at: Element, p: string, b: Block, place?: Place) {
   pop(at, "Picture actions", pictureItems(at, p, b, place));
 }
 const shots: ["framing" | "angle" | "focus", string, string, string[]][] = [
@@ -1481,4 +1524,113 @@ function renameCue(p: string, part: string, was: string, now: string) {
         : [{ ...x, parts }];
     }),
   });
+}
+
+const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+export function anchorMatches(p: Page, b: Block): boolean {
+  if (!b.anchor.trim()) return true;
+  const want = norm(b.anchor);
+  const candidates = b.passage
+    ? p.parts.filter((x) => x.id === b.passage)
+    : p.parts.filter((x) => x.kind !== "annotation");
+  return candidates.some((x) =>
+    [x.body, x.caption, ...x.balloons.map((l) => l.body)].some((t) =>
+      norm(t).includes(want),
+    ),
+  );
+}
+
+export function AnnotationBar({
+  p,
+  b,
+  readOnly,
+}: {
+  p: Page;
+  b: Block;
+  readOnly: boolean;
+}) {
+  const targets = p.parts.filter((x) => x.kind !== "annotation");
+  const ok = anchorMatches(p, b);
+  return (
+    <div className="ann-bar">
+      <input
+        className="ann-cat"
+        aria-label="Annotation category"
+        placeholder="Category (commentary, skepticism…)"
+        value={b.category}
+        readOnly={readOnly}
+        onChange={(e) =>
+          store.part(
+            p.id,
+            b.id,
+            { category: e.target.value },
+            "Changed annotation category",
+            b.id + "cat",
+          )
+        }
+      />
+      <select
+        className="ann-disp"
+        aria-label="Annotation display"
+        disabled={readOnly}
+        value={b.display}
+        onChange={(e) =>
+          store.part(
+            p.id,
+            b.id,
+            { display: e.target.value },
+            "Changed annotation display",
+          )
+        }
+      >
+        <option value="">Default display</option>
+        <option value="inline">Inline</option>
+        <option value="margin">Margin</option>
+        <option value="popout">Popout</option>
+      </select>
+      <select
+        className="ann-target"
+        aria-label="Attached passage"
+        disabled={readOnly}
+        value={b.passage}
+        onChange={(e) =>
+          store.part(
+            p.id,
+            b.id,
+            { passage: e.target.value },
+            "Attached annotation to passage",
+          )
+        }
+      >
+        <option value="">Whole page</option>
+        {targets.map((x, idx) => (
+          <option key={x.id} value={x.id}>
+            {idx + 1}. {(x.body || x.caption || x.kind).slice(0, 44)}
+          </option>
+        ))}
+      </select>
+      <input
+        className={"ann-anchor" + (ok ? "" : " broken")}
+        aria-label="Anchor phrase"
+        placeholder="Anchor quote (optional)"
+        title={
+          ok
+            ? "Quoted phrase in the target passage"
+            : "Anchor phrase no longer appears in the target passage"
+        }
+        value={b.anchor}
+        readOnly={readOnly}
+        onChange={(e) =>
+          store.part(
+            p.id,
+            b.id,
+            { anchor: e.target.value },
+            "Edited annotation anchor",
+            b.id + "anc",
+          )
+        }
+      />
+    </div>
+  );
 }

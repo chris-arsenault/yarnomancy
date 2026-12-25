@@ -262,6 +262,7 @@ struct Discoveries {
 #[serde(deny_unknown_fields)]
 struct DefineKind {
     name: String,
+    fields: Option<Vec<String>>,
 }
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -549,7 +550,7 @@ const TOOLS: &[Tool] = &[
     ),
     Tool::new::<DefineKind>(
         "define_kind",
-        "Add a library kind, such as Ship or Language, when none that studio lists fits.",
+        "Add a library kind, such as Ship, Era or Faction, or declare optional custom text fields for an existing or new library kind. Set page.fields with those keys on entries of that kind.",
         false,
     ),
     Tool::new::<DefineRelationship>(

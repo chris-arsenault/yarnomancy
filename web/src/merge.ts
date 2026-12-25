@@ -186,6 +186,12 @@ export function clean(p: Page, folder: boolean): Page {
       body: setters.includes(b.kind)
         ? b.body.trim() || "Untitled choice"
         : b.body,
+      // Clear a dangling target if the passage an annotation attached to was removed.
+      ...(b.kind === "annotation" &&
+      b.passage &&
+      !p.parts.some((x) => x.id === b.passage && x.kind !== "annotation")
+        ? { passage: "" }
+        : {}),
       // A beat's role waits until its question has been written.
       ...(b.kind === "beat" && !b.question.trim()
         ? { role: "", question: "", learner: "" }

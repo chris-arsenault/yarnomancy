@@ -197,12 +197,18 @@ pub fn relabel(a: &mut Value, b: &Book, library: &mut Names, cards: &mut Names) 
     for k in ["references", "pages", "page"] {
         for v in pages(a, k) {
             swap(v, "subject", &entries);
+            if let Some(time) = v.get_mut("time").filter(|t| t.is_object()) {
+                swap(time, "era", &entries);
+            }
             for l in items(v, "links") {
                 swap(l, "target", &entries);
             }
             for x in items(v, "parts") {
                 for key in ["speaker", "learner", "target"] {
                     swap(x, key, &entries);
+                }
+                if let Some(time) = x.get_mut("time").filter(|t| t.is_object()) {
+                    swap(time, "era", &entries);
                 }
                 swap_all(x, "refs", &entries);
                 for l in items(x, "balloons") {
@@ -458,10 +464,14 @@ fn name_parts(a: &mut Value, b: &Book, names: &mut Names) -> Result<()> {
             }
         }
     }
-    for k in ["pages", "page"] {
+    for k in ["references", "pages", "page"] {
         for v in pages(a, k) {
             let own = parts.get(text(v, "id")).cloned().unwrap_or_default();
             for x in items(v, "parts") {
+                swap(x, "passage", &own);
+                if k == "references" {
+                    continue;
+                }
                 // A label means the beat beside it first, then one anywhere in the request.
                 for cause in items(x, "because") {
                     let label = cause.as_str().unwrap_or_default();

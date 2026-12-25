@@ -8,6 +8,11 @@ export type Binding = {
   inputs?: string[];
   consumes?: string[];
 };
+export type Chronology = {
+  era?: string;
+  order?: number;
+  end?: number;
+};
 export type Block = {
   game?: Binding;
   destination: string;
@@ -23,6 +28,11 @@ export type Block = {
   direction: string;
   alt: string;
   caption: string;
+  treatment: string;
+  passage: string;
+  anchor: string;
+  category: string;
+  display: string;
   cue: string;
   guard: string;
   art: string;
@@ -35,6 +45,7 @@ export type Block = {
   // Other threads that share a beat, and the beats that led to it.
   threads: string[];
   because: string[];
+  time?: Chronology | null;
   // How a panel is drawn.
   framing: string;
   angle: string;
@@ -58,6 +69,7 @@ export type Page = {
   fields?: Record<string, string>;
   audio?: string;
   purpose?: Purpose | null;
+  time?: Chronology | null;
   subject?: string;
   removed?: boolean;
   profile?: {
@@ -117,6 +129,7 @@ export type Catalog = {
     parts: string[];
   }[];
   kinds: string[];
+  kind_fields?: Record<string, string[]>;
   relations: { name: string; source: string | null; target: string | null }[];
 };
 export type Book = {
@@ -193,6 +206,11 @@ const emptyBlock: Block = {
   direction: "",
   alt: "",
   caption: "",
+  treatment: "",
+  passage: "",
+  anchor: "",
+  category: "",
+  display: "",
   cue: "",
   guard: "",
   art: "",
@@ -215,24 +233,43 @@ export const block = (kind: string, body = ""): Block => ({
   kind,
   body,
 });
+const cleanTime = (t?: Chronology | null): Chronology | undefined => {
+  if (!t) return undefined;
+  const out: Chronology = {};
+  if (t.era) out.era = t.era;
+  if (t.order !== undefined) out.order = t.order;
+  if (t.end !== undefined) out.end = t.end;
+  return Object.keys(out).length ? out : undefined;
+};
 // Only the editing controls need defaults for fields absent from this variant.
 export const fromWire = (p: Page): Page => ({
   ...p,
   parts: p.parts.map((b) => ({ ...emptyBlock, ...b })),
 });
-export const toWire = (p: Page) => ({
-  ...p,
-  parts: p.parts.map((b) =>
-    Object.fromEntries(
-      Object.entries(b).filter(
-        ([k, v]) =>
-          k === "id" ||
-          k === "kind" ||
-          (v !== "" && v !== 0 && (!Array.isArray(v) || v.length)),
-      ),
-    ),
-  ),
-});
+export const toWire = (p: Page) => {
+  const time = cleanTime(p.time);
+  const { time: _drop, ...rest } = p;
+  void _drop;
+  return {
+    ...rest,
+    ...(time ? { time } : {}),
+    parts: p.parts.map((b) => {
+      const bt = cleanTime(b.time);
+      return Object.fromEntries(
+        Object.entries({ ...b, time: bt }).filter(
+          ([k, v]) =>
+            k === "id" ||
+            k === "kind" ||
+            (v !== undefined &&
+              v !== null &&
+              v !== "" &&
+              v !== 0 &&
+              (!Array.isArray(v) || v.length)),
+        ),
+      );
+    }),
+  };
+};
 export const GUIDE = "Writing guide";
 export const page = (kind: string, title = "", name = title): Page => ({
   id: newId(name || kind),
@@ -412,6 +449,7 @@ export type Discovery = {
   passages: Passage[];
 };
 export type Passage = {
+  id?: string;
   alt?: string;
   label?: string;
   audio?: string;
@@ -419,6 +457,11 @@ export type Passage = {
   speaker: string;
   text: string;
   caption: string;
+  treatment?: string;
+  passage?: string;
+  anchor?: string;
+  category?: string;
+  display?: string;
   direction: string;
   art: string;
   crop: number[];
@@ -572,6 +615,14 @@ export type Report = {
   }[];
   separate_threads: { plan: string; title: string; beat: string }[];
   loose_beats: Report["beats_without_a_scene"];
+  broken_annotations?: {
+    placement: string;
+    page: string;
+    title: string;
+    part: string;
+    passage: string;
+    anchor: string;
+  }[];
   questions: {
     question: string;
     who: string;

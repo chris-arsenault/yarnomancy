@@ -857,6 +857,69 @@ export function Entry({ person }: { person: boolean }) {
               change={(v) => profile("aliases", v)}
             />
           )}
+          {(catalogNow().kind_fields?.[p.kind]?.length ?? 0) > 0 && (
+            <div className="page-fields">
+              {catalogNow().kind_fields![p.kind].map((label) => (
+                <label key={label}>
+                  {label}
+                  <input
+                    readOnly={readOnly}
+                    value={p.fields?.[label] ?? ""}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const fields = { ...p.fields, [label]: value };
+                      if (!value) delete fields[label];
+                      patch({ fields }, "Edited " + label, "f" + label);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          {(p.kind === "Era" || p.time) && (
+            <div className="page-fields">
+              <label>
+                Era order
+                <input
+                  type="number"
+                  readOnly={readOnly}
+                  value={p.time?.order ?? ""}
+                  placeholder="0"
+                  onChange={(e) => {
+                    const order =
+                      e.target.value === ""
+                        ? undefined
+                        : Number(e.target.value);
+                    patch(
+                      { time: { ...p.time, order } },
+                      "Changed chronology order",
+                      "to",
+                    );
+                  }}
+                />
+              </label>
+              <label>
+                End
+                <input
+                  type="number"
+                  readOnly={readOnly}
+                  value={p.time?.end ?? ""}
+                  placeholder="Optional"
+                  onChange={(e) => {
+                    const end =
+                      e.target.value === ""
+                        ? undefined
+                        : Number(e.target.value);
+                    patch(
+                      { time: { ...p.time, end } },
+                      "Changed chronology end",
+                      "te",
+                    );
+                  }}
+                />
+              </label>
+            </div>
+          )}
         </div>
         <div className="rel">
           {bonds.map((l, i) => (

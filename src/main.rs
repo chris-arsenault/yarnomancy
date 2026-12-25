@@ -328,6 +328,16 @@ async fn main() -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
         }
+        if !query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='document'::regclass AND attname='time' AND NOT attisdropped)",
+        )
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            sqlx::raw_sql(include_str!("../db/migrations/011_narrative_extensions.sql"))
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         pool
     };
@@ -394,12 +404,44 @@ async fn find_entries(db: &mut Db, a: &Value) -> Result<Value> {
 async fn define(db: &mut Db, a: &Value, op: &str) -> Result<Value> {
     if op == "define_kind" {
         let name = required(a, "name")?;
-        let made = query("INSERT INTO kind VALUES($1) ON CONFLICT DO NOTHING")
+        let has_fields = !a["fields"].is_null();
+        let fields = strings(a, "fields")?;
+        let mut unique = std::collections::HashSet::new();
+        ensure!(
+            fields
+                .iter()
+                .all(|f| !f.is_empty() && f.trim() == f && unique.insert(f.to_lowercase())),
+            "Give every field a distinct, non-empty label"
+        );
+        let exists: bool = query_scalar("SELECT EXISTS(SELECT FROM kind WHERE name=$1)")
             .bind(name)
+            .fetch_one(&mut *db)
+            .await?;
+        if exists {
+            ensure!(has_fields, "{name} is already a kind");
+            let stray: Option<String> = query_scalar(
+                "SELECT k FROM document d, jsonb_object_keys(d.fields) k WHERE d.edition IS NULL AND d.kind=$1 AND NOT (k = ANY($2)) LIMIT 1",
+            )
+            .bind(name)
+            .bind(&fields)
+            .fetch_optional(&mut *db)
+            .await?;
+            if let Some(k) = stray {
+                anyhow::bail!("Entries of kind {name} still use the field {k}");
+            }
+            query("UPDATE kind SET fields=$2 WHERE name=$1")
+                .bind(name)
+                .bind(&fields)
+                .execute(&mut *db)
+                .await?;
+            return Ok(json!({"kind":name,"fields":fields}));
+        }
+        query("INSERT INTO kind(name,fields) VALUES($1,$2)")
+            .bind(name)
+            .bind(&fields)
             .execute(&mut *db)
             .await?;
-        ensure!(made.rows_affected() == 1, "{name} is already a kind");
-        return Ok(json!({"kind":name}));
+        return Ok(json!({"kind":name,"fields":fields}));
     }
 
     let name = required(a, "name")?;

@@ -2509,6 +2509,7 @@ try {
     await ui();
     await stages();
     await gameplayUi();
+    await narrativeUi();
     await hostedLogin();
   } else {
     await naming();
@@ -2522,6 +2523,7 @@ try {
     await formats();
     await flexible();
     await gameplay();
+    await narrativeExtensions();
   }
 } finally {
   if (browser) await browser.close();
@@ -4185,4 +4187,271 @@ async function gameplayUi() {
   assert.deepEqual(errors, []);
   await p.close();
   console.log("Author-only Gameplay plans (UI) passed");
+}
+
+async function narrativeExtensions() {
+  const { world } = await agent("create_world", { title: "The Berg" });
+  const made = await agent("start_manuscript", {
+    title: "The Ice Remembers",
+    world,
+  });
+  const { manuscript, edition } = made;
+  let expected = made.head;
+
+  // Library kinds with custom fields + Era entries with chronology order.
+  await agent("define_kind", { name: "Era" });
+  await agent("define_kind", {
+    name: "Faction",
+    fields: ["Culture", "Status"],
+  });
+  const cat = await agent("studio", {});
+  assert.deepEqual(cat.kind_fields.Faction, ["Culture", "Status"]);
+
+  const refs = await agent("write_reference", {
+    pages: [
+      {
+        id: "era-thaw",
+        kind: "Era",
+        title: "The Great Thaw",
+        time: { order: 1, end: 27 },
+        scopes: ["world=" + world],
+        parts: [{ kind: "paragraph", body: "An age of expansion." }],
+      },
+      {
+        id: "era-wars",
+        kind: "Era",
+        title: "The Faction Wars",
+        time: { order: 2, end: 69 },
+        scopes: ["world=" + world],
+        parts: [{ kind: "paragraph", body: "Alliances fracture." }],
+      },
+      {
+        id: "accord",
+        kind: "Faction",
+        title: "Flipper Accord",
+        fields: { Culture: "Aurora Stack", Status: "dissolved" },
+        scopes: ["world=" + world],
+        parts: [{ kind: "paragraph", body: "Pressed-ice compact." }],
+      },
+    ],
+  });
+  const thawId = refs.named["era-thaw"] || "era-thaw";
+  const warsId = refs.named["era-wars"] || "era-wars";
+  const accordId = refs.named.accord || "accord";
+
+  // Undeclared library field is refused.
+  await agent(
+    "write_reference",
+    {
+      page: {
+        kind: "Faction",
+        title: "Bad Faction",
+        fields: { Unknown: "nope" },
+        scopes: ["world=" + world],
+      },
+    },
+    true,
+  );
+
+  // Prose card with paragraph, reader-visible annotation, image treatment and chronology,
+  // plus a Thread with subject and beat chronology.
+  const arranged = await agent("arrange_storyboard", {
+    manuscript,
+    expected,
+    pages: [
+      { id: "age-1", kind: "Sequence", title: "Age One" },
+      {
+        id: "ch-1",
+        kind: "Prose",
+        title: "Terrace Momiou",
+        time: { era: warsId, order: 53 },
+        parts: [
+          {
+            id: "p1",
+            kind: "paragraph",
+            body: "Seven subsequent renegotiations produced casualties.",
+          },
+          {
+            id: "ann1",
+            kind: "annotation",
+            passage: "p1",
+            anchor: "Seven subsequent renegotiations",
+            category: "skepticism",
+            display: "margin",
+            body: "Three earlier drafts sit beneath Aurora Stack.",
+          },
+          {
+            id: "img1",
+            kind: "image",
+            body: "Fractured ice terrace",
+            caption: "Terrace Momiou after the conflagration.",
+            treatment: "plate",
+          },
+        ],
+      },
+      {
+        id: "t-accord",
+        kind: "Thread",
+        title: "The Flipper Accord",
+        subject: accordId,
+        parts: [
+          {
+            id: "b1",
+            kind: "beat",
+            body: "Compact drafted during the Thaw.",
+            time: { era: thawId, order: 14 },
+            destination: "ch-1",
+          },
+        ],
+      },
+    ],
+    order: [
+      { id: "age-1", page: "age-1" },
+      { id: "ch-1", page: "ch-1", parent: "age-1" },
+    ],
+  });
+  expected = arranged.head;
+  const chPlace = arranged.named["ch-1"] || "ch-1";
+  const chPage = arranged.pages.find((x) => x.title === "Terrace Momiou").id;
+
+  // Audience reading keeps annotations and image treatment.
+  const exp = await agent("read_experience", { edition });
+  const kinds = exp[0].passages.map((x) => x.kind);
+  assert.deepEqual(kinds, ["paragraph", "annotation", "image"]);
+  assert.equal(exp[0].passages[1].category, "skepticism");
+  assert.equal(exp[0].passages[1].display, "margin");
+  assert.equal(exp[0].passages[2].treatment, "plate");
+
+  // World entry inspection surfaces plans bound via subject.
+  const entry = await agent("read_world_entry", { edition, id: accordId });
+  assert.equal(entry.plans.length, 1);
+  assert.equal(entry.plans[0].subject, true);
+  assert.equal(entry.entry.fields.Culture, "Aurora Stack");
+
+  // Clean story has zero broken annotations; editing the paragraph breaks the anchor.
+  const cleanCheck = await agent("check_story", { edition });
+  assert.equal((cleanCheck.broken_annotations ?? []).length, 0);
+
+  const scene = await agent("prepare_scene", { edition, placement: chPlace });
+  const p1 = scene.page.parts.find((x) => x.kind === "paragraph");
+  const rev = await agent("revise_passage", {
+    edition,
+    expected,
+    page_id: chPage,
+    part: {
+      ...p1,
+      body: "Several talks ended in casualties.",
+    },
+  });
+  expected = rev.head;
+  const brokenCheck = await agent("check_story", { edition });
+  assert.equal(brokenCheck.broken_annotations.length, 1);
+  assert.equal(
+    brokenCheck.broken_annotations[0].anchor,
+    "Seven subsequent renegotiations",
+  );
+  console.log("Narrative extensions (MCP) passed");
+}
+
+async function narrativeUi() {
+  const { world } = await seed("create_world", { title: "Berg UI" }, false);
+  const made = await seed(
+    "start_manuscript",
+    { title: "Ice Book UI", world },
+    false,
+  );
+  const { edition, manuscript } = made;
+  await seed("define_kind", { name: "Era" }, false);
+  await call("/api/arrange_storyboard", {
+    edition,
+    expected: made.head,
+    references: [
+      {
+        id: "era-1",
+        kind: "Era",
+        title: "First Age",
+        time: { order: 1 },
+        scopes: ["product=" + manuscript],
+        parts: [],
+      },
+      {
+        id: "era-2",
+        kind: "Era",
+        title: "Second Age",
+        time: { order: 2 },
+        scopes: ["product=" + manuscript],
+        parts: [],
+      },
+    ],
+    pages: [
+      { id: "part-1", kind: "Sequence", title: "Part I" },
+      {
+        id: "ch-1",
+        kind: "Prose",
+        title: "Opening Chronicle",
+        time: { era: "era-1", order: 10 },
+        parts: [
+          {
+            id: "p1",
+            kind: "paragraph",
+            body: "The ice remembers every crack.",
+          },
+          {
+            id: "a1",
+            kind: "annotation",
+            passage: "p1",
+            anchor: "every crack",
+            category: "commentary",
+            display: "margin",
+            body: "Verified in core sample IV.",
+          },
+        ],
+      },
+      {
+        id: "t1",
+        kind: "Thread",
+        title: "Core Memory",
+        parts: [
+          {
+            id: "b1",
+            kind: "beat",
+            body: "First fracture recorded.",
+            destination: "ch-1",
+            time: { era: "era-2", order: 42 },
+          },
+        ],
+      },
+    ],
+    order: [
+      { id: "part-1", page: "part-1" },
+      { id: "ch-1", page: "ch-1", parent: "part-1" },
+    ],
+  });
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.setDefaultTimeout(6000);
+  await p.addInitScript((id) => localStorage.setItem("edition", id), edition);
+  await p.goto(base);
+
+  // Open the Prose card and switch into Long-form mode.
+  await p.getByText("Opening Chronicle").first().click();
+  const modeBtn = p.getByRole("button", { name: "Long-form" });
+  await modeBtn.waitFor();
+  await modeBtn.click();
+  await p.locator(".prose-sheet").waitFor();
+  await p.getByText("Verified in core sample IV.").waitFor();
+
+  // Switch to Threads, collapse the Part I folder, then toggle Chronology view.
+  await p.getByRole("button", { name: "Threads" }).click();
+  const folderBtn = p.locator(".over-btn", { hasText: "Part I" });
+  await folderBtn.waitFor();
+  await folderBtn.click();
+  await p.locator(".col.folded", { hasText: "1 pages" }).waitFor();
+  await p.getByRole("button", { name: "Chronology" }).click();
+  await p.locator(".over", { hasText: "Second Age" }).waitFor();
+
+  assert.deepEqual(errors, []);
+  await p.close();
+  console.log("Narrative extensions & Long-form/Threads (UI) passed");
 }

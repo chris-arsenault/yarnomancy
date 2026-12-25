@@ -141,6 +141,7 @@ export function Rich(props: {
   placeholder?: string;
   marked?: boolean;
   readOnly?: boolean;
+  enterNext?: boolean;
   next?: () => void;
   erase?: () => void;
 }) {
@@ -180,6 +181,7 @@ function Editing({
   owner,
   placeholder,
   marked,
+  enterNext,
   next,
   erase,
   at,
@@ -188,9 +190,9 @@ function Editing({
   at: { x: number; y: number } | true;
   leave: () => void;
 }) {
-  const hooks = useRef({ change, next, erase, leave });
+  const hooks = useRef({ change, enterNext, next, erase, leave });
   useEffect(() => {
-    hooks.current = { change, next, erase, leave };
+    hooks.current = { change, enterNext, next, erase, leave };
   });
   const sent = useRef(value);
   const [tools, setTools] = useState<{ left: number; top: number }>();
@@ -215,6 +217,21 @@ function Editing({
         ) {
           hooks.current.next();
           return true;
+        }
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          hooks.current.enterNext &&
+          hooks.current.next
+        ) {
+          const { from, to } = view.state.selection;
+          if (from === to && to >= view.state.doc.content.size - 1) {
+            e.preventDefault();
+            hooks.current.next();
+            return true;
+          }
         }
         if (
           e.key === "Backspace" &&
