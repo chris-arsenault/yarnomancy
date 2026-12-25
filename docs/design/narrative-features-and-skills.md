@@ -164,7 +164,8 @@ is inference. Sources for the first seven are listed below.
 
 ## Where the skills live
 
-Each skill is a `SKILL.md` in `ahara/skills`. This repository's rules keep writing advice out of its
+The skills ship in the Yarnomancy plugin, from `plugins/yarnomancy/skills` in the `ahara` repository, so installing
+the plugin from the Ahara marketplace brings all of them. This repository's rules keep writing advice out of its
 code, and `read_guides` returns every matching guide in full, so storing these general methods as guides
 would load all of them into every task.
 
