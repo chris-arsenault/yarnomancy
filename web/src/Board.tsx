@@ -301,10 +301,21 @@ export function Board() {
             <ExportButton edition={state!.key} experience={shown.id} />
           )}
           {!shown && !shelf && book.order.length > 0 && (
-            <ManuscriptExportButton
-              edition={state!.key}
-              filename={edition.product || "manuscript"}
-            />
+            <>
+              <a
+                className="presswright-link"
+                href={`https://presswright.ahara.io/?yarn_edition=${encodeURIComponent(state!.key)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open this edition directly in Presswright for print layout"
+              >
+                <BookOpen aria-hidden /> Typeset in Presswright
+              </a>
+              <ManuscriptExportButton
+                edition={state!.key}
+                filename={edition.product || "manuscript"}
+              />
+            </>
           )}
           {plans.map((p) => (
             <button

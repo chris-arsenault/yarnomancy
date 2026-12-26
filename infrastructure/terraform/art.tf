@@ -29,7 +29,7 @@ resource "aws_s3_bucket_cors_configuration" "art" {
   cors_rule {
     allowed_headers = ["*"]
     allowed_methods = ["GET", "PUT"]
-    allowed_origins = [local.runtime_config.appBaseUrl]
+    allowed_origins = [local.runtime_config.appBaseUrl, "https://presswright.ahara.io"]
     max_age_seconds = 600
   }
 }
